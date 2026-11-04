@@ -1,0 +1,316 @@
+package edu.algoventure.service;
+import edu.algoventure.repository.JdbcValues;
+
+import edu.algoventure.exception.ApiException;
+import edu.algoventure.model.Account;
+import edu.algoventure.repository.AdminRepository;
+import edu.algoventure.repository.UserRepository;
+import edu.algoventure.service.GameService;
+import edu.algoventure.service.PortalService;
+import jakarta.validation.constraints.*;
+import java.util.*;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import static edu.algoventure.dto.AdminDtos.*;
+import static edu.algoventure.dto.PortalDtos.*;
+
+@org.springframework.stereotype.Service
+@Transactional
+public class AdminService {
+  private final AdminRepository repository;
+  private final PortalService store;
+
+  private final UserRepository users;
+
+  private final PasswordEncoder passwords;
+
+  public AdminService(PortalService store, UserRepository users, PasswordEncoder passwords, AdminRepository repository) { this.repository = repository; 
+    this.store = store;
+    this.users = users;
+    this.passwords = passwords;
+  }
+
+  public String actor(Authentication a) {
+    return users.byEmail(a.getName()).id();
+  }
+
+  
+  public Object allUsers() {
+    return repository.findAllUsers(
+            (r, n) ->
+                new Account(
+                    r.getString("id"),
+                    r.getString("email"),
+                    r.getString("name"),
+                    r.getString("role"),
+                    r.getString("status"),
+                    JdbcValues.timestamp(r, "joined")));
+  }
+
+  
+  
+  public Object createUser(Authentication a,   CreateUser v) {
+    if (v.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
+      throw ApiException.bad("Mật khẩu tối đa 72 byte UTF-8.");
+    String id = store.id();
+    repository.updateCreateUser(
+            id,
+            v.email().trim().toLowerCase(Locale.ROOT),
+            v.name().trim(),
+            passwords.encode(v.password()),
+            v.role(),
+            v.status());
+    store.audit(actor(a), "user.create");
+    return users.byId(id);
+  }
+
+  
+  public Object updateUser(Authentication a,  String id,   UpdateUser v) {
+    // Lock every admin row in a stable order to preserve at least one active administrator.
+    repository.findUpdateUser();
+    var previous = users.byId(id);
+    if (previous.role().equals("admin")
+        && previous.status().equals("Active")
+        && (!v.role().equals("admin") || !v.status().equals("Active"))
+        && repository.findUpdateUser2(
+                    Integer.class)
+            <= 1) throw ApiException.bad("Phải giữ ít nhất một Admin đang hoạt động.");
+    if (!v.role().equals("instructor")
+        && repository.findUpdateUser3( Integer.class, id)
+            > 0)
+      throw ApiException.bad("Hãy chuyển các lớp cho giảng viên khác trước khi đổi vai trò.");
+    if (!v.role().equals("learner")
+        && repository.findUpdateUser4( Integer.class, id)
+            > 0) throw ApiException.bad("Hãy gỡ đăng ký lớp trước khi đổi vai trò học viên.");
+    repository.updateUpdateUser(
+            v.name().trim(),
+            v.role(),
+            v.status(),
+            id);
+    store.audit(actor(a), "user.update");
+    return users.byId(id);
+  }
+
+  
+  public Object algorithms() {
+    return repository.findAlgorithms(
+            (r, n) ->
+                store.map(
+                    "id",
+                    r.getString("id"),
+                    "topicId",
+                    r.getString("topic_id"),
+                    "name",
+                    r.getString("name"),
+                    "difficulty",
+                    r.getString("difficulty"),
+                    "status",
+                    r.getString("status"),
+                    "config",
+                    store.decode(r.getString("config"))));
+  }
+
+  
+  public Object configure(Authentication a,  String id,   Algorithm v) {
+    if (!store.catalog().isCurrent(id)) throw ApiException.missing();
+    if (v.config().prerequisites().stream().anyMatch(lesson -> !store.catalog().isCurrent(lesson)))
+      throw ApiException.bad("Bài tiên quyết không còn thuộc danh mục hiện tại.");
+    List<Integer> stars = v.config().starThresholds();
+    if (stars.get(0) >= stars.get(1) || stars.get(1) >= stars.get(2))
+      throw ApiException.bad("Ngưỡng điểm sao phải tăng dần.");
+    Set<String> prerequisites = new HashSet<>(v.config().prerequisites());
+    if (prerequisites.size() != v.config().prerequisites().size() || prerequisites.contains(id))
+      throw ApiException.bad("Điều kiện tiên quyết không hợp lệ.");
+    var rules = new HashMap<String, Set<String>>();
+    // Serialize configuration edits so concurrent requests cannot create a cycle together.
+    for (var row : repository.findConfigure()) {
+      String lesson = (String) row.get("id");
+      var required = new HashSet<>(GameService.prerequisites(lesson));
+      var config = (Map<?, ?>) store.decode((String) row.get("config"));
+      if (config.get("prerequisites") instanceof List<?> configured) {
+        for (Object prerequisite : configured) required.add((String) prerequisite);
+      }
+      rules.put(lesson, required);
+    }
+    if (!rules.containsKey(id)) throw ApiException.missing();
+    if (!rules.keySet().containsAll(prerequisites))
+      throw ApiException.bad("Bài tiên quyết không tồn tại.");
+    var pending = new ArrayDeque<>(GameService.prerequisites(id));
+    pending.addAll(prerequisites);
+    var visited = new HashSet<String>();
+    while (!pending.isEmpty()) {
+      String lesson = pending.removeFirst();
+      if (lesson.equals(id)) throw ApiException.bad("Cấu hình tạo vòng lặp bài tiên quyết.");
+      if (visited.add(lesson)) pending.addAll(rules.getOrDefault(lesson, Set.of()));
+    }
+    if (repository.updateConfigure(
+                v.name().trim(),
+                v.difficulty(),
+                v.status(),
+                store.encode(v.config()),
+                id)
+        != 1) throw ApiException.missing();
+    store.audit(actor(a), "algorithm.configure");
+    return algorithms();
+  }
+
+  
+  public Object features() {
+    return repository.findFeatures(
+            (r, n) ->
+                store.map(
+                    "id",
+                    r.getString("id"),
+                    "category",
+                    r.getString("category"),
+                    "title",
+                    r.getString("title"),
+                    "description",
+                    r.getString("description"),
+                    "enabled",
+                    r.getBoolean("enabled")));
+  }
+
+  
+  public Object toggle(Authentication a,  String id,   Feature v) {
+    if (repository.updateToggle( v.enabled(), id) != 1)
+      throw ApiException.missing();
+    store.audit(actor(a), "feature.configure");
+    return features();
+  }
+
+  
+  public Object settings() {
+    return repository.findSettings(
+            (r, n) ->
+                store.map(
+                    "platformName",
+                    r.getString("platform_name"),
+                    "maintenance",
+                    r.getBoolean("maintenance")))
+        .getFirst();
+  }
+
+  
+  public Object settings(Authentication a,   Settings v) {
+    repository.updateSettings(
+            v.platformName().trim(),
+            v.maintenance());
+    store.audit(actor(a), "settings.save");
+    return settings();
+  }
+
+  
+  public Object analytics() {
+    var counts =
+        store.map(
+            "users",
+            count("app_users"),
+            "classrooms",
+            count("classrooms"),
+            "assignments",
+            count("assignments"),
+            "quizzes",
+            count("quizzes"),
+            "materials",
+            count("materials"),
+            "enrollments",
+            count("enrollments"),
+            "algorithms",
+            count("algorithms"));
+    return store.map(
+        "counts",
+        counts,
+        "roles",
+        repository.findAnalytics(
+                (r, n) -> store.map("name", r.getString("role"), "value", r.getLong("total"))),
+        "logs",
+        repository.findAnalytics2(
+                (r, n) ->
+                    store.map(
+                        "action",
+                        r.getString("action"),
+                        "createdAt",
+                        JdbcValues.timestamp(r, "created_at"),
+                        "actor",
+                        r.getString("name"))),
+        "learningResultsAvailable",
+        true);
+  }
+
+  public long count(String table) {
+    return repository.findCount(table);
+  }
+
+  
+  public Object export() {
+    return store.map(
+        "exportedAt",
+        java.time.Instant.now().toString(),
+        "users",
+        allUsers(),
+        "classrooms",
+        classes(),
+        "analytics",
+        analytics(),
+        "settings",
+        settings());
+  }
+
+  
+  public Object classes() {
+    return repository.findClasses( (r, n) -> store.classroom(r));
+  }
+
+  
+  public Object assignInstructor(
+      Authentication a,  String id,   AssignInstructor v) {
+    var instructor = users.byId(v.instructorId());
+    if (!instructor.role().equals("instructor") || !instructor.status().equals("Active"))
+      throw ApiException.bad("Chọn Instructor đang hoạt động.");
+    if (repository.updateAssignInstructor( v.instructorId(), id)
+        != 1) throw ApiException.missing();
+    store.audit(actor(a), "classroom.assign-instructor");
+    return classes();
+  }
+
+  
+  
+  public Object enroll(Authentication a,  String id,   Enrollment v) {
+    var user = users.byId(v.userId());
+    if (!user.role().equals("learner") || !user.status().equals("Active"))
+      throw ApiException.bad("Chọn Learner đang hoạt động.");
+    if (repository.findEnroll( Integer.class, id)
+        != 1) throw ApiException.missing();
+    repository.updateEnroll(
+            store.id(),
+            id,
+            v.userId());
+    store.audit(actor(a), "enrollment.create");
+    return members(id);
+  }
+
+  
+  public Object members( String id) {
+    return repository.findMembers(
+            (r, n) ->
+                store.map(
+                    "id",
+                    r.getString("id"),
+                    "name",
+                    r.getString("name"),
+                    "email",
+                    r.getString("email")),
+            id);
+  }
+
+  
+  
+  public void unenroll(Authentication a,  String id,  String uid) {
+    if (repository.updateUnenroll( id, uid) != 1)
+      throw ApiException.missing();
+    store.audit(actor(a), "enrollment.remove");
+  }
+}
