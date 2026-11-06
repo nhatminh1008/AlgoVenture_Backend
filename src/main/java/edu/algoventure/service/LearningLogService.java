@@ -2,7 +2,9 @@ package edu.algoventure.service;
 import edu.algoventure.repository.JdbcValues;
 
 import edu.algoventure.exception.ApiException;
+import edu.algoventure.dto.GameplayLogDtos;
 import edu.algoventure.model.BubbleTrace;
+import edu.algoventure.model.Catalog;
 import edu.algoventure.model.PracticeCatalog;
 import edu.algoventure.repository.LearningLogRepository;
 import edu.algoventure.repository.UserRepository;
@@ -27,8 +29,9 @@ public class LearningLogService {
   private final UserRepository users;
 
   private final PracticeCatalog catalog;
+  private final Catalog lessons;
 
-  public LearningLogService(PortalService s,UserRepository users,PracticeCatalog catalog, LearningLogRepository repository) { this.repository = repository;  this.s=s; this.users=users; this.catalog=catalog; }
+  public LearningLogService(PortalService s,UserRepository users,PracticeCatalog catalog, Catalog lessons, LearningLogRepository repository) { this.repository = repository;  this.s=s; this.users=users; this.catalog=catalog; this.lessons=lessons; }
 
   public String owner(Authentication auth) { return users.byEmail(auth.getName()).id(); }
 
@@ -120,6 +123,66 @@ public class LearningLogService {
     return s.map("clientAttemptId",id,"acknowledgedSequence",saved.get("event_count"),"status",saved.get("status"));
   }
 
+  public Object uploadGameplay(Authentication auth, UUID id, GameplayLogDtos.Upload upload) {
+    if ("bubble".equals(upload.lessonId()) || !lessons.isCurrent(upload.lessonId())) throw ApiException.missing();
+    if (upload.source().equals("classroom") != (upload.assignmentId() != null))
+      throw ApiException.bad("Nguồn bài chơi không khớp bài giao.");
+
+    String uid = owner(auth), aid = id.toString();
+    repository.findUpload(uid);
+    if (!repository.findUpload2(aid).isEmpty()) throw conflict("Mã lượt chơi đã dùng cho Bubble Sort.");
+    var attempts = repository.findUpload3(uid, aid);
+    String metadata = s.encode(s.map("schemaVersion", upload.schemaVersion(), "engineVersion", upload.engineVersion(),
+        "lessonId", upload.lessonId(), "mode", upload.mode(), "source", upload.source(), "assignmentId", upload.assignmentId(),
+        "difficulty", upload.difficulty(), "stage", upload.stage(), "startedAt", upload.startedAt()));
+    if (!attempts.isEmpty() && !attempts.getFirst().get("metadata").equals(metadata))
+      throw conflict("Mã lượt chơi đã dùng với cấu hình khác.");
+    if (attempts.isEmpty() && upload.assignmentId() != null) {
+      var assignment = repository.findUpload5(upload.assignmentId().toString(), uid);
+      if (assignment.isEmpty() || ((List<?>) s.decode((String) assignment.getFirst().get("lesson_ids"))).stream()
+          .map(Object::toString).flatMap(lesson -> Catalog.currentLessons(lesson).stream()).noneMatch(upload.lessonId()::equals))
+        throw ApiException.missing();
+    }
+
+    var old = repository.findUpload6((r, n) -> r.getString(1), uid, aid);
+    var encoded = new ArrayList<String>();
+    var ids = new HashSet<UUID>();
+    String status = "in_progress";
+    int elapsed = 0;
+    boolean paused = false;
+    for (var event : upload.events()) {
+      int index = encoded.size();
+      if (event.sequence() != index + 1 || !ids.add(event.eventId()) || event.elapsedMs() < elapsed || !status.equals("in_progress"))
+        throw ApiException.bad("Chuỗi sự kiện không liên tục, bị trùng hoặc đã kết thúc.");
+      elapsed = event.elapsedMs();
+      if ("action".equals(event.kind()) != (event.action() != null)
+          || (event.details() != null && (event.action() == null || event.details().values().stream()
+              .anyMatch(value -> !value.isValueNode() || (value.isTextual() && value.textValue().length() > 240)))))
+        throw ApiException.bad("Dữ liệu thao tác không hợp lệ.");
+      switch (event.kind()) {
+        case "pause", "resume" -> {
+          boolean nextPaused = event.kind().equals("pause");
+          if (nextPaused == paused) throw ApiException.bad("Trạng thái tạm dừng không hợp lệ.");
+          paused = nextPaused;
+        }
+        case "completed", "abandoned", "timed_out" -> status = event.kind();
+        default -> {}
+      }
+      String raw = s.encode(event);
+      if (index < old.size() && !old.get(index).equals(raw)) throw conflict("Không được thay đổi sự kiện đã ghi nhận.");
+      encoded.add(raw);
+    }
+    if (attempts.isEmpty()) repository.updateUpload(uid, aid, upload.lessonId(), metadata, Timestamp.from(upload.startedAt()));
+    for (int i = old.size(); i < encoded.size(); i++) {
+      var event = upload.events().get(i);
+      repository.updateUpload2(uid, aid, event.sequence(), event.eventId().toString(), event.kind(),
+          Timestamp.from(event.occurredAt()), encoded.get(i), "{}");
+    }
+    if (encoded.size() >= old.size()) repository.updateUpload3(status, encoded.size(), uid, aid);
+    var saved = repository.findUpload7(uid, aid);
+    return s.map("clientAttemptId", id, "acknowledgedSequence", saved.get("event_count"), "status", saved.get("status"));
+  }
+
   public Map<String,Object> read(String uid,UUID id) {
     var rows=repository.findRead((r,n)->s.map("metadata",r.getString("metadata"),"status",r.getString("status"),"event_count",r.getInt("event_count"),"receivedAt",JdbcValues.timestamp(r,"received_at"),"updatedAt",JdbcValues.timestamp(r,"updated_at")),uid,id.toString());
     if(rows.isEmpty()) throw ApiException.missing();
@@ -134,6 +197,9 @@ public class LearningLogService {
   
   public Object observations(Authentication auth, UUID id) {
     var attempt=read(owner(auth),id);
+    if ("gameplay-v1".equals(((Map<?, ?>) attempt.get("metadata")).get("engineVersion")))
+      return s.map("schemaVersion", 1, "clientAttemptId", id, "metadata", attempt.get("metadata"),
+          "modelStatus", "not_available", "mastery", null, "observations", List.of());
     var events=(List<Map<String,Object>>)attempt.get("events");
     List<Object> observations=new ArrayList<>();
     int decisions=0,correct=0;

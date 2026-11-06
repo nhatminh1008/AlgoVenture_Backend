@@ -1,5 +1,6 @@
 package edu.algoventure.controller;
 
+import edu.algoventure.dto.GameplayLogDtos;
 import edu.algoventure.service.LearningLogService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -15,9 +16,15 @@ public class LearningLogController {
 
   public LearningLogController(LearningLogService service) { this.service = service; }
 
-  @PutMapping("/{id}")
+  @PutMapping(value="/{id}", params="!format")
   public Object upload(Authentication auth,@PathVariable UUID id,@Valid @RequestBody Upload v) {
     return service.upload(auth, id, v);
+  }
+
+  @PutMapping(value="/{id}", params="format=gameplay-v1")
+  public Object uploadGameplay(Authentication auth, @PathVariable UUID id,
+      @Valid @RequestBody GameplayLogDtos.Upload upload) {
+    return service.uploadGameplay(auth, id, upload);
   }
 
   @GetMapping("/{id}") public Object get(Authentication auth,@PathVariable UUID id) {

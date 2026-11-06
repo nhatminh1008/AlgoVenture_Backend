@@ -50,6 +50,33 @@ class BubbleInteractionIntegrationTest {
     return json.readTree(mvc.perform(get("/api/game/me/learning-attempts/"+id+suffix).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
   }
 
+  @Test void gameplayTraceAppendsAcrossRetriesWithoutBecomingBubbleEvidence() throws Exception {
+    String token = register("gameplay.log"), stranger = register("gameplay.stranger");
+    UUID id = UUID.randomUUID();
+    String path = "/api/game/me/learning-attempts/" + id;
+    var action = event(1, "action", 100);
+    action.put("action", "pop");
+    action.put("details", Map.of("value", 3, "correct", true));
+    var payload = new LinkedHashMap<String, Object>(Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1",
+        "lessonId", "stack-pop", "mode", "play", "source", "map", "difficulty", "easy", "stage", 1,
+        "startedAt", "2026-11-02T00:00:00Z", "events", List.of(action)));
+    mvc.perform(put(path).param("format", "gameplay-v1").header("Authorization", token).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
+    String prefix = json.writeValueAsString(payload);
+    var complete = event(2, "completed", 200);
+    payload.put("events", List.of(action, complete));
+    mvc.perform(put(path).param("format", "gameplay-v1").header("Authorization", token).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("completed"));
+    mvc.perform(put(path).param("format", "gameplay-v1").header("Authorization", token).contentType("application/json")
+        .content(prefix)).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(2));
+    assertEquals("pop", read(token, id, "").path("events").get(0).path("event").path("action").asText());
+    assertEquals("not_available", read(token, id, "/observations").path("modelStatus").asText());
+    mvc.perform(get(path).header("Authorization", stranger)).andExpect(status().isNotFound());
+    action.put("details", Map.of("value", 4));
+    mvc.perform(put(path).param("format", "gameplay-v1").header("Authorization", token).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isConflict());
+  }
+
   @Test void assignedBubbleUsesTeacherInputClockAndIsolatedCompletion() throws Exception {
     String token=register("bubble.custom"), stranger=register("bubble.custom-other");
     String owner=jdbc.queryForObject("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);

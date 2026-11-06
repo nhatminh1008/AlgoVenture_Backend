@@ -57,6 +57,7 @@ public class InstructorService {
         // Only evidence explicitly attached to this class; free practice remains private here.
         if(!"classroom".equals(metadata.get("source")) || !assignmentIds.contains(metadata.get("assignmentId"))) continue;
         if("supplementary".equals(metadata.get("activity"))) supplementary++; else minigames++;
+          if (!"bubble-v1".equals(metadata.get("engineVersion"))) continue;
         for(var row:repository.findPractice4(student.get("userId"),attempt.get("client_attempt_id"))) {
           var evaluation=(Map<?,?>)store.decode((String)row.get("evaluation"));
           if(Boolean.TRUE.equals(evaluation.get("firstResponse"))) { observations++; if(Boolean.TRUE.equals(evaluation.get("correct"))) correct++; }

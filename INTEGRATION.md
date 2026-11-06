@@ -32,6 +32,8 @@ Migration V4 thêm learner_profiles, learner_sessions, practice_events. Tiến t
 
 Đối với Bubble Sort mức Khó, client gọi `POST /api/game/me/bubble-challenges` để nhận `{clientAttemptId,input}` gắn với tài khoản. Đề gồm 8 số khác nhau và yêu cầu ít nhất 8 lần đổi chỗ. Client gửi nhật ký qua `PUT /api/game/me/learning-attempts/{clientAttemptId}` trước khi yêu cầu ghi hoàn thành cùng mã lượt. Backend kiểm tra chủ sở hữu, khớp mảng đã cấp và phát lại thao tác. Sau khi nhận đề, lượt đang mở tiếp tục chơi được khi mất mạng và đồng bộ khi kết nối lại. Lượt bổ trợ không tính hoàn thành bài chính. Script tự giải đề được cấp vẫn có thể gửi lời giải hợp lệ.
 
+Các bài thử thách còn lại gửi log qua `PUT /api/game/me/learning-attempts/{clientAttemptId}?format=gameplay-v1`. Log ghi bài học, mức độ, chặng, nguồn, thao tác và trạng thái kết thúc. Client giữ bản chờ gửi theo tài khoản và gửi lại cùng ID khi kết nối trở lại. Learner đọc log của mình qua `GET /api/game/me/learning-attempts/{clientAttemptId}`. Instructor thấy tổng lượt gắn với bài giao của lớp. Cột đúng lần đầu dùng kết quả Bubble Sort do server phát lại. Các thao tác `gameplay-v1` do Game báo và được lưu riêng với kết quả đánh giá đó.
+
 Các bài còn lại gửi sự kiện hoàn thành do engine trình duyệt xác nhận. Backend kiểm tra danh mục, bài tiên quyết và chặng, đồng thời chống ghi trùng. Quiz Classroom chấm hoàn toàn ở server.
 
 Chơi khách vẫn lưu cục bộ. Dữ liệu khách/local cũ không tự nhập thành kết quả server. Kết quả tài khoản lỗi mạng được xếp hàng theo userId, giữ clientAttemptId khi thử lại và hiển thị thông báo chưa đồng bộ. Sandbox không ghi điểm/hoàn thành.
