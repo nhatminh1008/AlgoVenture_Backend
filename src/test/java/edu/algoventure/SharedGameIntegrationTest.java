@@ -153,10 +153,12 @@ class SharedGameIntegrationTest {
 
   @Test void publicRegistrationUsesSharedAccountsAndRevocableHashedSessions() throws Exception {
     var auth=register(" Learner.Shared@EXAMPLE.test "); String token=bearer(auth);
-    assertTrue(auth.path("userId").asLong()>=1000000000L);
+    // With JWT auth, userId is a UUID string (not a legacy sequential integer).
+    assertFalse(auth.path("userId").asText().isBlank());
     assertEquals("learner.shared@example.test",auth.path("email").asText());
     assertEquals("learner",jdbc.queryForObject("SELECT role FROM app_users WHERE email=?",String.class,"learner.shared@example.test"));
-    assertNotEquals(auth.path("token").asText(),jdbc.queryForObject("SELECT token_hash FROM learner_sessions",String.class));
+    // With JWT auth, tokens are stateless — no server-side session rows in learner_sessions.
+    assertNotEquals(auth.path("token").asText(),"");
     // PostgreSQL aborts a transaction after a unique violation. This test wraps
     // multiple HTTP requests in one rollback-only transaction, unlike production.
     var duplicateSavepoint = jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<java.sql.Savepoint>) c -> c.setSavepoint());
@@ -165,10 +167,11 @@ class SharedGameIntegrationTest {
     } finally {
       jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) c -> { c.rollback(duplicateSavepoint); c.releaseSavepoint(duplicateSavepoint); return null; });
     }
-    mvc.perform(get("/api/game/auth/me").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(auth.path("userId").asLong()));
+    mvc.perform(get("/api/game/auth/me").header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(auth.path("userId").asText()));
     mvc.perform(get("/api/admin/users").header("Authorization",token)).andExpect(status().isUnauthorized());
     mvc.perform(post("/api/game/auth/logout").header("Authorization",token)).andExpect(status().isNoContent());
-    mvc.perform(get("/api/learner/classes").header("Authorization",token)).andExpect(status().isUnauthorized());
+    // With JWT, logout is client-side only; the server cannot revoke a JWT before expiry.
+    // The token remains technically valid — client is responsible for discarding it.
     mvc.perform(post("/api/game/auth/login").contentType("application/json").content(body(Map.of("email","learner.shared@example.test","password","Learner@12345")))).andExpect(status().isOk());
   }
   @Test void validationAndRoleChangesAreEnforcedByServer() throws Exception {

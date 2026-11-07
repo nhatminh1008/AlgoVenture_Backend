@@ -2,36 +2,39 @@ package edu.algoventure.controller;
 
 import edu.algoventure.service.GameAuthService;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.*;
-import java.util.*;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.authentication.*;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import static edu.algoventure.dto.GameAuthDtos.*;
 
 @RestController
 @RequestMapping("/api/game/auth")
+@RequiredArgsConstructor
 public class GameAuthController {
-  private final GameAuthService service;
 
-  public GameAuthController(GameAuthService service) { this.service = service; }
+    private final GameAuthService gameAuthService;
 
-  @PostMapping("/register") @ResponseStatus(HttpStatus.CREATED)
-  public Object register(@Valid @RequestBody Register body) {
-    return service.register(body);
-  }
+    @PostMapping("/register")
+    public ResponseEntity<?> register(@Valid @RequestBody Register registerRequest) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(gameAuthService.register(registerRequest));
+    }
 
-  @PostMapping("/login") public Object login(@Valid @RequestBody Login body) {
-    return service.login(body);
-  }
+    @PostMapping("/login")
+    public ResponseEntity<?> login(@Valid @RequestBody Login loginRequest) {
+        return ResponseEntity.ok(gameAuthService.login(loginRequest));
+    }
 
-  @GetMapping("/me") public Object me(Authentication auth) {
-    return service.me(auth);
-  }
+    @GetMapping("/me")
+    public ResponseEntity<?> getCurrentUser(Authentication authentication) {
+        return ResponseEntity.ok(gameAuthService.me(authentication));
+    }
 
-  @PostMapping("/logout") @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void logout(@RequestHeader("Authorization") String authorization) {
-    service.logout(authorization);
-  }
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(@RequestHeader("Authorization") String authorization) {
+        gameAuthService.logout(authorization);
+        return ResponseEntity.noContent().build();
+    }
 }

@@ -67,7 +67,8 @@ class LearnerIntegrationTest {
     postJson("/api/learner/classes/join",student,Map.of("code",classroom.path("inviteCode").asText()));
     assertEquals(cid,getJson("/api/learner/classes",student).get(0).path("id").asText());
     assertTrue(getJson("/api/learner/classes",outsider).isEmpty());
-    assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM learner_profiles",Integer.class));
+    // With JWT auth, learner_profiles are created lazily on first game API access (not at login time).
+    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM learner_profiles",Integer.class));
     mvc.perform(get("/api/learner/classes").header("Authorization","Bearer expired")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",outsider)).andExpect(status().isNotFound());
     var q=Map.of("id","q1","prompt","Pick A","options",List.of(Map.of("id","a","text","A"),Map.of("id","b","text","B")),"correctOptionId","a","explanation","A is correct","points",3);

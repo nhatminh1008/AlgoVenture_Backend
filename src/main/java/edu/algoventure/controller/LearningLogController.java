@@ -3,37 +3,43 @@ package edu.algoventure.controller;
 import edu.algoventure.dto.GameplayLogDtos;
 import edu.algoventure.service.LearningLogService;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.*;
-import java.util.*;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import static edu.algoventure.dto.LearningLogDtos.*;
 
 @RestController
 @RequestMapping("/api/game/me/learning-attempts")
+@RequiredArgsConstructor
 public class LearningLogController {
-  private final LearningLogService service;
 
-  public LearningLogController(LearningLogService service) { this.service = service; }
+    private final LearningLogService learningLogService;
 
-  @PutMapping(value="/{id}", params="!format")
-  public Object upload(Authentication auth,@PathVariable UUID id,@Valid @RequestBody Upload v) {
-    return service.upload(auth, id, v);
-  }
+    @PutMapping(value = "/{attemptId}", params = "!format")
+    public ResponseEntity<?> uploadBubbleAttempt(Authentication authentication,
+                                                  @PathVariable UUID attemptId,
+                                                  @Valid @RequestBody Upload uploadRequest) {
+        return ResponseEntity.ok(learningLogService.upload(authentication, attemptId, uploadRequest));
+    }
 
-  @PutMapping(value="/{id}", params="format=gameplay-v1")
-  public Object uploadGameplay(Authentication auth, @PathVariable UUID id,
-      @Valid @RequestBody GameplayLogDtos.Upload upload) {
-    return service.uploadGameplay(auth, id, upload);
-  }
+    @PutMapping(value = "/{attemptId}", params = "format=gameplay-v1")
+    public ResponseEntity<?> uploadGameplayAttempt(Authentication authentication,
+                                                    @PathVariable UUID attemptId,
+                                                    @Valid @RequestBody GameplayLogDtos.Upload uploadRequest) {
+        return ResponseEntity.ok(learningLogService.uploadGameplay(authentication, attemptId, uploadRequest));
+    }
 
-  @GetMapping("/{id}") public Object get(Authentication auth,@PathVariable UUID id) {
-    return service.get(auth, id);
-  }
+    @GetMapping("/{attemptId}")
+    public ResponseEntity<?> getAttempt(Authentication authentication,
+                                        @PathVariable UUID attemptId) {
+        return ResponseEntity.ok(learningLogService.get(authentication, attemptId));
+    }
 
-  @GetMapping("/{id}/observations")
-  @SuppressWarnings("unchecked")
-  public Object observations(Authentication auth,@PathVariable UUID id) {
-    return service.observations(auth, id);
-  }
+    @GetMapping("/{attemptId}/observations")
+    public ResponseEntity<?> getObservations(Authentication authentication,
+                                             @PathVariable UUID attemptId) {
+        return ResponseEntity.ok(learningLogService.observations(authentication, attemptId));
+    }
 }

@@ -3,7 +3,7 @@ package edu.algoventure.service;
 import edu.algoventure.exception.ApiException;
 import edu.algoventure.repository.GameAuthRepository;
 import edu.algoventure.repository.UserRepository;
-import edu.algoventure.security.LearnerSessions;
+import edu.algoventure.security.JwtTokenService;
 import edu.algoventure.service.PortalService;
 import jakarta.validation.constraints.*;
 import java.nio.charset.StandardCharsets;
@@ -29,30 +29,49 @@ public class GameAuthService {
 
   private final AuthenticationManager manager;
 
-  private final LearnerSessions sessions;
+  private final JwtTokenService jwtTokenService;
 
-  public GameAuthService(PortalService store, UserRepository users, PasswordEncoder passwords, AuthenticationManager manager, LearnerSessions sessions, GameAuthRepository repository) { this.repository = repository; 
-    this.store=store; this.users=users; this.passwords=passwords; this.manager=manager; this.sessions=sessions;
+  public GameAuthService(PortalService store, UserRepository users, PasswordEncoder passwords, AuthenticationManager manager, JwtTokenService jwtTokenService, GameAuthRepository repository) {
+    this.repository = repository;
+    this.store = store;
+    this.users = users;
+    this.passwords = passwords;
+    this.manager = manager;
+    this.jwtTokenService = jwtTokenService;
   }
 
    
-  public Object register(  Register body) {
+  public Object register(Register body) {
     if(body.password().getBytes(StandardCharsets.UTF_8).length>72) throw ApiException.bad("Mật khẩu tối đa 72 byte UTF-8.");
-    String id=store.id();
-    repository.updateRegister(id,body.email().trim().toLowerCase(Locale.ROOT),body.fullName().trim(),passwords.encode(body.password()));
-    store.audit(id,"learner.register");
-    return sessions.issue(users.byId(id));
+    String id = store.id();
+    repository.updateRegister(id, body.email().trim().toLowerCase(Locale.ROOT), body.fullName().trim(), passwords.encode(body.password()));
+    store.audit(id, "learner.register");
+    return jwtTokenService.issueToken(users.byId(id));
   }
 
-   public Object login(  Login body) {
+   public Object login(Login body) {
     try {
-      var auth=manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(body.email().trim().toLowerCase(Locale.ROOT),body.password()));
-      return sessions.issue(users.byEmail(auth.getName()));
-    } catch(AuthenticationException ex) { throw new ApiException(HttpStatus.UNAUTHORIZED,"Email hoặc mật khẩu không đúng, hoặc tài khoản đã bị khóa."); }
+      var auth = manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(body.email().trim().toLowerCase(Locale.ROOT), body.password()));
+      return jwtTokenService.issueToken(users.byEmail(auth.getName()));
+    } catch(AuthenticationException ex) { throw new ApiException(HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng, hoặc tài khoản đã bị khóa."); }
   }
 
-   public Object me(Authentication auth) { return sessions.account(users.byEmail(auth.getName())); }
+   @Transactional(readOnly = true)
+  public Object me(Authentication auth) {
+    var account = users.byEmail(auth.getName());
+    JwtTokenService.requireLearner(account);
+    Map<String, Object> response = new HashMap<>();
+    response.put("userId", account.id());
+    response.put("email", account.email());
+    response.put("fullName", account.name());
+    response.put("role", "LEARNER");
+    return response;
+  }
 
    
-  public void logout( String authorization) { sessions.revoke(authorization); }
+  public void logout(String authorization) {
+    // JWT không cần server-side revoke
+    // Client chỉ cần xóa token locally
+    // Token sẽ tự hết hạn sau 8 giờ
+  }
 }

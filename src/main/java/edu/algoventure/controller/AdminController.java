@@ -2,9 +2,9 @@ package edu.algoventure.controller;
 
 import edu.algoventure.service.AdminService;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.*;
-import java.util.*;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import static edu.algoventure.dto.AdminDtos.*;
@@ -12,92 +12,105 @@ import static edu.algoventure.dto.PortalDtos.*;
 
 @RestController
 @RequestMapping("/api/admin")
+@RequiredArgsConstructor
 public class AdminController {
-  private final AdminService service;
 
-  public AdminController(AdminService service) { this.service = service; }
+    private final AdminService adminService;
 
-  @GetMapping("/users")
-  public Object allUsers() {
-    return service.allUsers();
-  }
+    @GetMapping("/users")
+    public ResponseEntity<?> getAllUsers() {
+        return ResponseEntity.ok(adminService.allUsers());
+    }
 
-  @PostMapping("/users")
-  @ResponseStatus(HttpStatus.CREATED)
-  public Object createUser(Authentication a, @Valid @RequestBody CreateUser v) {
-    return service.createUser(a, v);
-  }
+    @PostMapping("/users")
+    public ResponseEntity<?> createUser(Authentication authentication,
+                                        @Valid @RequestBody CreateUser createUser) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(adminService.createUser(authentication, createUser));
+    }
 
-  @PutMapping("/users/{id}")
-  public Object updateUser(Authentication a, @PathVariable String id, @Valid @RequestBody UpdateUser v) {
-    return service.updateUser(a, id, v);
-  }
+    @PutMapping("/users/{userId}")
+    public ResponseEntity<?> updateUser(Authentication authentication,
+                                        @PathVariable String userId,
+                                        @Valid @RequestBody UpdateUser updateUser) {
+        return ResponseEntity.ok(adminService.updateUser(authentication, userId, updateUser));
+    }
 
-  @GetMapping("/algorithms")
-  public Object algorithms() {
-    return service.algorithms();
-  }
+    @GetMapping("/algorithms")
+    public ResponseEntity<?> getAlgorithms() {
+        return ResponseEntity.ok(adminService.algorithms());
+    }
 
-  @PutMapping("/algorithms/{id}")
-  public Object configure(Authentication a, @PathVariable String id, @Valid @RequestBody Algorithm v) {
-    return service.configure(a, id, v);
-  }
+    @PutMapping("/algorithms/{algorithmId}")
+    public ResponseEntity<?> configureAlgorithm(Authentication authentication,
+                                                 @PathVariable String algorithmId,
+                                                 @Valid @RequestBody Algorithm algorithm) {
+        return ResponseEntity.ok(adminService.configure(authentication, algorithmId, algorithm));
+    }
 
-  @GetMapping("/features")
-  public Object features() {
-    return service.features();
-  }
+    @GetMapping("/features")
+    public ResponseEntity<?> getFeatures() {
+        return ResponseEntity.ok(adminService.features());
+    }
 
-  @PutMapping("/features/{id}")
-  public Object toggle(Authentication a, @PathVariable String id, @Valid @RequestBody Feature v) {
-    return service.toggle(a, id, v);
-  }
+    @PutMapping("/features/{featureId}")
+    public ResponseEntity<?> toggleFeature(Authentication authentication,
+                                           @PathVariable String featureId,
+                                           @Valid @RequestBody Feature feature) {
+        return ResponseEntity.ok(adminService.toggle(authentication, featureId, feature));
+    }
 
-  @GetMapping("/settings")
-  public Object settings() {
-    return service.settings();
-  }
+    @GetMapping("/settings")
+    public ResponseEntity<?> getSettings() {
+        return ResponseEntity.ok(adminService.settings());
+    }
 
-  @PutMapping("/settings")
-  public Object settings(Authentication a, @Valid @RequestBody Settings v) {
-    return service.settings(a, v);
-  }
+    @PutMapping("/settings")
+    public ResponseEntity<?> updateSettings(Authentication authentication,
+                                            @Valid @RequestBody Settings settings) {
+        return ResponseEntity.ok(adminService.settings(authentication, settings));
+    }
 
-  @GetMapping("/analytics")
-  public Object analytics() {
-    return service.analytics();
-  }
+    @GetMapping("/analytics")
+    public ResponseEntity<?> getAnalytics() {
+        return ResponseEntity.ok(adminService.analytics());
+    }
 
-  @GetMapping("/export")
-  public Object export() {
-    return service.export();
-  }
+    @GetMapping("/export")
+    public ResponseEntity<?> exportData() {
+        return ResponseEntity.ok(adminService.export());
+    }
 
-  @GetMapping("/classes")
-  public Object classes() {
-    return service.classes();
-  }
+    @GetMapping("/classes")
+    public ResponseEntity<?> getAllClasses() {
+        return ResponseEntity.ok(adminService.classes());
+    }
 
-  @PutMapping("/classes/{id}/instructor")
-  public Object assignInstructor(
-      Authentication a, @PathVariable String id, @Valid @RequestBody AssignInstructor v) {
-    return service.assignInstructor(a, id, v);
-  }
+    @PutMapping("/classes/{classId}/instructor")
+    public ResponseEntity<?> assignInstructor(Authentication authentication,
+                                              @PathVariable String classId,
+                                              @Valid @RequestBody AssignInstructor assignInstructor) {
+        return ResponseEntity.ok(adminService.assignInstructor(authentication, classId, assignInstructor));
+    }
 
-  @PostMapping("/classes/{id}/members")
-  @ResponseStatus(HttpStatus.CREATED)
-  public Object enroll(Authentication a, @PathVariable String id, @Valid @RequestBody Enrollment v) {
-    return service.enroll(a, id, v);
-  }
+    @PostMapping("/classes/{classId}/members")
+    public ResponseEntity<?> enrollMember(Authentication authentication,
+                                          @PathVariable String classId,
+                                          @Valid @RequestBody Enrollment enrollment) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(adminService.enroll(authentication, classId, enrollment));
+    }
 
-  @GetMapping("/classes/{id}/members")
-  public Object members(@PathVariable String id) {
-    return service.members(id);
-  }
+    @GetMapping("/classes/{classId}/members")
+    public ResponseEntity<?> getMembers(@PathVariable String classId) {
+        return ResponseEntity.ok(adminService.members(classId));
+    }
 
-  @DeleteMapping("/classes/{id}/members/{uid}")
-  @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void unenroll(Authentication a, @PathVariable String id, @PathVariable String uid) {
-    service.unenroll(a, id, uid);
-  }
+    @DeleteMapping("/classes/{classId}/members/{userId}")
+    public ResponseEntity<Void> unenrollMember(Authentication authentication,
+                                               @PathVariable String classId,
+                                               @PathVariable String userId) {
+        adminService.unenroll(authentication, classId, userId);
+        return ResponseEntity.noContent().build();
+    }
 }

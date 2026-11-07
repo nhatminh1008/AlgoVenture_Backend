@@ -3,8 +3,9 @@ package edu.algoventure.controller;
 import edu.algoventure.service.InstructorService;
 import jakarta.validation.Valid;
 import java.io.IOException;
-import java.util.*;
-import org.springframework.http.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -12,92 +13,105 @@ import static edu.algoventure.dto.PortalDtos.*;
 
 @RestController
 @RequestMapping("/api/instructor")
+@RequiredArgsConstructor
 public class InstructorController {
-  private final InstructorService service;
 
-  public InstructorController(InstructorService service) { this.service = service; }
+    private final InstructorService instructorService;
 
-  @GetMapping("/state")
-  public Map<String, Object> state(Authentication a) {
-    return service.state(a);
-  }
+    @GetMapping("/state")
+    public ResponseEntity<?> getInstructorState(Authentication authentication) {
+        return ResponseEntity.ok(instructorService.state(authentication));
+    }
 
-  @GetMapping("/curriculum")
-  public Object curriculum() {
-    return service.curriculum();
-  }
+    @GetMapping("/curriculum")
+    public ResponseEntity<?> getCurriculum() {
+        return ResponseEntity.ok(instructorService.curriculum());
+    }
 
-  @GetMapping("/classes/{id}/practice")
-  public Object practice(Authentication a,@PathVariable String id) {
-    return service.practice(a, id);
-  }
+    @GetMapping("/classes/{classId}/practice")
+    public ResponseEntity<?> getPracticeReport(Authentication authentication,
+                                               @PathVariable String classId) {
+        return ResponseEntity.ok(instructorService.practice(authentication, classId));
+    }
 
-  @PostMapping("/classes")
-  @ResponseStatus(HttpStatus.CREATED)
-  public Object createClass(Authentication a, @Valid @RequestBody Classroom v) {
-    return service.createClass(a, v);
-  }
+    @PostMapping("/classes")
+    public ResponseEntity<?> createClass(Authentication authentication,
+                                         @Valid @RequestBody Classroom classroom) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(instructorService.createClass(authentication, classroom));
+    }
 
-  @PutMapping("/classes/{id}")
-  public Object updateClass(Authentication a, @PathVariable String id, @Valid @RequestBody Classroom v) {
-    return service.updateClass(a, id, v);
-  }
+    @PutMapping("/classes/{classId}")
+    public ResponseEntity<?> updateClass(Authentication authentication,
+                                         @PathVariable String classId,
+                                         @Valid @RequestBody Classroom classroom) {
+        return ResponseEntity.ok(instructorService.updateClass(authentication, classId, classroom));
+    }
 
-  @PostMapping("/assignments")
-  @ResponseStatus(HttpStatus.CREATED)
-  public Object createAssignment(Authentication a, @Valid @RequestBody Assignment v) {
-    return service.createAssignment(a, v);
-  }
+    @PostMapping("/assignments")
+    public ResponseEntity<?> createAssignment(Authentication authentication,
+                                              @Valid @RequestBody Assignment assignment) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(instructorService.createAssignment(authentication, assignment));
+    }
 
-  @PutMapping("/assignments/{id}")
-  public Object updateAssignment(
-      Authentication a, @PathVariable String id, @Valid @RequestBody Assignment v) {
-    return service.updateAssignment(a, id, v);
-  }
+    @PutMapping("/assignments/{assignmentId}")
+    public ResponseEntity<?> updateAssignment(Authentication authentication,
+                                              @PathVariable String assignmentId,
+                                              @Valid @RequestBody Assignment assignment) {
+        return ResponseEntity.ok(instructorService.updateAssignment(authentication, assignmentId, assignment));
+    }
 
-  @PostMapping("/quizzes")
-  @ResponseStatus(HttpStatus.CREATED)
-  public Object createQuiz(Authentication a, @Valid @RequestBody Quiz v) {
-    return service.createQuiz(a, v);
-  }
+    @PostMapping("/quizzes")
+    public ResponseEntity<?> createQuiz(Authentication authentication,
+                                        @Valid @RequestBody Quiz quiz) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(instructorService.createQuiz(authentication, quiz));
+    }
 
-  @PutMapping("/quizzes/{id}")
-  public Object updateQuiz(Authentication a, @PathVariable String id, @Valid @RequestBody Quiz v) {
-    return service.updateQuiz(a, id, v);
-  }
+    @PutMapping("/quizzes/{quizId}")
+    public ResponseEntity<?> updateQuiz(Authentication authentication,
+                                        @PathVariable String quizId,
+                                        @Valid @RequestBody Quiz quiz) {
+        return ResponseEntity.ok(instructorService.updateQuiz(authentication, quizId, quiz));
+    }
 
-  @DeleteMapping("/quizzes/{id}")
-  @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void deleteQuiz(Authentication a, @PathVariable String id) {
-    service.deleteQuiz(a, id);
-  }
+    @DeleteMapping("/quizzes/{quizId}")
+    public ResponseEntity<Void> deleteQuiz(Authentication authentication,
+                                           @PathVariable String quizId) {
+        instructorService.deleteQuiz(authentication, quizId);
+        return ResponseEntity.noContent().build();
+    }
 
-  @GetMapping("/classes/{cid}/materials")
-  public Object materials(Authentication a, @PathVariable String cid) {
-    return service.materials(a, cid);
-  }
+    @GetMapping("/classes/{classId}/materials")
+    public ResponseEntity<?> getMaterials(Authentication authentication,
+                                          @PathVariable String classId) {
+        return ResponseEntity.ok(instructorService.materials(authentication, classId));
+    }
 
-  @PostMapping("/classes/{cid}/materials")
-  @ResponseStatus(HttpStatus.CREATED)
-  public Object upload(
-      Authentication a,
-      @PathVariable String cid,
-      @RequestParam MultipartFile file,
-      @RequestParam String title,
-      @RequestParam(defaultValue = "") String description)
-      throws IOException {
-    return service.upload(a, cid, file, title, description);
-  }
+    @PostMapping("/classes/{classId}/materials")
+    public ResponseEntity<?> uploadMaterial(Authentication authentication,
+                                            @PathVariable String classId,
+                                            @RequestParam MultipartFile file,
+                                            @RequestParam String title,
+                                            @RequestParam(defaultValue = "") String description)
+            throws IOException {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(instructorService.upload(authentication, classId, file, title, description));
+    }
 
-  @GetMapping("/classes/{cid}/materials/{id}/download")
-  public ResponseEntity<byte[]> download(
-      Authentication a, @PathVariable String cid, @PathVariable String id) {
-    return service.download(a, cid, id);
-  }
+    @GetMapping("/classes/{classId}/materials/{materialId}/download")
+    public ResponseEntity<byte[]> downloadMaterial(Authentication authentication,
+                                                   @PathVariable String classId,
+                                                   @PathVariable String materialId) {
+        return instructorService.download(authentication, classId, materialId);
+    }
 
-  @DeleteMapping("/classes/{cid}/materials/{id}")
-  @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void deleteMaterial(Authentication a, @PathVariable String cid, @PathVariable String id) {
-    service.deleteMaterial(a, cid, id);
-  }
+    @DeleteMapping("/classes/{classId}/materials/{materialId}")
+    public ResponseEntity<Void> deleteMaterial(Authentication authentication,
+                                               @PathVariable String classId,
+                                               @PathVariable String materialId) {
+        instructorService.deleteMaterial(authentication, classId, materialId);
+        return ResponseEntity.noContent().build();
+    }
 }
