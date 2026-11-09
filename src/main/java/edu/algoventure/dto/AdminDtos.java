@@ -28,4 +28,9 @@ public final class AdminDtos {
   public record AssignInstructor(@NotBlank String instructorId) {}
 
   public record Enrollment(@NotBlank String userId) {}
+
+  /** Public profile fields; role, status and password are deliberately excluded. */
+  public record PersonalProfile(
+      @NotBlank @Email @Size(max = 254) String email,
+      @NotBlank @Size(max = 100) String name) {}
 }

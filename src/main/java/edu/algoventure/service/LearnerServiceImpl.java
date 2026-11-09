@@ -4,6 +4,9 @@ import edu.algoventure.repository.JdbcValues;
 import edu.algoventure.exception.ApiException;
 import edu.algoventure.repository.LearnerRepository;
 import edu.algoventure.repository.UserRepository;
+import edu.algoventure.persistence.entity.EnrollmentEntity;
+import edu.algoventure.persistence.repository.ClassroomJpaRepository;
+import edu.algoventure.persistence.repository.EnrollmentJpaRepository;
 import edu.algoventure.service.PortalService;
 import jakarta.validation.constraints.*;
 import java.time.*;
@@ -20,8 +23,10 @@ public class LearnerServiceImpl implements LearnerService {
   private final PortalService s;
 
   private final UserRepository users;
+  private final ClassroomJpaRepository classrooms;
+  private final EnrollmentJpaRepository enrollments;
 
-  public LearnerServiceImpl(PortalService s, UserRepository users, LearnerRepository repository) { this.repository = repository;  this.s=s; this.users=users; }
+  public LearnerServiceImpl(PortalService s, UserRepository users, LearnerRepository repository, ClassroomJpaRepository classrooms, EnrollmentJpaRepository enrollments) { this.repository = repository;  this.s=s; this.users=users; this.classrooms=classrooms; this.enrollments=enrollments; }
 
   public String user(Authentication a) {
     String id=users.byEmail(a.getName()).id();
@@ -47,15 +52,16 @@ public class LearnerServiceImpl implements LearnerService {
 
     public Object join(Authentication a,  Join v) {
     String uid=user(a);
-    String cid=repository.findJoin((r,n)->r.getString(1),v.code().toUpperCase(Locale.ROOT)).stream().findFirst().orElseThrow(()->ApiException.bad("Mã mời không tồn tại."));
-    if(repository.findJoin2(Integer.class,uid,cid)>0) throw ApiException.bad("Bạn đã tham gia lớp này.");
-    repository.updateJoin(s.id(),cid,uid);
+    String cid=classrooms.findByInviteCode(v.code().toUpperCase(Locale.ROOT)).map(c -> c.getId()).orElseThrow(()->ApiException.bad("Mã mời không tồn tại."));
+    if(enrollments.existsByUserIdAndClassId(uid,cid)) throw ApiException.bad("Bạn đã tham gia lớp này.");
+    enrollments.saveAndFlush(new EnrollmentEntity(s.id(),cid,uid));
     return classroom(uid,cid);
   }
 
     public void leave(Authentication a, String cid) {
     String uid=user(a);enrolled(uid,cid);
-    repository.updateLeave(uid,cid);
+    enrollments.delete(enrollments.findByUserIdAndClassId(uid,cid).orElseThrow(ApiException::missing));
+    enrollments.flush();
   }
 
   public String deadline(Object date) {

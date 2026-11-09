@@ -36,6 +36,26 @@ public class AdminController {
         return ResponseEntity.ok(adminService.updateUser(authentication, userId, updateUser));
     }
 
+    /** Soft delete: retains the account row and related history, but revokes access immediately. */
+    @DeleteMapping("/users/{userId}")
+    public ResponseEntity<Void> deactivateUser(Authentication authentication, @PathVariable String userId) {
+        adminService.deactivateUser(authentication, userId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/me/profile")
+    public ResponseEntity<?> updateMyProfile(Authentication authentication,
+                                             @Valid @RequestBody PersonalProfile profile) {
+        return ResponseEntity.ok(adminService.updateMyProfile(authentication, profile));
+    }
+
+    @PutMapping("/learners/{learnerId}/profile")
+    public ResponseEntity<?> updateLearnerProfile(Authentication authentication,
+                                                  @PathVariable String learnerId,
+                                                  @Valid @RequestBody PersonalProfile profile) {
+        return ResponseEntity.ok(adminService.updateLearnerProfile(authentication, learnerId, profile));
+    }
+
     @GetMapping("/algorithms")
     public ResponseEntity<?> getAlgorithms() {
         return ResponseEntity.ok(adminService.algorithms());

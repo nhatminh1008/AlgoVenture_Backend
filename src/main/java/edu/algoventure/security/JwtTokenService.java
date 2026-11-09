@@ -1,6 +1,7 @@
 package edu.algoventure.security;
 
 import edu.algoventure.model.Account;
+import edu.algoventure.model.UserStatus;
 import edu.algoventure.repository.UserRepository;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -56,7 +57,7 @@ public class JwtTokenService {
     }
 
     public static void requireLearner(Account account) {
-        if (!account.role().equals("learner") || !account.status().equals("Active")) {
+        if (!account.role().equals("learner") || !account.status().equals(UserStatus.ACTIVE.value())) {
             throw new edu.algoventure.exception.ApiException(
                 org.springframework.http.HttpStatus.FORBIDDEN,
                 "Tài khoản học viên không có quyền truy cập hoặc đã bị khóa.");

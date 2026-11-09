@@ -10,6 +10,9 @@ public interface AdminService {
     Object allUsers();
     Object createUser(Authentication a, CreateUser v);
     Object updateUser(Authentication a, String id, UpdateUser v);
+    void deactivateUser(Authentication a, String id);
+    Object updateMyProfile(Authentication a, PersonalProfile v);
+    Object updateLearnerProfile(Authentication a, String learnerId, PersonalProfile v);
     Object algorithms();
     Object configure(Authentication a, String id, Algorithm v);
     Object features();

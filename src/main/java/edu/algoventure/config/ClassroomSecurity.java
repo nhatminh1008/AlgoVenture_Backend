@@ -1,6 +1,7 @@
 package edu.algoventure.config;
 
 import edu.algoventure.exception.ApiException;
+import edu.algoventure.model.UserStatus;
 import edu.algoventure.repository.UserRepository;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
@@ -52,7 +53,7 @@ public class ClassroomSecurity {
             try {
               String email = auth.getName();
               var account = users.byEmail(email);
-              if (!account.role().equals("learner") || !account.status().equals("Active")) {
+              if (!account.role().equals("learner") || !account.status().equals(UserStatus.ACTIVE.value())) {
                 SecurityContextHolder.clearContext();
                 SecurityConfig.error(r,403,"Tài khoản học viên không có quyền truy cập hoặc đã bị khóa.");
                 return;

@@ -10,6 +10,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import static edu.algoventure.dto.PortalDtos.*;
+import static edu.algoventure.dto.AdminDtos.PersonalProfile;
 
 @RestController
 @RequestMapping("/api/instructor")
@@ -17,6 +18,12 @@ import static edu.algoventure.dto.PortalDtos.*;
 public class InstructorController {
 
     private final InstructorService instructorService;
+
+    @PutMapping("/me/profile")
+    public ResponseEntity<?> updateMyProfile(Authentication authentication,
+                                             @Valid @RequestBody PersonalProfile profile) {
+        return ResponseEntity.ok(instructorService.updateMyProfile(authentication, profile));
+    }
 
     @GetMapping("/state")
     public ResponseEntity<?> getInstructorState(Authentication authentication) {

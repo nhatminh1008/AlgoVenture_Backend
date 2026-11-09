@@ -5,6 +5,8 @@ import edu.algoventure.repository.JdbcValues;
 import edu.algoventure.exception.ApiException;
 import edu.algoventure.repository.InstructorRepository;
 import edu.algoventure.repository.UserRepository;
+import edu.algoventure.persistence.entity.MaterialEntity;
+import edu.algoventure.persistence.repository.MaterialJpaRepository;
 
 import edu.algoventure.service.PortalService;
 import java.io.IOException;
@@ -16,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import static edu.algoventure.dto.PortalDtos.*;
+import static edu.algoventure.dto.AdminDtos.PersonalProfile;
 
 @org.springframework.stereotype.Service
 @Transactional
@@ -24,14 +27,23 @@ public class InstructorServiceImpl implements InstructorService {
   private final PortalService store;
 
   private final UserRepository users;
+  private final MaterialJpaRepository materials;
 
-  public InstructorServiceImpl(PortalService store, UserRepository users, InstructorRepository repository) { this.repository = repository; 
+  public InstructorServiceImpl(PortalService store, UserRepository users, InstructorRepository repository, MaterialJpaRepository materials) { this.repository = repository;
     this.store = store;
     this.users = users;
+    this.materials = materials;
   }
 
   public String owner(Authentication a) {
     return users.byEmail(a.getName()).id();
+  }
+
+  public Object updateMyProfile(Authentication a, PersonalProfile profile) {
+    String id = owner(a);
+    var updated = users.updatePersonal(id, profile.email(), profile.name());
+    store.audit(id, "instructor.profile.update");
+    return updated;
   }
 
   @Transactional(readOnly = true)
@@ -170,15 +182,8 @@ public class InstructorServiceImpl implements InstructorService {
     if (title.isBlank() || title.trim().length() > 120 || description.length() > 500)
       throw ApiException.bad("Tên tài liệu tối đa 120 ký tự, mô tả tối đa 500 ký tự.");
     String id = store.id();
-    repository.updateUpload(
-            id,
-            cid,
-            title.trim(),
-            description.trim(),
-            filename,
-            file.getSize(),
-            TYPES.get(extension),
-            file.getBytes());
+    materials.saveAndFlush(new MaterialEntity(
+        id, cid, title.trim(), description.trim(), filename, file.getSize(), TYPES.get(extension), file.getBytes()));
     store.audit(owner, "material.upload");
     return repository.findUpload( (r, n) -> material(r), id)
         .getFirst();
@@ -214,8 +219,8 @@ public class InstructorServiceImpl implements InstructorService {
     store.ownedClass(cid, owner);
     if (repository.findDeleteMaterial( Integer.class, id)
         > 0) throw ApiException.bad("Tài liệu đang được sử dụng bởi bộ câu hỏi.");
-    if (repository.updateDeleteMaterial( id, cid) != 1)
-      throw ApiException.missing();
+    materials.delete(materials.findByIdAndClassId(id, cid).orElseThrow(ApiException::missing));
+    materials.flush();
     store.audit(owner, "material.delete");
   }
 }

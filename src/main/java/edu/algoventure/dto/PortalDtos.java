@@ -59,11 +59,11 @@ public class PortalDtos {
       @NotBlank @Email @Size(max = 254) String email,
       @NotBlank @Size(max = 100) String name,
       @NotNull @Pattern(regexp = "admin|instructor|learner") String role,
-      @NotNull @Pattern(regexp = "Active|Pending|Suspended") String status,
+      @NotNull @Pattern(regexp = "Active|Pending|Suspended|Deactive") String status,
       @NotBlank @Size(min = 10, max = 72) String password) {}
 
   public record UpdateUser(
       @NotBlank @Size(max = 100) String name,
       @NotNull @Pattern(regexp = "admin|instructor|learner") String role,
-      @NotNull @Pattern(regexp = "Active|Pending|Suspended") String status) {}
+      @NotNull @Pattern(regexp = "Active|Pending|Suspended|Deactive") String status) {}
 }

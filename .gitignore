@@ -1,5 +1,6 @@
 target/
 .runtime/
+.m2-cache/
 .env
 *.log
 .idea/

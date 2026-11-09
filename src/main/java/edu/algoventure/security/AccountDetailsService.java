@@ -1,6 +1,7 @@
 package edu.algoventure.security;
 
 import edu.algoventure.exception.ApiException;
+import edu.algoventure.model.UserStatus;
 import edu.algoventure.repository.UserRepository;
 import java.util.Locale;
 import org.springframework.security.core.userdetails.*;
@@ -19,7 +20,7 @@ public class AccountDetailsService implements UserDetailsService {
       return User.withUsername(account.email())
           .password(users.passwordHash(account.id()))
           .roles(account.role().toUpperCase(Locale.ROOT))
-          .disabled(!account.status().equals("Active"))
+          .disabled(!account.status().equals(UserStatus.ACTIVE.value()))
           .build();
     } catch (ApiException ex) {
       throw new UsernameNotFoundException("Invalid credentials");

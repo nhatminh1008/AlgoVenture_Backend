@@ -456,6 +456,67 @@ class PortalIntegrationTest {
   }
 
   @Test
+  void adminSoftDeletesUserByChangingStatusToDeactive() throws Exception {
+    var admin = login("admin");
+    var created = mvc.perform(
+            post("/api/admin/users")
+                .session(admin)
+                .with(csrf())
+                .contentType("application/json")
+                .content("{\"email\":\"deactivate.learner@example.test\",\"name\":\"Learner\",\"role\":\"learner\",\"status\":\"Active\",\"password\":\"Learner@Test123\"}"))
+        .andExpect(status().isCreated())
+        .andReturn();
+    String userId = body(created).path("id").asText();
+
+    mvc.perform(delete("/api/admin/users/" + userId).session(admin).with(csrf()))
+        .andExpect(status().isNoContent());
+    assertEquals("Deactive", users.byId(userId).status());
+    assertTrue(users.all().stream().anyMatch(user -> user.id().equals(userId)));
+
+    mvc.perform(
+            post("/api/auth/login")
+                .with(csrf())
+                .contentType("application/json")
+                .content("{\"email\":\"deactivate.learner@example.test\",\"password\":\"Learner@Test123\"}"))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void adminAndInstructorCanUpdatePermittedPersonalProfiles() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+
+    mvc.perform(
+            put("/api/instructor/me/profile")
+                .session(instructor)
+                .with(csrf())
+                .contentType("application/json")
+                .content("{\"email\":\"instructor@algoventure.edu\",\"name\":\"Updated Instructor\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.name").value("Updated Instructor"));
+
+    var created = mvc.perform(
+            post("/api/admin/users")
+                .session(admin)
+                .with(csrf())
+                .contentType("application/json")
+                .content("{\"email\":\"profile.learner@example.test\",\"name\":\"Learner\",\"role\":\"learner\",\"status\":\"Active\",\"password\":\"Learner@Test123\"}"))
+        .andExpect(status().isCreated())
+        .andReturn();
+    String learnerId = body(created).path("id").asText();
+
+    mvc.perform(
+            put("/api/admin/learners/" + learnerId + "/profile")
+                .session(admin)
+                .with(csrf())
+                .contentType("application/json")
+                .content("{\"email\":\"profile.learner.updated@example.test\",\"name\":\"Updated Learner\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.email").value("profile.learner.updated@example.test"))
+        .andExpect(jsonPath("$.name").value("Updated Learner"));
+  }
+
+  @Test
   void adminConfigurationPersistsAndValidatesThresholds() throws Exception {
     var admin = login("admin");
     mvc.perform(

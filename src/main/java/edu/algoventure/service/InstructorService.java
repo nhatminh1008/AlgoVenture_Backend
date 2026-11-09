@@ -6,9 +6,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.multipart.MultipartFile;
 import static edu.algoventure.dto.PortalDtos.*;
+import static edu.algoventure.dto.AdminDtos.PersonalProfile;
 
 public interface InstructorService {
     String owner(Authentication authentication);
+    Object updateMyProfile(Authentication authentication, PersonalProfile profile);
     Map<String, Object> state(Authentication authentication);
     Object curriculum();
     Object practice(Authentication authentication, String classId);

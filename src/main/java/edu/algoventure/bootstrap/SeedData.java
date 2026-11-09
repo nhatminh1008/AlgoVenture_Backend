@@ -2,6 +2,7 @@ package edu.algoventure.bootstrap;
 
 import edu.algoventure.model.Catalog;
 import edu.algoventure.repository.SeedRepository;
+import edu.algoventure.repository.UserRepository;
 import edu.algoventure.service.PortalService;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class SeedData implements ApplicationRunner {
   private final SeedRepository repository;
+  private final UserRepository users;
   private final PortalService store;
 
   private final PasswordEncoder passwords;
@@ -27,10 +29,15 @@ public class SeedData implements ApplicationRunner {
   @Value("${app.seed.instructor-password}")
   public String instructorPassword;
 
-  public SeedData(PortalService store, PasswordEncoder passwords, SeedRepository repository) {
+  public SeedData(
+      PortalService store,
+      PasswordEncoder passwords,
+      SeedRepository repository,
+      UserRepository users) {
     this.repository = repository;
     this.store = store;
     this.passwords = passwords;
+    this.users = users;
   }
 
   @Override
@@ -88,14 +95,13 @@ public class SeedData implements ApplicationRunner {
   }
 
   public void addUser(String email, String name, String role, String password) {
-    if (repository.countUserByEmail( Integer.class, email)
-        == 0)
-      repository.insertUser(
-              store.id(),
-              email,
-              name,
-              role,
-              "Active",
-              passwords.encode(password));
+    if (!users.existsByEmail(email))
+      users.create(
+          store.id(),
+          email,
+          name,
+          passwords.encode(password),
+          role,
+          "Active");
   }
 }

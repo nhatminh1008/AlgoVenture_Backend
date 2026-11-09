@@ -1,6 +1,7 @@
 package edu.algoventure.config;
 
 import edu.algoventure.exception.ApiException;
+import edu.algoventure.model.UserStatus;
 import edu.algoventure.repository.UserRepository;
 import edu.algoventure.security.AccountDetailsService;
 import jakarta.servlet.*;
@@ -88,7 +89,7 @@ public class SecurityConfig {
                     && !auth.getName().equals("anonymousUser")) {
                   try {
                     var account = users.byEmail(auth.getName());
-                    if (!account.status().equals("Active")
+                    if (!account.status().equals(UserStatus.ACTIVE.value())
                         || auth.getAuthorities().stream()
                             .noneMatch(
                                 a ->

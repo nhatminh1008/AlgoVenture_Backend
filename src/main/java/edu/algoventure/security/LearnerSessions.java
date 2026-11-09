@@ -2,6 +2,7 @@ package edu.algoventure.security;
 
 import edu.algoventure.exception.ApiException;
 import edu.algoventure.model.Account;
+import edu.algoventure.model.UserStatus;
 import edu.algoventure.repository.SessionRepository;
 import edu.algoventure.repository.UserRepository;
 import edu.algoventure.service.PortalService;
@@ -68,7 +69,7 @@ public class LearnerSessions {
   }
 
   public static void requireLearner(Account account) {
-    if (!account.role().equals("learner") || !account.status().equals("Active"))
+    if (!account.role().equals("learner") || !account.status().equals(UserStatus.ACTIVE.value()))
       throw new ApiException(HttpStatus.FORBIDDEN,"Tài khoản học viên không có quyền truy cập hoặc đã bị khóa.");
   }
 

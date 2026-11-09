@@ -3,6 +3,14 @@ package edu.algoventure.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.exception.ApiException;
 import edu.algoventure.model.Catalog;
+import edu.algoventure.persistence.entity.AuditEventEntity;
+import edu.algoventure.persistence.entity.AssignmentEntity;
+import edu.algoventure.persistence.entity.QuizEntity;
+import edu.algoventure.persistence.entity.QuizMaterialEntity;
+import edu.algoventure.persistence.repository.AuditEventJpaRepository;
+import edu.algoventure.persistence.repository.AssignmentJpaRepository;
+import edu.algoventure.persistence.repository.QuizJpaRepository;
+import edu.algoventure.persistence.repository.QuizMaterialJpaRepository;
 import edu.algoventure.repository.PortalRepository;
 import edu.algoventure.repository.JdbcValues;
 import java.sql.ResultSet;
@@ -16,11 +24,26 @@ import static edu.algoventure.dto.PortalDtos.*;
 @Transactional
 public class PortalServiceImpl implements PortalService {
   private final PortalRepository db;
+  private final AuditEventJpaRepository auditEvents;
+  private final AssignmentJpaRepository assignments;
+  private final QuizJpaRepository quizzes;
+  private final QuizMaterialJpaRepository quizMaterials;
   private final ObjectMapper json;
   private final Catalog catalog;
 
-  public PortalServiceImpl(PortalRepository db, ObjectMapper json, Catalog catalog) {
+  public PortalServiceImpl(
+      PortalRepository db,
+      AuditEventJpaRepository auditEvents,
+      AssignmentJpaRepository assignments,
+      QuizJpaRepository quizzes,
+      QuizMaterialJpaRepository quizMaterials,
+      ObjectMapper json,
+      Catalog catalog) {
     this.db = db;
+    this.auditEvents = auditEvents;
+    this.assignments = assignments;
+    this.quizzes = quizzes;
+    this.quizMaterials = quizMaterials;
     this.json = json;
     this.catalog = catalog;
   }
@@ -52,7 +75,7 @@ public class PortalServiceImpl implements PortalService {
 
   @Override
   public void audit(String actor, String action) {
-    db.updateAudit(id(), actor, action);
+    auditEvents.save(new AuditEventEntity(id(), actor, action));
   }
 
   @Override
@@ -167,12 +190,13 @@ public class PortalServiceImpl implements PortalService {
           .stream().findFirst().orElseThrow(ApiException::missing);
       if (!previous.get("status").equals("Draft"))
         throw ApiException.bad("Chỉ có thể sửa bản nháp.");
-      db.updateSaveAssignment(v.title().trim(), v.description(), v.status(), v.due(),
-          encode(v.lessonIds()), encode(configs), assignmentId);
+      var entity = assignments.findById(assignmentId).orElseThrow(ApiException::missing);
+      entity.update(v.title().trim(), v.description(), v.status(), v.due(), encode(v.lessonIds()), encode(configs));
+      assignments.saveAndFlush(entity);
     } else {
       assignmentId = id();
-      db.updateSaveAssignment2(assignmentId, v.classId(), v.title().trim(), v.description(),
-          v.status(), v.due(), encode(v.lessonIds()), encode(configs));
+      assignments.saveAndFlush(new AssignmentEntity(assignmentId, v.classId(), v.title().trim(), v.description(),
+          v.status(), v.due(), encode(v.lessonIds()), encode(configs)));
     }
     audit(owner, "assignment.save");
     return db.findSaveAssignment2((r, n) -> assignment(r), assignmentId).getFirst();
@@ -213,16 +237,18 @@ public class PortalServiceImpl implements PortalService {
           .stream().findFirst().orElseThrow(ApiException::missing);
       if (!previous.get("status").equals("Draft"))
         throw ApiException.bad("Nội dung đã công bố được giữ nguyên.");
-      db.updateSaveQuiz(v.title().trim(), v.description(), v.status(), v.due(),
-          encode(v.questions()), quizId);
-      db.updateSaveQuiz2(quizId);
+      var entity = quizzes.findById(quizId).orElseThrow(ApiException::missing);
+      entity.update(v.title().trim(), v.description(), v.status(), v.due(), encode(v.questions()));
+      quizzes.saveAndFlush(entity);
+      quizMaterials.deleteByQuizId(quizId);
     } else {
       quizId = id();
-      db.updateSaveQuiz3(quizId, v.classId(), v.title().trim(), v.description(),
-          v.status(), v.due(), encode(v.questions()));
+      quizzes.saveAndFlush(new QuizEntity(quizId, v.classId(), v.title().trim(), v.description(),
+          v.status(), v.due(), encode(v.questions())));
     }
     for (String mid : v.materialIds())
-      db.updateSaveQuiz4(quizId, mid);
+      quizMaterials.save(new QuizMaterialEntity(quizId, mid));
+    quizMaterials.flush();
     audit(owner, "quiz.save");
     return db.findSaveQuiz2((r, n) -> quiz(r), quizId).getFirst();
   }

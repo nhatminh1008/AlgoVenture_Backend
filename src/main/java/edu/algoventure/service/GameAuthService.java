@@ -43,8 +43,16 @@ public class GameAuthService {
    
   public Object register(Register body) {
     if(body.password().getBytes(StandardCharsets.UTF_8).length>72) throw ApiException.bad("Mật khẩu tối đa 72 byte UTF-8.");
+    if (users.existsByEmail(body.email().trim()))
+      throw new ApiException(HttpStatus.CONFLICT, "Email đã được sử dụng.");
     String id = store.id();
-    repository.updateRegister(id, body.email().trim().toLowerCase(Locale.ROOT), body.fullName().trim(), passwords.encode(body.password()));
+    users.create(
+        id,
+        body.email().trim(),
+        body.fullName().trim(),
+        passwords.encode(body.password()),
+        "learner",
+        "Active");
     store.audit(id, "learner.register");
     return jwtTokenService.issueToken(users.byId(id));
   }
