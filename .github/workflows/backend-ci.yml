@@ -35,7 +35,7 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Verify backend
-        run: bash ./mvnw --batch-mode --no-transfer-progress verify
+        run: mvn --batch-mode --no-transfer-progress verify
         env:
           TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/algoventure_test
           TEST_DB_USER: algoventure_test
