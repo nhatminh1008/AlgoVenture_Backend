@@ -1,17 +1,20 @@
 package edu.algoventure.config;
 
-import edu.algoventure.exception.ApiException;
-import edu.algoventure.model.UserStatus;
-import edu.algoventure.repository.UserRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.algoventure.dto.response.ApiErrorResponse;
+import edu.algoventure.enums.UserRole;
+import edu.algoventure.enums.UserStatus;
+import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.security.AccountDetailsService;
+import edu.algoventure.service.AccountService;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
-import java.util.Locale;
 import org.springframework.context.annotation.*;
 import org.springframework.security.authentication.*;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -35,7 +38,7 @@ public class SecurityConfig {
   }
 
   @Bean
-  public SecurityFilterChain security(HttpSecurity http, UserRepository users) throws Exception {
+  public SecurityFilterChain security(HttpSecurity http, AccountService users, ObjectMapper json) throws Exception {
     var csrf = CookieCsrfTokenRepository.withHttpOnlyFalse();
     http.csrf(
             c ->
@@ -53,20 +56,20 @@ public class SecurityConfig {
                         "/v3/api-docs.yaml")
                     .permitAll()
                     .requestMatchers("/api/admin/**")
-                    .hasRole("ADMIN")
+                    .hasRole(UserRole.ADMIN.name())
                     .requestMatchers("/api/instructor/**")
-                    .hasRole("INSTRUCTOR")
+                    .hasRole(UserRole.INSTRUCTOR.name())
                     .requestMatchers("/api/**")
                     .authenticated()
                     .anyRequest()
                     .denyAll())
         .exceptionHandling(
             e ->
-                e.authenticationEntryPoint((q, r, x) -> error(r, 401, "Vui lòng đăng nhập."))
+                e.authenticationEntryPoint((q, r, x) -> error(json, r, 401, "Vui lòng đăng nhập."))
                     .accessDeniedHandler(
                         (q, r, x) ->
                             error(
-                                r,
+                                json, r,
                                 403,
                                 "Bạn không có quyền thực hiện thao tác này hoặc phiên bảo vệ đã hết"
                                     + " hạn.")))
@@ -86,25 +89,15 @@ public class SecurityConfig {
                 var auth = SecurityContextHolder.getContext().getAuthentication();
                 if (auth != null
                     && auth.isAuthenticated()
-                    && !auth.getName().equals("anonymousUser")) {
-                  try {
-                    var account = users.byEmail(auth.getName());
-                    if (!account.status().equals(UserStatus.ACTIVE.value())
-                        || auth.getAuthorities().stream()
-                            .noneMatch(
-                                a ->
-                                    a.getAuthority()
-                                        .equals("ROLE_" + account.role().toUpperCase(Locale.ROOT))))
-                      throw ApiException.missing();
-                  } catch (ApiException ex) {
-                    if (q.getSession(false) != null) q.getSession(false).invalidate();
-                    SecurityContextHolder.clearContext();
-                    error(
-                        r,
-                        401,
-                        "Tài khoản hoặc quyền truy cập đã thay đổi. Vui lòng đăng nhập lại.");
-                    return;
-                  }
+                    && !auth.getName().equals("anonymousUser")
+                    && !hasCurrentRole(auth, users)) {
+                  if (q.getSession(false) != null) q.getSession(false).invalidate();
+                  SecurityContextHolder.clearContext();
+                  error(
+                      json, r,
+                      401,
+                      "Tài khoản hoặc quyền truy cập đã thay đổi. Vui lòng đăng nhập lại.");
+                  return;
                 }
                 chain.doFilter(q, r);
               }
@@ -113,9 +106,21 @@ public class SecurityConfig {
     return http.build();
   }
 
-  public static void error(HttpServletResponse response, int status, String message) throws IOException {
+  private boolean hasCurrentRole(Authentication authentication, AccountService accounts) {
+    try {
+      var account = accounts.byEmail(authentication.getName());
+      if (!UserStatus.ACTIVE.value().equals(account.status())) return false;
+      String authority = UserRole.fromValue(account.role()).authority();
+      return authentication.getAuthorities().stream()
+          .anyMatch(granted -> authority.equals(granted.getAuthority()));
+    } catch (ResourceNotFoundException exception) {
+      return false;
+    }
+  }
+
+  public static void error(ObjectMapper json, HttpServletResponse response, int status, String message) throws IOException {
     response.setStatus(status);
     response.setContentType("application/json;charset=UTF-8");
-    response.getWriter().write("{\"message\":\"" + message + "\"}");
+    json.writeValue(response.getWriter(), new ApiErrorResponse(message, null));
   }
 }

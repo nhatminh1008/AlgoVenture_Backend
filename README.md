@@ -1,6 +1,6 @@
 # AlgoVenture Backend
 
-Backend Spring Boot độc lập cho Admin, Instructor và Game. Java 21, Maven, Spring MVC, Spring Security, JDBC, Flyway và PostgreSQL.
+Backend Spring Boot độc lập cho Admin, Instructor, Learner và Game. Java 21, Maven, Spring MVC, Spring Security, Spring Data JPA/Hibernate, Flyway và PostgreSQL.
 
 ## Chạy bằng nút Run trong IDE — không cần terminal
 
@@ -12,9 +12,9 @@ Backend Spring Boot độc lập cho Admin, Instructor và Game. Java 21, Maven,
 
 VS Code cũng có cấu hình **Run AlgoVentureApplication** trong Run and Debug.
 
-Trên máy hiện tại, file `.runtime/application-local.properties` đã được chuẩn bị để kết nối **database PostgreSQL hiện có ở 127.0.0.1:55432/algoventure**. Không tạo bản sao dữ liệu; tài khoản, lớp và lịch sử vẫn dùng database hiện có. File này chứa thông tin kết nối, đã được loại khỏi Git. Source code không phụ thuộc thư mục AdminUI.
+Trên máy hiện tại, file `.runtime/application-local.properties` trỏ tới PostgreSQL ở **127.0.0.1:5432/algoventure**. Tài khoản, lớp và lịch sử dùng database hiện có. File cấu hình local chứa thông tin kết nối và được loại khỏi Git. Source code không phụ thuộc thư mục AdminUI.
 
-Trên máy hiện tại, cấu hình local cũng cho phép main tự khởi động PostgreSQL đã được khởi tạo nếu database đang dừng. Vì vậy chỉ cần bấm Run Application, không phải mở terminal để chạy backend hoặc database. Tiện ích này chỉ chạy khi `app.local-postgres.enabled=true` và chỉ hỗ trợ PostgreSQL loopback đã tồn tại; không khởi tạo, xóa hoặc đặt lại dữ liệu. Khi deploy hoặc kết nối database bên ngoài, bỏ các thuộc tính `app.local-postgres.*` và quản lý PostgreSQL bằng dịch vụ hạ tầng.
+Cấu hình local hiện dùng dịch vụ PostgreSQL trên Windows. Dịch vụ cần chạy trước khi bấm Run Application. Với PostgreSQL portable đã khởi tạo trên loopback, có thể bật `app.local-postgres.enabled=true` và chỉ định đúng `pg-ctl` cùng thư mục dữ liệu. Khi deploy hoặc kết nối database bên ngoài, quản lý PostgreSQL bằng dịch vụ hạ tầng.
 
 - Health: http://127.0.0.1:8081/api/health
 - Swagger: http://127.0.0.1:8081/swagger-ui/index.html
@@ -26,26 +26,33 @@ Trên máy hiện tại, cấu hình local cũng cho phép main tự khởi đ�
 src/main/java/edu/algoventure/
 ├── AlgoVentureApplication.java   # Spring Boot entry point: main()
 ├── controller/                  # HTTP routes, request validation, response status
-├── service/                     # Business rules, authorization scope, transactions
-├── repository/                  # Parameterized SQL and JDBC persistence
-├── model/                       # Account, catalog, versioned Bubble Sort domain
-├── dto/                         # Request/response records and validation constraints
+├── service/                     # Service interfaces and implementations in service/impl/
+├── repository/                  # Spring Data JPA interfaces and projections
+├── model/                       # Hibernate entities and attribute converters
+├── dto/request/                 # HTTP input and validation
+├── dto/response/                # JSON output and OpenAPI schemas
+├── enums/                       # Domain values and stable JSON representations
+├── domain/                      # Game rules and replay logic
 ├── config/                      # Spring Security filter chains and OpenAPI
-├── security/                    # UserDetailsService and revocable learner sessions
+├── security/                    # UserDetailsService and JWT support
 ├── exception/                   # Domain API exceptions and global HTTP error handling
 ├── integration/                 # Optional external AI HTTP client
 └── bootstrap/                   # Catalog initialization and optional account seed
 ```
 
-Luồng xử lý: **Controller → Service → Repository → PostgreSQL**.
+Luồng xử lý đi từ Controller qua Service và Spring Data JPA đến PostgreSQL. Service quản lý nghiệp vụ và transaction. Hibernate ánh xạ entity với schema do Flyway quản lý. Jackson dùng DTO để đọc và trả JSON.
 
-Đây là REST MVC: Admin UI và Game là phần giao diện (View), backend trả JSON qua Jackson. Không thêm JSP/Thymeleaf hoặc đổi các route API hiện có. Controller không chứa SQL và không truy cập repository. Service giữ transaction và quy tắc nghiệp vụ. Repository chỉ giữ SQL; không phụ thuộc controller hoặc service. DTO được tách khỏi controller. Spring Security session/cookie/CSRF cho portal và Bearer session cho Game được giữ nguyên.
+`model/converter` chứa các JPA `AttributeConverter`. Chẳng hạn, Hibernate ghi `UserStatus.DEACTIVATED` thành `SMALLINT 3` và đọc `3` về cùng enum. Jackson vẫn trả `"Deactive"` theo hợp đồng API. Các converter dùng mã lưu trữ cố định nên thứ tự khai báo enum có thể thay đổi an toàn.
 
-Migration V1–V10 và các kiểm thử nghiệp vụ được giữ lại. API tham khảo tại `INTEGRATION.md` và Swagger.
+Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặc `AccountStatusException`. `GlobalExceptionHandler` chuyển lỗi nghiệp vụ thành HTTP status và `ApiErrorResponse` tại biên REST. Game xác thực bằng JWT và tạo hồ sơ learner ở lần gọi API game đầu tiên.
 
 ## Kết nối Admin UI và Game
 
 Backend vẫn lắng nghe `127.0.0.1:8081`. Proxy `/api` trong Admin UI và Game hiện có vẫn sử dụng cổng này, nên không cần đổi frontend. Dự án AdminUI cũ được giữ nguyên để đối chiếu; từ nay dùng backend trong dự án này và tránh khởi động hai bản cùng cổng.
+
+- Admin/Instructor lấy CSRF từ `GET /api/auth/csrf`, đăng nhập qua `POST /api/auth/login`, rồi gửi cookie `JSESSIONID` và CSRF cho thao tác ghi. Lấy lại CSRF sau đăng nhập.
+- Unity/Learner gọi `POST /api/game/auth/login` rồi gửi `Authorization: Bearer <token>` cho `/api/game/**` và `/api/learner/**`. Có thể xác nhận kết nối bằng `GET /api/game/me/state`.
+- Swagger mô tả cả hai payload của `PUT /api/game/me/learning-attempts/{attemptId}`. Bubble Sort dùng URL gốc, gameplay dùng `?format=gameplay-v1`.
 
 AI service là dịch vụ tùy chọn bên ngoài, không được chuyển vào dự án Java này. Cấu hình `AI_SERVICE_URL` nếu sử dụng; khi không cấu hình, API trả trạng thái mô hình chưa sẵn sàng như trước.
 
@@ -55,16 +62,18 @@ Dùng PostgreSQL riêng và cung cấp `DB_URL`, `DB_USER`, `DB_PASSWORD` trong 
 
 Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEED_ENABLED=true`, `SEED_ADMIN_PASSWORD` và `SEED_INSTRUCTOR_PASSWORD` (ít nhất 10 ký tự), rồi tắt seed sau lần chạy đầu tiên. Dữ liệu tài khoản cũ không bị đổi mật khẩu.
 
-Các script PowerShell trong `scripts/` chỉ là tiện ích tùy chọn cho khởi tạo database portable. Khi chạy với database độc lập mới, script mặc định dùng **55433** để không đụng database hiện có **55432**. `-PrepareOnly` chỉ chuẩn bị DB và file cấu hình, sau đó có thể bấm Run main. Nếu dùng `-DatabaseRuntimeDirectory`, cần truyền đúng thư mục runtime và `-DatabasePort` tương ứng; không dùng hai cổng cho cùng một PostgreSQL data directory.
+Các script PowerShell trong `scripts/` là tiện ích tùy chọn để khởi tạo database portable. Database portable mới mặc định dùng cổng **55433**. `-PrepareOnly` chuẩn bị DB và file cấu hình để chạy main từ IDE. Nếu dùng `-DatabaseRuntimeDirectory`, truyền đúng thư mục runtime và `-DatabasePort` của cluster tương ứng.
 
 ## Kiểm thử
 
-Có thể chạy test trong IDE bằng Maven → Lifecycle → test, hoặc Run từng integration test. Mặc định test dùng H2 trong bộ nhớ, độc lập với database đang sử dụng. Để kiểm thử PostgreSQL, cung cấp `TEST_DB_URL`, `TEST_DB_USER`, `TEST_DB_PASSWORD`, `TEST_DB_DRIVER=org.postgresql.Driver` trỏ tới một database test riêng.
+GitHub Actions chạy `mvn verify` với JDK 21 và PostgreSQL 18 trên push và pull request. Flyway khởi tạo schema trên database test của từng job.
+
+Để chạy local, đặt `TEST_DB_URL`, `TEST_DB_USER` và `TEST_DB_PASSWORD` trỏ tới database PostgreSQL test riêng.
 
 Các lệnh tương đương (tùy chọn):
 
 ```powershell
 .\mvnw.cmd test
-.\mvnw.cmd package
+.\mvnw.cmd -DskipTests package
 .\mvnw.cmd spring-boot:run
 ```

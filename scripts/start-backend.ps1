@@ -66,7 +66,10 @@ if ($LASTEXITCODE -ne 0) {
         -RedirectStandardOutput (Join-Path $runtimeDir 'pg-start.log') `
         -RedirectStandardError (Join-Path $runtimeDir 'pg-start-error.log')
     if (-not $pgStart.WaitForExit(30000)) { throw 'PostgreSQL startup timed out; see .runtime/postgres.log.' }
-    if ($pgStart.ExitCode -ne 0) { throw 'Failed to start development PostgreSQL; see .runtime/pg-start-error.log.' }
+    # Some Windows PostgreSQL builds return a non-zero pg_ctl exit code even
+    # after reporting "server started". The listening socket is authoritative.
+    $databaseListener = Get-NetTCPConnection -LocalPort $DatabasePort -State Listen -ErrorAction SilentlyContinue
+    if (-not $databaseListener) { throw 'Failed to start development PostgreSQL; see .runtime/postgres.log and .runtime/pg-start-error.log.' }
 }
 $env:PGPASSWORD = $localSecrets.databasePassword
 try {

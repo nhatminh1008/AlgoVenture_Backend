@@ -16,7 +16,6 @@ Tài khoản/mật khẩu trong backend 8080 trước đây không tự được
 | --- | --- | --- |
 | POST | `/api/game/auth/register` | `{email,password,fullName}` → 201, tài khoản và token |
 | POST | `/api/game/auth/login` | `{email,password}` → tài khoản và token |
-| GET | `/api/game/auth/me` | Danh tính trong phiên |
 | POST | `/api/game/auth/logout` | Thu hồi token → 204 |
 | GET | `/api/game/me/state` | `{profile,completed,linkedLevels}` từ database |
 | PUT | `/api/game/me/profile` | `{name,avatar,avatarImage?}`; không nhận tiến trình từ client |

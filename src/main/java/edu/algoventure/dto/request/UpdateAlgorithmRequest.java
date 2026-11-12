@@ -1,0 +1,31 @@
+package edu.algoventure.dto.request;
+
+import edu.algoventure.enums.AlgorithmDifficulty;
+
+import edu.algoventure.enums.AlgorithmStatus;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+public class UpdateAlgorithmRequest {
+    @NotBlank
+    @Size(max = 100)
+    private String name;
+    @NotNull
+private AlgorithmDifficulty difficulty;
+    @NotNull
+private AlgorithmStatus status;
+    @NotNull
+    @Valid
+    private AlgorithmConfigRequest config;
+}

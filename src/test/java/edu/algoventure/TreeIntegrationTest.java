@@ -1,5 +1,12 @@
 package edu.algoventure;
-import edu.algoventure.dto.PortalDtos;
+
+import edu.algoventure.enums.ClassroomLevel;
+import edu.algoventure.enums.AssignmentStatus;
+import edu.algoventure.enums.GameDifficulty;
+
+import edu.algoventure.dto.request.AssignmentLessonConfigRequest;
+import edu.algoventure.dto.request.SaveAssignmentRequest;
+import edu.algoventure.dto.request.SaveClassroomRequest;
 import edu.algoventure.service.*;
 import edu.algoventure.repository.*;
 import edu.algoventure.model.*;
@@ -15,22 +22,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.*;
 import java.time.*;
 import java.util.*;
-import org.flywaydb.core.api.migration.Context;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+@Import(PersistenceFixture.class)
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class TreeIntegrationTest {
-  @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+  @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
   @Autowired PortalService store;
+  @Autowired ClassroomService classrooms;
+  @Autowired AssignmentService assignments;
 
   String learner(String email) throws Exception {
     var result = mvc.perform(post("/api/game/auth/register").contentType("application/json")
@@ -39,13 +48,13 @@ class TreeIntegrationTest {
     return "Bearer " + json.readTree(result.getResponse().getContentAsString()).path("token").asText();
   }
   String uid(String email) {
-    return jdbc.queryForObject("SELECT id FROM app_users WHERE email=?", String.class, email);
+    return fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
   }
   String classroom(String uid, String topic) {
     String owner = uid("instructor@algoventure.edu");
-    var classroom = store.saveClass(owner, null, new PortalDtos.Classroom("Tree QA", "", topic, "basic"));
-    String cid = (String) classroom.get("id");
-    jdbc.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), cid, uid);
+    var classroom = classrooms.save(owner, null, new SaveClassroomRequest("Tree QA", "", topic, ClassroomLevel.BASIC));
+    String cid = classroom.getId();
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), cid, uid);
     return cid;
   }
   org.springframework.test.web.servlet.ResultActions complete(String token, String lesson) throws Exception {
@@ -57,21 +66,19 @@ class TreeIntegrationTest {
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
   }
   void migration() throws Exception {
-    var context = org.mockito.Mockito.mock(Context.class);
-    org.mockito.Mockito.when(context.getConnection()).thenReturn(DataSourceUtils.getConnection(jdbc.getDataSource()));
-    new db.migration.V10__Split_tree_traversal().migrate(context);
+    fixtures.migrate(new db.migration.V10__Split_tree_traversal());
   }
   void oldAlgorithm(String id, String config) {
-    jdbc.update("INSERT INTO algorithms(id,topic_id,name,difficulty,status,config) VALUES (?,'data-structures',?,'Medium','Published',?)", id, id, config);
+    fixtures.update("INSERT INTO algorithms(id,topic_id,name,difficulty,status,config) VALUES (?,'data-structures',?,'Medium','Published',?)", id, id, config);
   }
   void completion(String uid, String lesson) {
-    jdbc.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,?,1)", store.id(), uid, lesson);
+    fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,?,1)", store.id(), uid, lesson);
   }
   int assignedCount(String aid) {
-    return jdbc.queryForObject("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=?", Integer.class, aid);
+    return fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=?", Integer.class, aid);
   }
   int score(String token) throws Exception {
-    jdbc.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
+    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
     return json.readTree(mvc.perform(get("/api/game/leaderboard").param("period", "all-time").header("Authorization", token))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("player").path("score").asInt();
   }
@@ -80,8 +87,8 @@ class TreeIntegrationTest {
     String token = learner("new.tree@example.test"), uid = uid("new.tree@example.test");
     String cid = classroom(uid, "data-structures");
     var ids = List.of("tree-basics", "tree-dfs", "tree-bfs", "bst-search", "bst-insert", "bst-delete");
-    var assignment = store.saveAssignment(uid("instructor@algoventure.edu"), null,
-        new PortalDtos.Assignment(cid, "Trees", "", "Active", LocalDate.now().plusDays(7), ids));
+    var assignment = assignments.save(uid("instructor@algoventure.edu"), null,
+        new SaveAssignmentRequest(cid, "Trees", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), ids));
     complete(token, "tree-dfs").andExpect(status().isBadRequest());
     complete(token, "bst-search").andExpect(status().isBadRequest());
     complete(token, "tree-basics").andExpect(status().isOk());
@@ -93,73 +100,73 @@ class TreeIntegrationTest {
     current.path("lessonRules").forEach(rule -> rules.add(rule.path("id").asText()));
     assertEquals(29, rules.size());
     assertFalse(rules.contains("tree-traversal")); assertFalse(rules.contains("bst"));
-    assertEquals(6, assignedCount((String) assignment.get("id")));
-    assertEquals(100L, store.student("enrollment", uid, cid, "Tree", "test").get("progressPercent"));
+    assertEquals(6, assignedCount(assignment.getId()));
+    assertEquals(100L, store.student("enrollment", uid, cid, "Tree", "test").getProgressPercent());
     assertEquals(600, score(token));
     for (String retired : List.of("tree-traversal", "bst")) {
       complete(token, retired).andExpect(status().isNotFound());
-      assertThrows(ApiException.class, () -> store.saveAssignment(uid("instructor@algoventure.edu"), null,
-          new PortalDtos.Assignment(cid, "Retired", "", "Draft", null, List.of(retired))));
+      assertThrows(ApplicationException.class, () -> assignments.save(uid("instructor@algoventure.edu"), null,
+          new SaveAssignmentRequest(cid, "Retired", "", AssignmentStatus.DRAFT, null, List.of(retired))));
     }
   }
 
   @Test void migrationPreservesLegacyProgressScoresEvidenceAndPublication() throws Exception {
     String token = learner("old.tree@example.test"), uid = uid("old.tree@example.test");
     String cid = classroom(uid, "data-structures"), aid = store.id(), removed = store.id();
-    jdbc.update("DELETE FROM algorithms WHERE id IN ('tree-dfs','tree-bfs')");
+    fixtures.update("DELETE FROM algorithms WHERE id IN ('tree-dfs','tree-bfs')");
     String config = store.encode(Map.of("prerequisites", List.of("tree-basics"), "timeLimit", 120, "hintsAllowed", false, "starThresholds", List.of(10,20,30)));
     oldAlgorithm("tree-traversal", config); oldAlgorithm("bst", config);
-    jdbc.update("UPDATE algorithms SET status='Draft' WHERE id='tree-traversal'");
+    fixtures.update("UPDATE algorithms SET status='Draft' WHERE id='tree-traversal'");
     for (String id : List.of("tree-basics", "tree-traversal", "bst")) completion(uid, id);
-    jdbc.update("UPDATE algorithms SET config=? WHERE id='bst-search'", store.encode(Map.of("prerequisites", List.of("tree-traversal", "bst"))));
+    fixtures.update("UPDATE algorithms SET config=? WHERE id='bst-search'", store.encode(Map.of("prerequisites", List.of("tree-traversal", "bst"))));
     for (String id : List.of(aid, removed))
-      jdbc.update("INSERT INTO assignments(id,class_id,title,description,status,due,lesson_ids,lesson_configs) VALUES (?,?,?,'','Active',?,?,?)",
+      fixtures.update("INSERT INTO assignments(id,class_id,title,description,status,due,lesson_ids,lesson_configs) VALUES (?,?,?,'','Active',?,?,?)",
           id, cid, id, LocalDate.now().plusDays(7), store.encode(id.equals(aid) ? List.of("tree-traversal", "bst") : List.of("bst")), "{}");
     OffsetDateTime at = OffsetDateTime.parse("2026-01-02T03:04:05Z");
-    jdbc.update("INSERT INTO assignment_completions(assignment_id,user_id,lesson_id,completed_at) VALUES (?,?,'tree-traversal',?)", aid, uid, at);
+    fixtures.update("INSERT INTO assignment_completions(assignment_id,user_id,lesson_id,completed_at) VALUES (?,?,'tree-traversal',?)", aid, uid, at);
     int oldScore = score(token);
     migration(); migration();
-    assertEquals(List.of("tree-dfs", "tree-bfs"), store.decode(jdbc.queryForObject("SELECT lesson_ids FROM assignments WHERE id=?", String.class, aid)));
-    assertEquals("Closed", jdbc.queryForObject("SELECT status FROM assignments WHERE id=?", String.class, removed));
+    assertEquals(List.of("tree-dfs", "tree-bfs"), store.decode(fixtures.scalar("SELECT lesson_ids FROM assignments WHERE id=?", String.class, aid)));
+    assertEquals("Closed", fixtures.scalar("SELECT status FROM assignments WHERE id=?", String.class, removed));
     for (String id : List.of("tree-dfs", "tree-bfs")) {
-      assertEquals("Draft", jdbc.queryForObject("SELECT status FROM algorithms WHERE id=?", String.class, id));
-      assertEquals(config, jdbc.queryForObject("SELECT config FROM algorithms WHERE id=?", String.class, id));
-      assertEquals(at.toInstant(), jdbc.queryForObject("SELECT completed_at FROM assignment_completions WHERE assignment_id=? AND user_id=? AND lesson_id=?", OffsetDateTime.class, aid, uid, id).toInstant());
+      assertEquals("Draft", fixtures.scalar("SELECT status FROM algorithms WHERE id=?", String.class, id));
+      assertEquals(config, fixtures.scalar("SELECT config FROM algorithms WHERE id=?", String.class, id));
+      assertEquals(at.toInstant(), fixtures.scalar("SELECT completed_at FROM assignment_completions WHERE assignment_id=? AND user_id=? AND lesson_id=?", OffsetDateTime.class, aid, uid, id).toInstant());
     }
-    var prerequisiteConfig = (Map<?,?>) store.decode(jdbc.queryForObject("SELECT config FROM algorithms WHERE id='bst-search'", String.class));
+    var prerequisiteConfig = (Map<?,?>) store.decode(fixtures.scalar("SELECT config FROM algorithms WHERE id='bst-search'", String.class));
     assertEquals(List.of("tree-dfs", "tree-bfs"), prerequisiteConfig.get("prerequisites"));
     assertEquals(oldScore, score(token));
     var progress = state(token).path("completed");
     assertTrue(progress.path("tree-dfs").asBoolean()); assertTrue(progress.path("tree-bfs").asBoolean());
     assertFalse(progress.has("bst")); assertFalse(progress.has("tree-traversal"));
-    assertEquals(100L, store.student("enrollment", uid, cid, "Old Tree", "test").get("progressPercent"));
+    assertEquals(100L, store.student("enrollment", uid, cid, "Old Tree", "test").getProgressPercent());
     mvc.perform(get("/api/learner/assignments/" + aid).header("Authorization", token)).andExpect(status().isOk())
         .andExpect(jsonPath("$.completedLessonIds.length()").value(2));
     // Replaying an inherited completion must not create another leaderboard reward.
-    jdbc.update("UPDATE algorithms SET status='Published' WHERE id IN ('tree-dfs','tree-bfs')");
+    fixtures.update("UPDATE algorithms SET status='Published' WHERE id IN ('tree-dfs','tree-bfs')");
     complete(token, "tree-dfs").andExpect(status().isOk());
     complete(token, "tree-bfs").andExpect(status().isOk());
     assertEquals(oldScore, score(token));
-    assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM lesson_completions WHERE user_id=?", Integer.class, uid));
+    assertEquals(3, fixtures.scalar("SELECT COUNT(*) FROM lesson_completions WHERE user_id=?", Integer.class, uid));
     complete(token, "bst-search").andExpect(status().isOk());
   }
 
   @Test void migrationKeepsExplicitNewLessonConfiguration() throws Exception {
     String config = store.encode(Map.of("prerequisites", List.of("tree-basics")));
     oldAlgorithm("tree-traversal", config);
-    jdbc.update("UPDATE algorithms SET status='Draft',config=? WHERE id='tree-dfs'", config);
+    fixtures.update("UPDATE algorithms SET status='Draft',config=? WHERE id='tree-dfs'", config);
     migration();
-    assertEquals("Draft", jdbc.queryForObject("SELECT status FROM algorithms WHERE id='tree-dfs'", String.class));
-    assertEquals(config, jdbc.queryForObject("SELECT config FROM algorithms WHERE id='tree-dfs'", String.class));
+    assertEquals("Draft", fixtures.scalar("SELECT status FROM algorithms WHERE id='tree-dfs'", String.class));
+    assertEquals(config, fixtures.scalar("SELECT config FROM algorithms WHERE id='tree-dfs'", String.class));
   }
 
   @Test void freeCompletionDoesNotCompleteCustomOrExpiredAssignments() throws Exception {
     String token = learner("custom.isolation@example.test"), uid = uid("custom.isolation@example.test");
     String cid = classroom(uid, "sorting"), owner = uid("instructor@algoventure.edu");
     completion(uid, "bubble");
-    String regular = (String) store.saveAssignment(owner, null, new PortalDtos.Assignment(cid, "Regular", "", "Active", LocalDate.now().plusDays(7), List.of("selection"))).get("id");
-    String custom = (String) store.saveAssignment(owner, null, new PortalDtos.Assignment(cid, "Custom", "", "Active", LocalDate.now().plusDays(7), List.of("selection"), Map.of("selection", new PortalDtos.LessonConfig(60, "easy", List.of(2,1))))).get("id");
-    String expired = (String) store.saveAssignment(owner, null, new PortalDtos.Assignment(cid, "Expired", "", "Active", LocalDate.now().minusDays(1), List.of("selection"))).get("id");
+    String regular = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Regular", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"))).getId();
+    String custom = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Custom", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"), Map.of("selection", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, List.of(2,1))))).getId();
+    String expired = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Expired", "", AssignmentStatus.ACTIVE, LocalDate.now().minusDays(1), List.of("selection"))).getId();
     complete(token, "selection").andExpect(status().isOk());
     assertEquals(1, assignedCount(regular)); assertEquals(0, assignedCount(custom)); assertEquals(0, assignedCount(expired));
     mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")

@@ -1,20 +1,18 @@
 package edu.algoventure.config;
 
-import edu.algoventure.exception.ApiException;
-import edu.algoventure.model.UserStatus;
-import edu.algoventure.repository.UserRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.algoventure.enums.UserRole;
+import edu.algoventure.enums.UserStatus;
+import edu.algoventure.exception.ResourceNotFoundException;
+import edu.algoventure.service.AccountService;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
 import org.springframework.context.annotation.*;
 import org.springframework.core.annotation.Order;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -22,7 +20,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration
 public class ClassroomSecurity {
   @Bean @Order(1)
-  public SecurityFilterChain classroomFilterChain(HttpSecurity http, UserRepository users) throws Exception {
+  public SecurityFilterChain classroomFilterChain(HttpSecurity http, AccountService users, ObjectMapper json) throws Exception {
     return http.securityMatcher("/api/learner/**", "/api/game/**")
         // Game and Classroom use JWT tokens, independent of portal cookies.
         .csrf(csrf -> csrf.disable())
@@ -40,8 +38,8 @@ public class ClassroomSecurity {
             });
             jwt.jwtAuthenticationConverter(converter);
         }))
-        .authorizeHttpRequests(auth -> auth.requestMatchers(org.springframework.http.HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login").permitAll().anyRequest().hasRole("LEARNER"))
-        .exceptionHandling(errors -> errors.authenticationEntryPoint((q,r,e) -> SecurityConfig.error(r,401,"Vui lòng đăng nhập để tiếp tục.")).accessDeniedHandler((q,r,e) -> SecurityConfig.error(r,403,"Bạn không có quyền truy cập.")))
+        .authorizeHttpRequests(auth -> auth.requestMatchers(org.springframework.http.HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login").permitAll().anyRequest().hasRole(UserRole.LEARNER.name()))
+        .exceptionHandling(errors -> errors.authenticationEntryPoint((q,r,e) -> SecurityConfig.error(json, r,401,"Vui lòng đăng nhập để tiếp tục.")).accessDeniedHandler((q,r,e) -> SecurityConfig.error(json, r,403,"Bạn không có quyền truy cập.")))
         .addFilterBefore(new OncePerRequestFilter() {
           @Override protected void doFilterInternal(HttpServletRequest q,HttpServletResponse r,FilterChain chain) throws ServletException, IOException {
             String path = q.getRequestURI().substring(q.getContextPath().length());
@@ -53,14 +51,14 @@ public class ClassroomSecurity {
             try {
               String email = auth.getName();
               var account = users.byEmail(email);
-              if (!account.role().equals("learner") || !account.status().equals(UserStatus.ACTIVE.value())) {
+              if (!UserRole.LEARNER.value().equals(account.role()) || !account.status().equals(UserStatus.ACTIVE.value())) {
                 SecurityContextHolder.clearContext();
-                SecurityConfig.error(r,403,"Tài khoản học viên không có quyền truy cập hoặc đã bị khóa.");
+                SecurityConfig.error(json, r,403,"Tài khoản học viên không có quyền truy cập hoặc đã bị khóa.");
                 return;
               }
-            } catch (ApiException ex) {
+            } catch (ResourceNotFoundException ex) {
               SecurityContextHolder.clearContext();
-              SecurityConfig.error(r,401,ex.getMessage());
+              SecurityConfig.error(json, r,401,ex.getMessage());
               return;
             }
             chain.doFilter(q,r);

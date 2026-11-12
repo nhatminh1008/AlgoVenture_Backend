@@ -1,19 +1,31 @@
 package edu.algoventure.config;
 
+import edu.algoventure.dto.request.UploadBubbleAttemptRequest;
+import edu.algoventure.dto.request.UploadGameplayAttemptRequest;
+import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.info.Info;
+import io.swagger.v3.oas.models.media.ComposedSchema;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.QueryParameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
+import java.util.List;
+import java.util.Set;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
 public class OpenApiConfig {
+  private static final Set<String> PUBLIC_PATHS = Set.of("/api/health", "/api/auth/csrf", "/api/auth/login",
+      "/api/game/auth/login", "/api/game/auth/register");
+
   @Bean
   public OpenAPI portalApi() {
     return new OpenAPI()
@@ -39,7 +51,7 @@ public class OpenApiConfig {
   @Bean
   public OpenApiCustomizer portalOperations() {
     return api -> {
-      api.schemaRequirement("game", new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").description("Bearer token returned by /api/game/auth/login or register; revocable server session."));
+      api.schemaRequirement("game", new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").description("JWT trả về từ POST /api/game/auth/login hoặc POST /api/game/auth/register."));
       // Logout is handled by Spring Security's filter, so controller scanning cannot discover it.
       api.path(
           "/api/auth/logout",
@@ -54,22 +66,38 @@ public class OpenApiConfig {
                                   "204", new ApiResponse().description("Đã đăng xuất")))));
       api.getPaths()
           .forEach(
-              (path, item) ->
-                  item.readOperations()
-                      .forEach(
-                          operation -> {
-                            String tag =
-                                path.startsWith("/api/admin/")
-                                    ? "Admin"
-                                    : path.startsWith("/api/instructor/") ? "Instructor" : (path.startsWith("/api/learner/") || path.startsWith("/api/game/")) ? "Learner" : "Auth";
-                            operation.setTags(java.util.List.of(tag));
-                            if (!java.util.Set.of(
-                                    "/api/health", "/api/auth/csrf", "/api/auth/login", "/api/game/auth/login", "/api/game/auth/register")
-                                .contains(path)) {
-                              operation.addSecurityItem(
-                                  new SecurityRequirement().addList((path.startsWith("/api/learner/") || path.startsWith("/api/game/")) ? "game" : "session"));
-                            }
-                          }));
+          (path, item) -> item.readOperations().forEach(operation -> {
+            String tag = tagFor(path);
+            operation.setTags(List.of(tag));
+            if (!PUBLIC_PATHS.contains(path)) {
+              String securityScheme = "Learner".equals(tag) || "Game".equals(tag) ? "game" : "session";
+              operation.addSecurityItem(new SecurityRequirement().addList(securityScheme));
+            }
+          }));
+      documentLearningUpload(api);
     };
+  }
+
+  private String tagFor(String path) {
+    if (path.startsWith("/api/admin/")) return "Admin";
+    if (path.startsWith("/api/instructor/")) return "Instructor";
+    if (path.startsWith("/api/learner/")) return "Learner";
+    if (path.startsWith("/api/game/")) return "Game";
+    return "Auth";
+  }
+
+  private void documentLearningUpload(OpenAPI api) {
+    var path = api.getPaths().get("/api/game/me/learning-attempts/{attemptId}");
+    if (path == null || path.getPut() == null) return;
+    var operation = path.getPut();
+    var formats = new ComposedSchema();
+    for (var type : List.of(UploadBubbleAttemptRequest.class, UploadGameplayAttemptRequest.class)) {
+      ModelConverters.getInstance().readAll(type).forEach(api.getComponents()::addSchemas);
+      formats.addOneOfItem(new Schema<>().$ref("#/components/schemas/" + type.getSimpleName()));
+    }
+    operation.getRequestBody().getContent().values().forEach(media -> media.setSchema(formats));
+    operation.addParametersItem(new QueryParameter().name("format").required(false)
+        .description("Bỏ tham số cho Bubble Sort. Gửi gameplay-v1 cho log gameplay.")
+        .schema(new StringSchema()._enum(List.of("gameplay-v1"))));
   }
 }

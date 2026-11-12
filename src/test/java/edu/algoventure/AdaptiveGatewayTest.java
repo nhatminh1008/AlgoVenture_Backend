@@ -1,5 +1,4 @@
 package edu.algoventure;
-import edu.algoventure.dto.PortalDtos;
 import edu.algoventure.service.*;
 import edu.algoventure.repository.*;
 import edu.algoventure.model.*;
@@ -33,7 +32,7 @@ class AdaptiveGatewayTest {
     for(Integer skipped:Arrays.asList(null,-1,1,Integer.MAX_VALUE)) {
       var response=new AdaptiveGateway.Result("ready","exercise",.68,"bubble-experimental-test",
           "target-correctness-v1:0.70","experimental_target_correctness",1,skipped);
-      assertEquals("invalid_model_response",call(response).reasonCode());
+      assertEquals("invalid_model_response",call(response).getReasonCode());
     }
   }
 

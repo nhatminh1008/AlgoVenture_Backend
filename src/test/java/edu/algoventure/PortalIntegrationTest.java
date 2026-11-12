@@ -1,5 +1,8 @@
 package edu.algoventure;
-import edu.algoventure.dto.PortalDtos;
+
+import edu.algoventure.enums.ClassroomLevel;
+
+import edu.algoventure.dto.request.SaveClassroomRequest;
 import edu.algoventure.service.*;
 import edu.algoventure.repository.*;
 import edu.algoventure.model.*;
@@ -21,20 +24,23 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+@Import(PersistenceFixture.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Transactional
 class PortalIntegrationTest {
-  @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+  @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
-  @Autowired UserRepository users;
+  @Autowired AccountService users;
   @Autowired PortalService store;
+  @Autowired ClassroomService classrooms;
 
   @Test
   @org.springframework.test.annotation.DirtiesContext(
@@ -46,6 +52,10 @@ class PortalIntegrationTest {
         .andExpect(jsonPath("$.paths['/api/admin/users'].get").exists())
         .andExpect(jsonPath("$.paths['/api/auth/logout'].post").exists())
         .andExpect(jsonPath("$.paths['/api/auth/csrf'].get.parameters").doesNotExist())
+        .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.email").exists())
+        .andExpect(jsonPath("$.components.schemas.GameStateResponse.properties.lessonProgress").exists())
+        .andExpect(jsonPath("$.components.schemas.GameTokenResponse.properties.userId.type").value("string"))
+        .andExpect(jsonPath("$.paths['/api/game/me/learning-attempts/{attemptId}'].put.requestBody.content['application/json'].schema.oneOf.length()").value(2))
         .andExpect(jsonPath("$.components.securitySchemes.session.name").value("JSESSIONID"));
     mvc.perform(get("/swagger-ui/swagger-initializer.js"))
         .andExpect(status().isOk())
@@ -133,6 +143,87 @@ class PortalIntegrationTest {
   }
 
   @Test
+  void adminCanReassignClassAndManageItsMembers() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+    String classId = classroom(instructor, "Admin API check");
+    String membersPath = "/api/admin/classes/" + classId + "/members";
+    String instructorPath = "/api/admin/classes/" + classId + "/instructor";
+    String learnerId = createActiveUser(admin, "membership.learner@example.test", "learner");
+    String nextInstructorId = createActiveUser(admin, "membership.instructor@example.test", "instructor");
+
+    mvc.perform(put(instructorPath).session(admin).with(csrf()).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("instructorId", learnerId))))
+        .andExpect(status().isBadRequest());
+    mvc.perform(put(instructorPath).session(admin).with(csrf()).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("instructorId", nextInstructorId))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == '%s')].instructorId", classId)
+            .value(org.hamcrest.Matchers.contains(nextInstructorId)));
+    mvc.perform(get("/api/admin/classes").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == '%s')].instructorId", classId)
+            .value(org.hamcrest.Matchers.contains(nextInstructorId)));
+
+    mvc.perform(post(membersPath).session(admin).with(csrf()).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("userId", learnerId))))
+        .andExpect(status().isCreated());
+    mvc.perform(get(membersPath).session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].id").value(learnerId));
+    mvc.perform(delete(membersPath + "/" + learnerId).session(admin).with(csrf()))
+        .andExpect(status().isNoContent());
+    mvc.perform(get(membersPath).session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$").isEmpty());
+    mvc.perform(delete(membersPath + "/" + learnerId).session(admin).with(csrf()))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void adminProfileAndCatalogUpdatesAreVisibleThroughReadEndpoints() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+    mvc.perform(put("/api/admin/me/profile").session(admin).with(csrf()).contentType("application/json")
+            .content("""
+                {"email":"admin@algoventure.edu","name":"API Admin","dateOfBirth":"1990-01-02",
+                 "phone":"0901234567","address":"Hanoi"}
+                """))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.dateOfBirth").value("1990-01-02"));
+    mvc.perform(get("/api/auth/me").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.name").value("API Admin"));
+    mvc.perform(put("/api/admin/algorithms/bubble").session(admin).with(csrf()).contentType("application/json")
+            .content("""
+                {"name":"Bubble API","difficulty":"Easy","status":"Published",
+                 "config":{"timeLimit":300,"starThresholds":[100,200,300],"hintsAllowed":true,"prerequisites":[]}}
+                """))
+        .andExpect(status().isOk());
+    mvc.perform(get("/api/admin/algorithms").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == 'bubble')].name")
+            .value(org.hamcrest.Matchers.contains("Bubble API")));
+    mvc.perform(get("/api/admin/features").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == 'leaderboard')]").isNotEmpty());
+    mvc.perform(get("/api/admin/analytics").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.counts.users").isNumber());
+    mvc.perform(get("/api/instructor/curriculum").session(instructor))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].lessons").isArray());
+  }
+
+  private String createActiveUser(MockHttpSession admin, String email, String role) throws Exception {
+    var request = Map.of("email", email, "name", "API Test", "role", role,
+        "status", "Active", "password", "ApiTest@12345");
+    return body(mvc.perform(post("/api/admin/users").session(admin).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(request)))
+        .andExpect(status().isCreated()).andReturn()).path("id").asText();
+  }
+
+  @Test
   void assignmentConfigsRoundTripValidateAndFreezeOnPublish() throws Exception {
     var session=login("instructor");
     String cid=classroom(session,"Custom Sorting");
@@ -161,7 +252,8 @@ class PortalIntegrationTest {
                 .with(csrf())
                 .contentType("application/json")
                 .content("{\"email\":\"admin@algoventure.edu\",\"password\":\"incorrect\"}"))
-        .andExpect(status().isUnauthorized());
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.message").value("Mật khẩu không đúng."));
     var instructor = login("instructor");
     mvc.perform(get("/api/admin/users").session(instructor)).andExpect(status().isForbidden());
     var admin = login("admin");
@@ -196,7 +288,7 @@ class PortalIntegrationTest {
                     "{\"name\":\"New\",\"description\":\"\",\"topicId\":\"sorting\",\"level\":\"basic\"}"))
         .andExpect(status().isNotFound());
     String second = store.id();
-    jdbc
+    fixtures
         .update(
             "INSERT INTO app_users(id,email,name,password_hash,role,status) SELECT"
                 + " ?,?,?,password_hash,role,status FROM app_users WHERE"
@@ -205,10 +297,9 @@ class PortalIntegrationTest {
             "other@example.com",
             "Other");
     String otherClass =
-        store
-            .saveClass(second, null, new PortalDtos.Classroom("Private", "", "sorting", "basic"))
-            .get("id")
-            .toString();
+        classrooms
+            .save(second, null, new SaveClassroomRequest("Private", "", "sorting", ClassroomLevel.BASIC))
+            .getId();
     mvc.perform(
             post("/api/instructor/assignments")
                 .session(instructor)
@@ -273,6 +364,13 @@ class PortalIntegrationTest {
   void materialUploadDownloadAndQuizReferences() throws Exception {
     var instructor = login("instructor");
     String cid = classroom(instructor, "Quizzes");
+    mvc.perform(put("/api/instructor/classes/" + cid).session(instructor).with(csrf())
+            .contentType("application/json")
+            .content("""
+                {"name":"Updated Quizzes","description":"Course materials","topicId":"sorting","level":"basic"}
+                """))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.name").value("Updated Quizzes"));
     var file = new MockMultipartFile("file", "notes.txt", "text/plain", "Lesson notes".getBytes());
     String mid =
         body(mvc.perform(
@@ -286,6 +384,19 @@ class PortalIntegrationTest {
                 .andReturn())
             .path("id")
             .asText();
+    String materialsPath = "/api/instructor/classes/" + cid + "/materials";
+    mvc.perform(get(materialsPath).session(instructor))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].id").value(mid));
+    String unusedId = body(mvc.perform(multipart(materialsPath)
+            .file(new MockMultipartFile("file", "extra.txt", "text/plain", "Extra notes".getBytes()))
+            .param("title", "Extra").session(instructor).with(csrf()))
+        .andExpect(status().isCreated()).andReturn()).path("id").asText();
+    mvc.perform(delete(materialsPath + "/" + unusedId).session(instructor).with(csrf()))
+        .andExpect(status().isNoContent());
+    mvc.perform(get(materialsPath).session(instructor))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(1));
     mvc.perform(
             get("/api/instructor/classes/" + cid + "/materials/" + mid + "/download")
                 .session(instructor))
@@ -319,6 +430,19 @@ class PortalIntegrationTest {
             List.of(question),
             "materialIds",
             List.of(mid));
+    var draft = new LinkedHashMap<>(quiz);
+    draft.put("status", "Draft");
+    String draftId = body(mvc.perform(post("/api/instructor/quizzes").session(instructor).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(draft)))
+        .andExpect(status().isCreated()).andReturn()).path("id").asText();
+    draft.put("title", "Updated draft");
+    String draftPath = "/api/instructor/quizzes/" + draftId;
+    mvc.perform(put(draftPath).session(instructor).with(csrf()).contentType("application/json")
+            .content(json.writeValueAsString(draft)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.title").value("Updated draft"));
+    mvc.perform(delete(draftPath).session(instructor).with(csrf()))
+        .andExpect(status().isNoContent());
     String qid =
         body(mvc.perform(
                     post("/api/instructor/quizzes")
@@ -478,7 +602,8 @@ class PortalIntegrationTest {
                 .with(csrf())
                 .contentType("application/json")
                 .content("{\"email\":\"deactivate.learner@example.test\",\"password\":\"Learner@Test123\"}"))
-        .andExpect(status().isUnauthorized());
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.message").value("Tài khoản đã bị khóa."));
   }
 
   @Test
@@ -554,8 +679,8 @@ class PortalIntegrationTest {
         .andExpect(status().isOk());
     assertEquals(
         true,
-        jdbc
-            .queryForObject(
+        fixtures
+            .scalar(
                 "SELECT enabled FROM feature_toggles WHERE id='practice'", Boolean.class));
   }
 }

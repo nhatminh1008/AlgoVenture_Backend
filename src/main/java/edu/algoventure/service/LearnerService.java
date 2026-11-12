@@ -1,22 +1,39 @@
 package edu.algoventure.service;
 
+import edu.algoventure.dto.response.LearnerClassResponse;
+import edu.algoventure.dto.response.LearnerAssignmentResponse;
+import edu.algoventure.dto.response.QuizSubmissionResponse;
+import java.util.List;
+
+import edu.algoventure.dto.request.JoinClassRequest;
+import edu.algoventure.dto.request.SubmitQuizRequest;
+
 import java.util.Map;
+
 import org.springframework.security.core.Authentication;
-import static edu.algoventure.dto.LearnerDtos.*;
+
 
 public interface LearnerService {
     String user(Authentication a);
+
     void enrolled(String uid, String cid);
-    Object classroom(String uid, String cid);
-    Object classes(Authentication a);
-    Object join(Authentication a, Join v);
+
+    LearnerClassResponse classroom(String uid, String cid);
+
+    List<LearnerClassResponse> classes(Authentication a);
+
+    LearnerClassResponse join(Authentication a, JoinClassRequest v);
+
     void leave(Authentication a, String cid);
+
     String deadline(Object date);
-    void beforeDue(Map<String, Object> item);
-    Map<String, Object> publicItem(Map<String, Object> item, boolean quiz, boolean reveal);
-    Map<String, Object> item(String uid, String id);
-    Object assignments(Authentication a, String cid);
-    Object assignment(Authentication a, String id);
-    Object submit(Authentication a, String id, Submit v);
-    Object attempts(Authentication a, String id);
+
+
+    List<LearnerAssignmentResponse> assignments(Authentication a, String cid);
+
+    LearnerAssignmentResponse assignment(Authentication a, String id);
+
+    QuizSubmissionResponse submit(Authentication a, String id, SubmitQuizRequest v);
+
+    List<QuizSubmissionResponse> attempts(Authentication a, String id);
 }

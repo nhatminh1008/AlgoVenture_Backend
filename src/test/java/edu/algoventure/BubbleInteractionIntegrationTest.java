@@ -1,5 +1,13 @@
 package edu.algoventure;
-import edu.algoventure.dto.PortalDtos;
+
+import edu.algoventure.enums.ClassroomLevel;
+import edu.algoventure.enums.AssignmentStatus;
+import edu.algoventure.enums.GameDifficulty;
+
+import edu.algoventure.dto.request.AssignmentLessonConfigRequest;
+import edu.algoventure.dto.request.SaveAssignmentRequest;
+import edu.algoventure.dto.request.SaveClassroomRequest;
+import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.service.*;
 import edu.algoventure.repository.*;
 import edu.algoventure.model.*;
@@ -18,14 +26,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+@Import(PersistenceFixture.class)
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class BubbleInteractionIntegrationTest {
-  @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+  @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired PortalService store;
+  @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   String register(String name) throws Exception {
     var result=mvc.perform(post("/api/game/auth/register").contentType("application/json").content(json.writeValueAsString(Map.of("email",name+"@example.test","password","Learner@12345","fullName","Log Learner")))).andExpect(status().isCreated()).andReturn();
     return "Bearer "+json.readTree(result.getResponse().getContentAsString()).path("token").asText();
@@ -79,25 +90,25 @@ class BubbleInteractionIntegrationTest {
 
   @Test void assignedBubbleUsesTeacherInputClockAndIsolatedCompletion() throws Exception {
     String token=register("bubble.custom"), stranger=register("bubble.custom-other");
-    String owner=jdbc.queryForObject("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
-    String uid=jdbc.queryForObject("SELECT id FROM app_users WHERE email='bubble.custom@example.test'",String.class);
-    var c=store.saveClass(owner,null,new PortalDtos.Classroom("Custom","","sorting","basic"));
-    var a=store.saveAssignment(owner,null,new PortalDtos.Assignment((String)c.get("id"),"Custom","","Active",LocalDate.now().plusDays(1),List.of("bubble"),Map.of("bubble",new PortalDtos.LessonConfig(60,"easy",List.of(3,-1,2)))));
-    String assignment=(String)a.get("id");
-    jdbc.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),c.get("id"),uid);
+    String owner=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
+    String uid=fixtures.scalar("SELECT id FROM app_users WHERE email='bubble.custom@example.test'",String.class);
+    var c=classrooms.save(owner,null,new SaveClassroomRequest("Custom","","sorting",ClassroomLevel.BASIC));
+    var a=assignments.save(owner,null,new SaveAssignmentRequest(c.getId(),"Custom","",AssignmentStatus.ACTIVE,LocalDate.now().plusDays(1),List.of("bubble"),Map.of("bubble",new AssignmentLessonConfigRequest(60,GameDifficulty.EASY,List.of(3,-1,2)))));
+    String assignment=a.getId();
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),c.getId(),uid);
     mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",stranger)).andExpect(status().isNotFound());
     mvc.perform(get("/api/learner/assignments/"+assignment).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.lessonConfigs.bubble.timeLimitSeconds").value(60));
     var issued=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",token)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
     UUID id=UUID.fromString(issued.path("clientAttemptId").asText());
     assertEquals(json.valueToTree(List.of(3,-1,2)),issued.path("input"));
     var trace=new BubbleTrace(List.of(3,-1,2)); var events=new ArrayList<Map<String,Object>>();
-    while(!trace.done) events.add(move(trace,events.size()+1,trace.items.get(trace.pair).id(),trace.pair+1));
+    while(!trace.done()) events.add(move(trace,events.size()+1,trace.items().get(trace.pair()).getId(),trace.pair()+1));
     events.add(event(events.size()+1,"completed",1000));
     var log=header(List.of(3,-1,2),events); log.put("source","classroom");log.put("assignmentId",assignment);
     upload(token,id,log).andExpect(status().isOk());
     var claim=Map.of("clientAttemptId",id,"lessonId","bubble","stage",1,"assignmentId",assignment);
     for(int i=0;i<2;i++) mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(json.writeValueAsString(claim))).andExpect(status().isOk()).andExpect(jsonPath("$.completed.bubble").doesNotExist());
-    assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=?",Integer.class,assignment));
+    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=?",Integer.class,assignment));
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(json.writeValueAsString(Map.of("clientAttemptId",id,"lessonId","bubble","stage",1)))).andExpect(status().isBadRequest());
     var timeout=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",token)).andReturn().getResponse().getContentAsString());
     var end=event(1,"timed_out",60000);end.put("reason","timeout");
@@ -121,7 +132,7 @@ class BubbleInteractionIntegrationTest {
     issued.path("input").forEach(value -> input.add(value.asInt()));
     var trace=new BubbleTrace(input);
     var events=new ArrayList<Map<String,Object>>();
-    while(!trace.done) events.add(move(trace,events.size()+1,trace.items.get(trace.pair).id(),trace.pair+1));
+    while(!trace.done()) events.add(move(trace,events.size()+1,trace.items().get(trace.pair()).getId(),trace.pair()+1));
     assertTrue(events.size()>=8);
     events.add(event(events.size()+1,"completed",(events.size()+1)*100));
     var log=header(input,events);
@@ -130,7 +141,7 @@ class BubbleInteractionIntegrationTest {
     mvc.perform(post("/api/game/me/completions").header("Authorization",other).contentType("application/json").content(body))
       .andExpect(status().isBadRequest());
     for(int i=0;i<2;i++) mvc.perform(claim).andExpect(status().isOk()).andExpect(jsonPath("$.completed.bubble").value(true));
-    assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM practice_events WHERE client_id=?",Integer.class,id.toString()));
+    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM practice_events WHERE client_id=?",Integer.class,id.toString()));
   }
 
   @Test void preservesWrongDecisionsReplaysAndDeduplicatesPrefixesWithoutFakeMastery() throws Exception {
@@ -160,7 +171,7 @@ class BubbleInteractionIntegrationTest {
     assertEquals(1,observations.path("observations").get(1).path("response").asInt());
     assertEquals("checkpoint_not_configured",observations.path("modelStatus").asText());
     assertTrue(observations.path("mastery").isNull());
-    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM practice_events",Integer.class));
+    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM practice_events",Integer.class));
   }
   @Test void rejectsChangedMetadataEventsGapsAndImpossibleCompletionsAtomically() throws Exception {
     String token=register("bubble.invalid"); UUID id=UUID.randomUUID();

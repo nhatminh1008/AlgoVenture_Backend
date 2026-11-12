@@ -1,5 +1,4 @@
 package edu.algoventure;
-import edu.algoventure.dto.PortalDtos;
 import edu.algoventure.service.*;
 import edu.algoventure.repository.*;
 import edu.algoventure.model.*;
@@ -19,13 +18,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.*;
 import org.springframework.transaction.annotation.Transactional;
 
+@Import(PersistenceFixture.class)
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class LearnerIntegrationTest {
-  @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+  @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
   @Autowired PortalService store;
@@ -68,12 +69,14 @@ class LearnerIntegrationTest {
     assertEquals(cid,getJson("/api/learner/classes",student).get(0).path("id").asText());
     assertTrue(getJson("/api/learner/classes",outsider).isEmpty());
     // With JWT auth, learner_profiles are created lazily on first game API access (not at login time).
-    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM learner_profiles",Integer.class));
+    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM learner_profiles",Integer.class));
     mvc.perform(get("/api/learner/classes").header("Authorization","Bearer expired")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",outsider)).andExpect(status().isNotFound());
     var q=Map.of("id","q1","prompt","Pick A","options",List.of(Map.of("id","a","text","A"),Map.of("id","b","text","B")),"correctOptionId","a","explanation","A is correct","points",3);
     var quiz=postJson("/api/instructor/quizzes",teacher,Map.of("classId",cid,"title","Classroom Quiz","description","","status","Published","due","2099-12-01","questions",List.of(q),"materialIds",List.of()));
     String qid=quiz.path("id").asText();
+    mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",student))
+        .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(qid));
     mvc.perform(get("/api/learner/assignments/"+qid).header("Authorization",student)).andExpect(jsonPath("$.questions[0].correctIndex").doesNotExist());
     var submission=Map.of("clientAttemptId",UUID.randomUUID(),"answers",List.of(Map.of("questionId","q1","selectedIndex",0)));
     var result=postJson("/api/learner/assignments/"+qid+"/attempts",student,submission);
@@ -85,7 +88,7 @@ class LearnerIntegrationTest {
     mvc.perform(get("/api/learner/assignments/"+qid).header("Authorization",student)).andExpect(status().isNotFound());
     postJson("/api/learner/classes/join",student,Map.of("code",classroom.path("inviteCode").asText()));
     assertEquals(1,getJson("/api/learner/assignments/"+qid+"/attempts",student).size());
-    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM lesson_completions",Integer.class));
-    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM assignment_completions",Integer.class));
+    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM lesson_completions",Integer.class));
+    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions",Integer.class));
   }
 }

@@ -1,8 +1,15 @@
 package edu.algoventure.bootstrap;
 
-import edu.algoventure.model.Catalog;
-import edu.algoventure.repository.SeedRepository;
-import edu.algoventure.repository.UserRepository;
+import edu.algoventure.enums.UserRole;
+import edu.algoventure.enums.UserStatus;
+import edu.algoventure.enums.AlgorithmStatus;
+import edu.algoventure.enums.AlgorithmDifficulty;
+
+import edu.algoventure.model.Algorithm;
+import edu.algoventure.model.FeatureToggle;
+import edu.algoventure.repository.AlgorithmRepository;
+import edu.algoventure.repository.FeatureToggleRepository;
+import edu.algoventure.service.AccountService;
 import edu.algoventure.service.PortalService;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,8 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Component
 public class SeedData implements ApplicationRunner {
-  private final SeedRepository repository;
-  private final UserRepository users;
+  private final AlgorithmRepository algorithms;
+  private final FeatureToggleRepository features;
+  private final AccountService users;
   private final PortalService store;
 
   private final PasswordEncoder passwords;
@@ -32,9 +40,11 @@ public class SeedData implements ApplicationRunner {
   public SeedData(
       PortalService store,
       PasswordEncoder passwords,
-      SeedRepository repository,
-      UserRepository users) {
-    this.repository = repository;
+      AlgorithmRepository algorithms,
+      FeatureToggleRepository features,
+      AccountService users) {
+    this.algorithms = algorithms;
+    this.features = features;
     this.store = store;
     this.passwords = passwords;
     this.users = users;
@@ -44,30 +54,16 @@ public class SeedData implements ApplicationRunner {
   @Transactional
   public void run(ApplicationArguments args) {
     // Catalog entries are product data, not fabricated learner results.
-    for (var topic : store.catalog().topics)
+    for (var topic : store.catalog().topics())
       for (var lesson : topic.path("lessons")) {
-        if (repository.countAlgorithm(
-                    Integer.class,
-                    lesson.get(0).asText())
-            == 0)
-          repository.insertAlgorithm(
-                  lesson.get(0).asText(),
-                  topic.path("id").asText(),
-                  lesson.get(1).asText(),
-                  "Easy",
-                  "Published",
-                  store.encode(
-                      Map.of(
-                          "timeLimit",
-                          300,
-                          "starThresholds",
-                          List.of(100, 200, 300),
-                          "hintsAllowed",
-                          true,
-                          "prerequisites",
-                          List.of())));
+        if (!algorithms.existsById(lesson.get(0).asText()))
+          algorithms.save(new Algorithm(
+              lesson.get(0).asText(), topic.path("id").asText(), lesson.get(1).asText(),
+              AlgorithmDifficulty.EASY, AlgorithmStatus.PUBLISHED, store.encode(Map.of("timeLimit", 300,
+                  "starThresholds", List.of(100, 200, 300), "hintsAllowed", true,
+                  "prerequisites", List.of()))));
       }
-    String[][] features = {
+    String[][] featureRows = {
       {"adaptive", "Learning", "Adaptive Difficulty", "Điều chỉnh theo kết quả học tập"},
       {"sandbox", "Learning", "Visualizer Sandbox", "Thực hành với dữ liệu tùy chỉnh"},
       {"xp", "Learning", "Gamified XP Rewards", "Phần thưởng học tập"},
@@ -77,24 +73,18 @@ public class SeedData implements ApplicationRunner {
       {"offline", "System", "Offline Mode", "Đồng bộ khi có kết nối"},
       {"bilingual", "System", "Bilingual Support", "Tiếng Việt và tiếng Anh"}
     };
-    for (String[] f : features)
-      if (repository.countFeature( Integer.class, f[0])
-          == 0)
-        repository.insertFeature(
-                f[0],
-                f[1],
-                f[2],
-                f[3],
-                false);
+    for (String[] f : featureRows)
+      if (!features.existsById(f[0]))
+        features.save(new FeatureToggle(f[0], f[1], f[2], f[3], false));
     if (!enabled) return;
     if (adminPassword.length() < 10 || instructorPassword.length() < 10)
       throw new IllegalStateException(
           "Seed passwords must be provided and contain at least 10 characters");
-    addUser("admin@algoventure.edu", "Alex Rivera", "admin", adminPassword);
-    addUser("instructor@algoventure.edu", "Elena Rostova", "instructor", instructorPassword);
+    addUser("admin@algoventure.edu", "Alex Rivera", UserRole.ADMIN, adminPassword);
+    addUser("instructor@algoventure.edu", "Elena Rostova", UserRole.INSTRUCTOR, instructorPassword);
   }
 
-  public void addUser(String email, String name, String role, String password) {
+  public void addUser(String email, String name, UserRole role, String password) {
     if (!users.existsByEmail(email))
       users.create(
           store.id(),
@@ -102,6 +92,6 @@ public class SeedData implements ApplicationRunner {
           name,
           passwords.encode(password),
           role,
-          "Active");
+          UserStatus.ACTIVE);
   }
 }

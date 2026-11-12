@@ -1,5 +1,20 @@
 package edu.algoventure.controller;
 
+import edu.algoventure.dto.response.AccountResponse;
+import edu.algoventure.dto.response.InstructorStateResponse;
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.dto.response.PracticeReportResponse;
+import edu.algoventure.dto.response.ClassroomResponse;
+import edu.algoventure.dto.response.AssignmentResponse;
+import edu.algoventure.dto.response.QuizResponse;
+import edu.algoventure.dto.response.MaterialResponse;
+import java.util.List;
+
+import edu.algoventure.dto.request.SaveAssignmentRequest;
+import edu.algoventure.dto.request.SaveClassroomRequest;
+import edu.algoventure.dto.request.SaveQuizRequest;
+import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
+
 import edu.algoventure.service.InstructorService;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -9,8 +24,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-import static edu.algoventure.dto.PortalDtos.*;
-import static edu.algoventure.dto.AdminDtos.PersonalProfile;
 
 @RestController
 @RequestMapping("/api/instructor")
@@ -20,66 +33,66 @@ public class InstructorController {
     private final InstructorService instructorService;
 
     @PutMapping("/me/profile")
-    public ResponseEntity<?> updateMyProfile(Authentication authentication,
-                                             @Valid @RequestBody PersonalProfile profile) {
+    public ResponseEntity<AccountResponse> updateMyProfile(Authentication authentication,
+                                             @Valid @RequestBody UpdatePersonalProfileRequest profile) {
         return ResponseEntity.ok(instructorService.updateMyProfile(authentication, profile));
     }
 
     @GetMapping("/state")
-    public ResponseEntity<?> getInstructorState(Authentication authentication) {
+    public ResponseEntity<InstructorStateResponse> getInstructorState(Authentication authentication) {
         return ResponseEntity.ok(instructorService.state(authentication));
     }
 
     @GetMapping("/curriculum")
-    public ResponseEntity<?> getCurriculum() {
+    public ResponseEntity<JsonNode> getCurriculum() {
         return ResponseEntity.ok(instructorService.curriculum());
     }
 
     @GetMapping("/classes/{classId}/practice")
-    public ResponseEntity<?> getPracticeReport(Authentication authentication,
+    public ResponseEntity<PracticeReportResponse> getPracticeReport(Authentication authentication,
                                                @PathVariable String classId) {
         return ResponseEntity.ok(instructorService.practice(authentication, classId));
     }
 
     @PostMapping("/classes")
-    public ResponseEntity<?> createClass(Authentication authentication,
-                                         @Valid @RequestBody Classroom classroom) {
+    public ResponseEntity<ClassroomResponse> createClass(Authentication authentication,
+                                         @Valid @RequestBody SaveClassroomRequest classroom) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(instructorService.createClass(authentication, classroom));
     }
 
     @PutMapping("/classes/{classId}")
-    public ResponseEntity<?> updateClass(Authentication authentication,
+    public ResponseEntity<ClassroomResponse> updateClass(Authentication authentication,
                                          @PathVariable String classId,
-                                         @Valid @RequestBody Classroom classroom) {
+                                         @Valid @RequestBody SaveClassroomRequest classroom) {
         return ResponseEntity.ok(instructorService.updateClass(authentication, classId, classroom));
     }
 
     @PostMapping("/assignments")
-    public ResponseEntity<?> createAssignment(Authentication authentication,
-                                              @Valid @RequestBody Assignment assignment) {
+    public ResponseEntity<AssignmentResponse> createAssignment(Authentication authentication,
+                                              @Valid @RequestBody SaveAssignmentRequest assignment) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(instructorService.createAssignment(authentication, assignment));
     }
 
     @PutMapping("/assignments/{assignmentId}")
-    public ResponseEntity<?> updateAssignment(Authentication authentication,
+    public ResponseEntity<AssignmentResponse> updateAssignment(Authentication authentication,
                                               @PathVariable String assignmentId,
-                                              @Valid @RequestBody Assignment assignment) {
+                                              @Valid @RequestBody SaveAssignmentRequest assignment) {
         return ResponseEntity.ok(instructorService.updateAssignment(authentication, assignmentId, assignment));
     }
 
     @PostMapping("/quizzes")
-    public ResponseEntity<?> createQuiz(Authentication authentication,
-                                        @Valid @RequestBody Quiz quiz) {
+    public ResponseEntity<QuizResponse> createQuiz(Authentication authentication,
+                                        @Valid @RequestBody SaveQuizRequest quiz) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(instructorService.createQuiz(authentication, quiz));
     }
 
     @PutMapping("/quizzes/{quizId}")
-    public ResponseEntity<?> updateQuiz(Authentication authentication,
+    public ResponseEntity<QuizResponse> updateQuiz(Authentication authentication,
                                         @PathVariable String quizId,
-                                        @Valid @RequestBody Quiz quiz) {
+                                        @Valid @RequestBody SaveQuizRequest quiz) {
         return ResponseEntity.ok(instructorService.updateQuiz(authentication, quizId, quiz));
     }
 
@@ -91,13 +104,13 @@ public class InstructorController {
     }
 
     @GetMapping("/classes/{classId}/materials")
-    public ResponseEntity<?> getMaterials(Authentication authentication,
+    public ResponseEntity<List<MaterialResponse>> getMaterials(Authentication authentication,
                                           @PathVariable String classId) {
         return ResponseEntity.ok(instructorService.materials(authentication, classId));
     }
 
     @PostMapping("/classes/{classId}/materials")
-    public ResponseEntity<?> uploadMaterial(Authentication authentication,
+    public ResponseEntity<MaterialResponse> uploadMaterial(Authentication authentication,
                                             @PathVariable String classId,
                                             @RequestParam MultipartFile file,
                                             @RequestParam String title,

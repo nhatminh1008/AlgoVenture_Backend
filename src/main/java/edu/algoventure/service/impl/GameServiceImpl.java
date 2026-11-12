@@ -1,0 +1,171 @@
+package edu.algoventure.service.impl;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.dto.request.CompleteLessonRequest;
+import edu.algoventure.dto.request.UpdateGameProfileRequest;
+import edu.algoventure.dto.response.BubbleChallengeResponse;
+import edu.algoventure.dto.response.CurriculumLessonResponse;
+import edu.algoventure.dto.response.CurriculumResponse;
+import edu.algoventure.dto.response.FeatureFlagResponse;
+import edu.algoventure.dto.response.GameStateResponse;
+import edu.algoventure.dto.response.LeaderboardEntryResponse;
+import edu.algoventure.dto.response.LeaderboardResponse;
+import edu.algoventure.dto.response.LessonRuleResponse;
+import edu.algoventure.enums.AlgorithmStatus;
+import edu.algoventure.enums.GameDifficulty;
+import edu.algoventure.enums.UserRole;
+import edu.algoventure.enums.UserStatus;
+import edu.algoventure.exception.ApplicationException;
+import edu.algoventure.exception.ResourceNotFoundException;
+import edu.algoventure.model.BubbleChallenge;
+import edu.algoventure.model.FeatureToggle;
+import edu.algoventure.model.LearnerProfile;
+import edu.algoventure.repository.AlgorithmRepository;
+import edu.algoventure.repository.BubbleChallengeRepository;
+import edu.algoventure.repository.FeatureToggleRepository;
+import edu.algoventure.repository.LearnerProfileRepository;
+import edu.algoventure.repository.LessonCompletionRepository;
+import edu.algoventure.service.AccountService;
+import edu.algoventure.service.GameService;
+import edu.algoventure.service.GameStateService;
+import edu.algoventure.service.LearnerProfileService;
+import edu.algoventure.service.LessonCompletionService;
+import edu.algoventure.service.PortalService;
+import java.security.SecureRandom;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Transactional
+@RequiredArgsConstructor
+public class GameServiceImpl implements GameService {
+
+  private static final Random challengeRandom = new SecureRandom();
+
+  private final PortalService s;
+
+  private final AccountService users;
+
+  private final LearnerProfileService learnerProfiles;
+  private final LessonCompletionService lessonCompletion;
+  private final GameStateService gameState;
+
+  private final AlgorithmRepository algorithms;
+  private final LearnerProfileRepository profiles;
+  private final LessonCompletionRepository lessonCompletions;
+  private final BubbleChallengeRepository challenges;
+  private final FeatureToggleRepository features;
+
+  public String user(Authentication auth) {
+    var account = users.byEmail(auth.getName());
+    learnerProfiles.ensureProfile(account.id(), account.name());
+    return account.id();
+  }
+
+  public GameStateResponse state(Authentication auth) {
+    var result = gameState.state(user(auth));
+    var rules = algorithms.findCurrent(AlgorithmStatus.RETIRED).stream().map(algorithm -> {
+      return new LessonRuleResponse(algorithm.getId(), algorithm.getStatus() == AlgorithmStatus.PUBLISHED,
+          s.decode(algorithm.getConfig(), JsonNode.class).get("prerequisites"));
+    }).toList();
+    return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
+        result.getLessonProgress(), rules, leaderboardEnabled());
+  }
+
+   public GameStateResponse profile(Authentication auth,  UpdateGameProfileRequest v) {
+    String uid=user(auth);
+    profiles.findById(uid).orElseThrow(ResourceNotFoundException::new).update(v.getName().trim(), v.getAvatar().value(), v.getAvatarImage());
+    return gameState.state(uid);
+  }
+
+
+
+  public BubbleChallengeResponse issueBubbleChallenge(Authentication auth,  String assignmentId) {
+    String uid=user(auth);
+    if(algorithms.findByIdAndStatus("bubble", AlgorithmStatus.PUBLISHED).isEmpty())
+      throw new ResourceNotFoundException();
+    var pool=new ArrayList<>(IntStream.rangeClosed(1,19).boxed().toList());
+    Collections.shuffle(pool,challengeRandom);
+    List<Integer> input=new ArrayList<>(pool.subList(0,8));
+    GameDifficulty difficulty = GameDifficulty.HARD;
+    Map<?,?> custom=null;
+    if(assignmentId!=null) {
+      var assignment=s.learnerAssignment(uid,assignmentId,"bubble");
+      custom=assignment.getLessonConfigs().get("bubble");
+      if(custom!=null) {
+        if(custom.get("input") instanceof List<?> values) input=values.stream().map(n->((Number)n).intValue()).toList();
+        if(custom.get("difficulty") instanceof String value) difficulty=GameDifficulty.fromValue(value);
+        else difficulty=GameDifficulty.EASY;
+        if(custom.get("input")==null) input=new ArrayList<>(pool.subList(0,difficulty == GameDifficulty.EASY ? 5 : difficulty == GameDifficulty.MEDIUM ? 7 : 8));
+      }
+    }
+    int inversions=0;
+    for(int i=0;i<input.size();i++)
+      for(int j=i+1;j<input.size();j++)
+        if(input.get(i)>input.get(j)) inversions++;
+    if(custom==null && inversions<8) Collections.reverse(input);
+    String id=s.id();
+    challenges.save(new BubbleChallenge(id, uid, s.encode(input), assignmentId, difficulty.value()));
+    return new BubbleChallengeResponse(id, input);
+  }
+
+  @Override
+  public GameStateResponse complete(Authentication auth, CompleteLessonRequest request) {
+    String userId = user(auth);
+    lessonCompletion.complete(userId, request);
+    return gameState.state(userId);
+  }
+
+   @Transactional(readOnly = true)
+  public CurriculumResponse curriculum() {
+    var lessons = algorithms.findCurrent(AlgorithmStatus.RETIRED).stream()
+        .map(algorithm -> new CurriculumLessonResponse(algorithm.getId(), algorithm.getName(),
+            algorithm.getStatus(), s.decode(algorithm.getConfig()))).toList();
+    var flags = features.findAll().stream()
+        .map(feature -> new FeatureFlagResponse(feature.getId(), feature.isEnabled())).toList();
+    return new CurriculumResponse(s.catalog().topics(), lessons, flags);
+  }
+
+  public LeaderboardResponse leaderboard(Authentication auth, String period) {
+    if(!leaderboardEnabled()) throw new ResourceNotFoundException();
+    if(!Set.of("weekly","all-time").contains(period)) throw ApplicationException.validationFailed("Thời gian xếp hạng không hợp lệ.");
+    String uid=user(auth);
+    Instant since=period.equals("weekly") ? LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant() : Instant.EPOCH;
+    var active = profiles.findActiveProfiles(UserRole.LEARNER, UserStatus.ACTIVE);
+    var userIds = active.stream().map(profile -> profile.getUserId()).toList();
+    var scores = lessonCompletions.findLeaderboardCompletions(userIds).stream()
+        .filter(completion -> !completion.getCompletedAt().isBefore(since))
+        .collect(Collectors.groupingBy(LessonCompletionRepository.LeaderboardCompletion::getUserId, Collectors.counting()));
+    var ordered = active.stream()
+        .sorted(Comparator.<LearnerProfile>comparingLong(profile -> scores.getOrDefault(profile.getUserId(), 0L))
+            .reversed().thenComparing(LearnerProfile::getUserId)).toList();
+    var entries = IntStream.range(0, ordered.size()).mapToObj(index -> {
+      var profile = ordered.get(index);
+      String id = profile.getUserId();
+      return new LeaderboardEntryResponse(id, profile.getDisplayName(), profile.getAvatar(), profile.getAvatarImage(),
+          "#a6e6d1", 0, uid.equals(id), scores.getOrDefault(id, 0L) * 100, index + 1);
+    }).toList();
+    var player = entries.stream().filter(LeaderboardEntryResponse::isPlayer).findFirst().orElseThrow();
+    return new LeaderboardResponse(entries.stream().limit(100).toList(), player, period);
+  }
+
+  private boolean leaderboardEnabled() {
+    return features.findById("leaderboard").map(FeatureToggle::isEnabled).orElse(true);
+  }
+}

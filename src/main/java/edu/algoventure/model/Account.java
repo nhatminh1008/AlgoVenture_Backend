@@ -1,7 +1,96 @@
 package edu.algoventure.model;
 
+import edu.algoventure.enums.UserStatus;
 
+import edu.algoventure.enums.UserRole;
 
-/** Public account data. Password hashes are never serialized. */
-public record Account(
-      String id, String email, String name, String role, String status, String joined) {}
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.Table;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+/**
+ * Hibernate mapping for the existing app_users table.
+ *
+ * <p>This is intentionally not exposed from controllers. The public API continues to use
+ * {@code model.Account}, so persistence concerns cannot accidentally change its JSON contract.
+ */
+@Entity
+@Table(name = "app_users")
+@Getter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class Account {
+  @Id
+  @Column(name = "id", nullable = false, length = 36)
+  private String id;
+
+  @Column(name = "email", nullable = false, unique = true, length = 254)
+  private String email;
+
+  @Column(name = "name", nullable = false, length = 100)
+  private String name;
+
+  @Column(name = "password_hash", nullable = false, length = 100)
+  private String passwordHash;
+
+  @Column(name = "role", nullable = false)
+  private UserRole role;
+
+  @Column(name = "status", nullable = false)
+  private UserStatus status;
+
+  @Column(name = "joined", nullable = false)
+  private OffsetDateTime joined;
+
+  @Column(name = "date_of_birth")
+  private LocalDate dateOfBirth;
+
+  @Column(name = "phone", length = 20)
+  private String phone;
+
+  @Column(name = "address", length = 255)
+  private String address;
+
+  public Account(
+      String id,
+      String email,
+      String name,
+      String passwordHash,
+      UserRole role,
+      UserStatus status) {
+    this.id = id;
+    this.email = email;
+    this.name = name;
+    this.passwordHash = passwordHash;
+    this.role = role;
+    this.status = status;
+  }
+
+  public void updateProfile(String name, UserRole role, UserStatus status) {
+    this.name = name;
+    this.role = role;
+    this.status = status;
+  }
+
+  public void updatePersonal(String email, String name, LocalDate dateOfBirth, String phone, String address) {
+    this.email = email;
+    this.name = name;
+    this.dateOfBirth = dateOfBirth;
+    this.phone = phone;
+    this.address = address;
+  }
+
+  @PrePersist
+  void assignJoinedAt() {
+    if (joined == null) joined = OffsetDateTime.now(java.time.ZoneOffset.UTC);
+  }
+}

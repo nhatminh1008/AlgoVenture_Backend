@@ -1,8 +1,8 @@
 package edu.algoventure.security;
 
-import edu.algoventure.exception.ApiException;
-import edu.algoventure.model.UserStatus;
-import edu.algoventure.repository.UserRepository;
+import edu.algoventure.enums.UserStatus;
+import edu.algoventure.exception.ResourceNotFoundException;
+import edu.algoventure.service.AccountService;
 import java.util.Locale;
 import org.springframework.security.core.userdetails.*;
 import org.springframework.stereotype.Service;
@@ -10,8 +10,8 @@ import org.springframework.stereotype.Service;
 /** Adapts stored accounts to Spring Security authentication. */
 @Service
 public class AccountDetailsService implements UserDetailsService {
-  private final UserRepository users;
-  public AccountDetailsService(UserRepository users) { this.users=users; }
+  private final AccountService users;
+  public AccountDetailsService(AccountService users) { this.users=users; }
 
   @Override
   public UserDetails loadUserByUsername(String email) {
@@ -22,7 +22,7 @@ public class AccountDetailsService implements UserDetailsService {
           .roles(account.role().toUpperCase(Locale.ROOT))
           .disabled(!account.status().equals(UserStatus.ACTIVE.value()))
           .build();
-    } catch (ApiException ex) {
+    } catch (ResourceNotFoundException ex) {
       throw new UsernameNotFoundException("Invalid credentials");
     }
   }

@@ -1,6 +1,7 @@
 package edu.algoventure.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -9,14 +10,19 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class AdaptiveGateway {
-  public record Observation(String questionId,String kcId,int response) {}
+  @Getter @Setter @NoArgsConstructor @AllArgsConstructor
+    public static class Observation { private String questionId; private String kcId; private int response; }
 
-  public record Candidate(String id,String questionId,String kcId) {}
+  @Getter @Setter @NoArgsConstructor @AllArgsConstructor
+    public static class Candidate { private String id; private String questionId; private String kcId; }
 
-  public record Request(int schemaVersion,List<Observation> history,List<Candidate> candidates) {}
+  @Getter @Setter @NoArgsConstructor @AllArgsConstructor
+    public static class Request { private int schemaVersion; private List<Observation> history; private List<Candidate> candidates; }
 
-  public record Result(String status,String exerciseId,Double predictedCorrectness,String modelVersion,
-      String policyVersion,String reasonCode,Integer historyUsed,Integer historySkipped) {
+  @Getter @Setter @NoArgsConstructor @AllArgsConstructor @EqualsAndHashCode
+    public static class Result {
+    private String status; private String exerciseId; private Double predictedCorrectness; private String modelVersion;
+    private String policyVersion; private String reasonCode; private Integer historyUsed; private Integer historySkipped;
     public Result(String status,String exerciseId,Double predictedCorrectness,String modelVersion,String policyVersion,String reasonCode) {
       this(status,exerciseId,predictedCorrectness,modelVersion,policyVersion,reasonCode,null,null);
     }
@@ -42,17 +48,17 @@ public class AdaptiveGateway {
       try(var stream=connection.getInputStream()) { body=stream.readNBytes(16385); }
       if(body.length>16384) return unavailable("temporarily_unavailable","invalid_model_response");
       var result=json.readValue(new String(body,StandardCharsets.UTF_8),Result.class);
-      if(!Set.of("ready","model_not_ready","insufficient_history","temporarily_unavailable").contains(Objects.toString(result.status(),"")))
+      if(!Set.of("ready","model_not_ready","insufficient_history","temporarily_unavailable").contains(Objects.toString(result.getStatus(),"")))
         return unavailable("temporarily_unavailable","invalid_model_response");
-      if(result.status().equals("ready") && (result.predictedCorrectness()==null
-          || !Double.isFinite(result.predictedCorrectness()) || result.predictedCorrectness()<0 || result.predictedCorrectness()>1
-          || result.modelVersion()==null || result.modelVersion().isBlank()
-          || !"target-correctness-v1:0.70".equals(result.policyVersion())
-          || ("experimental_target_correctness".equals(result.reasonCode()) &&
-              (result.historyUsed()==null || result.historyUsed()<1 || result.historyUsed()>input.history().size()
-               || result.historySkipped()==null || result.historySkipped()<0 || result.historySkipped()>input.history().size()
-               || result.historyUsed()+result.historySkipped()>input.history().size()))
-          || input.candidates().stream().noneMatch(c->c.id().equals(result.exerciseId()))))
+      if(result.getStatus().equals("ready") && (result.getPredictedCorrectness()==null
+          || !Double.isFinite(result.getPredictedCorrectness()) || result.getPredictedCorrectness()<0 || result.getPredictedCorrectness()>1
+          || result.getModelVersion()==null || result.getModelVersion().isBlank()
+          || !"target-correctness-v1:0.70".equals(result.getPolicyVersion())
+          || ("experimental_target_correctness".equals(result.getReasonCode()) &&
+              (result.getHistoryUsed()==null || result.getHistoryUsed()<1 || result.getHistoryUsed()>input.getHistory().size()
+               || result.getHistorySkipped()==null || result.getHistorySkipped()<0 || result.getHistorySkipped()>input.getHistory().size()
+               || result.getHistoryUsed()+result.getHistorySkipped()>input.getHistory().size()))
+          || input.getCandidates().stream().noneMatch(c->c.getId().equals(result.getExerciseId()))))
         return unavailable("temporarily_unavailable","invalid_model_response");
       return result;
     } catch(Exception e) { return unavailable("temporarily_unavailable","service_unavailable"); }
