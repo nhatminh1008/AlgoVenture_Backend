@@ -112,6 +112,8 @@ class AdaptiveIntegrationTest {
     when(gateway.recommend(any())).thenReturn(new AdaptiveGateway.Result("ready","bubble-short-v1",0.72,"game-validated-test","target-correctness-v1:0.70","target_correctness"));
     var result=recommend(token,UUID.randomUUID());
     var capture=ArgumentCaptor.forClass(AdaptiveGateway.Request.class); verify(gateway).recommend(capture.capture());
+    assertEquals("first_swap_opportunity",capture.getValue().getPredictionTarget());
+    assertEquals("bubble-board-v1",capture.getValue().getEncodingVersion());
     assertEquals(List.of(0,1),capture.getValue().getHistory().stream().map(AdaptiveGateway.Observation::getResponse).toList());
     assertEquals(3,capture.getValue().getCandidates().size());
     var exercise=catalog.get("bubble-short-v1");
@@ -124,6 +126,24 @@ class AdaptiveIntegrationTest {
     mvc.perform(put("/api/game/me/learning-attempts/"+UUID.randomUUID()).header("Authorization",other).contentType("application/json").content(json.writeValueAsString(value))).andExpect(status().isNotFound());
     value.put("input",List.of(9,8));
     mvc.perform(put("/api/game/me/learning-attempts/"+UUID.randomUUID()).header("Authorization",token).contentType("application/json").content(json.writeValueAsString(value))).andExpect(status().isBadRequest());
+  }
+
+  @Test void consecutiveRecommendationsAvoidTheLastExerciseForTheSameAssignment() throws Exception {
+    String token=register("practice.repeat");
+    var trace=new BubbleTrace(List.of(3,1,2));
+    upload(token,UUID.randomUUID(),uploadValue(List.of(3,1,2),List.of(move(trace,1,1,0))));
+    when(gateway.recommend(any())).thenAnswer(call -> {
+      AdaptiveGateway.Request input=call.getArgument(0);
+      String selected=input.getCandidates().get(0).getId();
+      return new AdaptiveGateway.Result("ready",selected,.7,"test-model","target-correctness-v1:0.70","target_correctness");
+    });
+    var first=recommend(token,UUID.randomUUID());
+    var second=recommend(token,UUID.randomUUID());
+    assertNotEquals(first.path("exerciseId"),second.path("exerciseId"));
+    var capture=ArgumentCaptor.forClass(AdaptiveGateway.Request.class);
+    verify(gateway,times(2)).recommend(capture.capture());
+    assertEquals(3,capture.getAllValues().get(0).getCandidates().size());
+    assertEquals(2,capture.getAllValues().get(1).getCandidates().size());
   }
 
   @Test void instructorSeesOnlyEvidenceAttachedToTheirClass() throws Exception {

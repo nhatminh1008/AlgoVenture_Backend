@@ -189,17 +189,40 @@ public class LearningLogServiceImpl implements LearningLogService {
             throw new ResourceNotFoundException();
         if ((upload.getSource() == PracticeSource.CLASSROOM) != (upload.getAssignmentId() != null))
             throw ApplicationException.validationFailed("Nguồn bài chơi không khớp bài giao.");
+        if ((upload.getActivity() != null) != (upload.getExerciseId() != null)
+                || (upload.getRecommendationId() != null && upload.getExerciseId() == null))
+            throw ApplicationException.validationFailed("Thông tin bài luyện bổ trợ chưa đầy đủ.");
 
         String uid = owner(auth), aid = id.toString();
         accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
         if (challenges.existsById(aid))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng cho Bubble Sort.");
         var previous = attempts.findById(new LearningAttemptId(uid, aid));
-        String metadata = s.encode(s.map("schemaVersion", upload.getSchemaVersion(), "engineVersion", upload.getEngineVersion(),
+        var metadataValues = s.map("schemaVersion", upload.getSchemaVersion(), "engineVersion", upload.getEngineVersion(),
                 "lessonId", upload.getLessonId(), "mode", upload.getMode(), "source", upload.getSource(), "assignmentId", upload.getAssignmentId(),
-                "difficulty", upload.getDifficulty(), "stage", upload.getStage(), "startedAt", upload.getStartedAt()));
+                "difficulty", upload.getDifficulty(), "stage", upload.getStage(), "startedAt", upload.getStartedAt());
+        if (upload.getActivity() != null) metadataValues.put("activity", upload.getActivity());
+        if (upload.getExerciseId() != null) metadataValues.put("exerciseId", upload.getExerciseId());
+        if (upload.getRecommendationId() != null) metadataValues.put("recommendationId", upload.getRecommendationId());
+        String metadata = s.encode(metadataValues);
         if (previous.isPresent() && !previous.get().getMetadata().equals(metadata))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng với cấu hình khác.");
+        if (previous.isEmpty() && upload.getExerciseId() != null) {
+            var exercise = catalog.get(upload.getExerciseId());
+            if (!exercise.getLessonId().equals(upload.getLessonId())
+                    || !exercise.getDifficulty().equals(upload.getDifficulty().value()))
+                throw ApplicationException.validationFailed("Cấu hình không khớp bài luyện.");
+            if (upload.getRecommendationId() != null) {
+                var record = recommendations.findByIdAndUserId(upload.getRecommendationId().toString(), uid)
+                    .orElseThrow(ResourceNotFoundException::new);
+                var response = (Map<?, ?>) s.decode(record.getResponseJson());
+                var context = (Map<?, ?>) s.decode(record.getContextJson());
+                if (!"ready".equals(response.get("status"))
+                        || !upload.getExerciseId().equals(response.get("exerciseId"))
+                        || !Objects.equals(Objects.toString(upload.getAssignmentId(), null), context.get("assignmentId")))
+                    throw ApplicationException.validationFailed("Bài luyện không khớp đề xuất.");
+            }
+        }
         if (previous.isEmpty() && upload.getAssignmentId() != null) {
             var assignment = assignments.findActiveForLearner(upload.getAssignmentId().toString(), uid, AssignmentStatus.ACTIVE);
             if (assignment.isEmpty() || ((List<?>) s.decode(assignment.get().getLessonIds())).stream()

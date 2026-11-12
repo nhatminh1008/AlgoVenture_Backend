@@ -110,7 +110,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     else if (ctx.getHistory().isEmpty())
       result = AdaptiveGateway.unavailable("insufficient_history", "no_observations");
     else
-      result = gateway.recommend(new AdaptiveGateway.Request(1, ctx.getHistory(),
+      result = gateway.recommend(new AdaptiveGateway.Request(1, "first_swap_opportunity", "bubble-board-v1", ctx.getHistory(),
           ctx.getExercises().stream()
               .map(e -> new AdaptiveGateway.Candidate(e.getId(), e.getQuestionId(), e.getKcId()))
               .toList()));
@@ -152,6 +152,19 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     }
 
     var exercises = eligible(uid, assignmentId);
+    if (exercises.size() > 1) {
+      String lastExercise = recommendations.findTop5ByUserIdOrderByCreatedAtDescIdDesc(uid).stream()
+          .filter(record -> Objects.equals(((Map<?, ?>) s.decode(record.getContextJson())).get("assignmentId"),
+              Objects.toString(assignmentId, null)))
+          .map(record -> (Map<?, ?>) s.decode(record.getResponseJson()))
+          .filter(response -> "ready".equals(response.get("status")))
+          .map(response -> Objects.toString(response.get("exerciseId"), ""))
+          .findFirst().orElse(null);
+      if (lastExercise != null) {
+        String excluded = lastExercise;
+        exercises = exercises.stream().filter(exercise -> !exercise.getId().equals(excluded)).toList();
+      }
+    }
 
     // Arrival order is deterministic across offline attempts; sequence orders decisions within each upload.
     var rows = new ArrayList<>(interactions.findRecentBubbleEvaluations(uid, PageRequest.of(0, 2000)));

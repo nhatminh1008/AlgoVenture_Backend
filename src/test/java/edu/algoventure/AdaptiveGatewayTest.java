@@ -18,22 +18,31 @@ import org.junit.jupiter.api.Test;
 
 class AdaptiveGatewayTest {
   final ObjectMapper json=new ObjectMapper();
-  final AdaptiveGateway.Request request=new AdaptiveGateway.Request(1,
+  final AdaptiveGateway.Request request=new AdaptiveGateway.Request(1,"first_swap_opportunity","bubble-board-v1",
       List.of(new AdaptiveGateway.Observation("known","bubble.next_swap.v1",1)),
       List.of(new AdaptiveGateway.Candidate("exercise","known","bubble.next_swap.v1")));
 
   @Test void experimentalWireResponsePreservesDisclosure() throws Exception {
     var response=new AdaptiveGateway.Result("ready","exercise",.68,"bubble-experimental-test",
-        "target-correctness-v1:0.70","experimental_target_correctness",1,0);
+        "target-correctness-v1:0.70","experimental_target_correctness",1,0,
+        "first_swap_opportunity","bubble-board-v1");
     assertEquals(response,call(response));
   }
 
   @Test void inconsistentExperimentalCountsNeverBecomeReady() throws Exception {
     for(Integer skipped:Arrays.asList(null,-1,1,Integer.MAX_VALUE)) {
       var response=new AdaptiveGateway.Result("ready","exercise",.68,"bubble-experimental-test",
-          "target-correctness-v1:0.70","experimental_target_correctness",1,skipped);
+          "target-correctness-v1:0.70","experimental_target_correctness",1,skipped,
+          "first_swap_opportunity","bubble-board-v1");
       assertEquals("invalid_model_response",call(response).getReasonCode());
     }
+  }
+
+  @Test void mismatchedModelContractNeverBecomesReady() throws Exception {
+    var response=new AdaptiveGateway.Result("ready","exercise",.68,"model-test",
+        "target-correctness-v1:0.70","target_correctness",null,null,
+        "next_graph_node","graph-state-v1");
+    assertEquals("invalid_model_response",call(response).getReasonCode());
   }
 
   AdaptiveGateway.Result call(AdaptiveGateway.Result result) throws Exception {

@@ -17,14 +17,25 @@ public class AdaptiveGateway {
     public static class Candidate { private String id; private String questionId; private String kcId; }
 
   @Getter @Setter @NoArgsConstructor @AllArgsConstructor
-    public static class Request { private int schemaVersion; private List<Observation> history; private List<Candidate> candidates; }
+    public static class Request {
+    private int schemaVersion;
+    private String predictionTarget;
+    private String encodingVersion;
+    private List<Observation> history;
+    private List<Candidate> candidates;
+  }
 
   @Getter @Setter @NoArgsConstructor @AllArgsConstructor @EqualsAndHashCode
     public static class Result {
     private String status; private String exerciseId; private Double predictedCorrectness; private String modelVersion;
     private String policyVersion; private String reasonCode; private Integer historyUsed; private Integer historySkipped;
+    private String predictionTarget; private String encodingVersion;
     public Result(String status,String exerciseId,Double predictedCorrectness,String modelVersion,String policyVersion,String reasonCode) {
-      this(status,exerciseId,predictedCorrectness,modelVersion,policyVersion,reasonCode,null,null);
+      this(status,exerciseId,predictedCorrectness,modelVersion,policyVersion,reasonCode,null,null,null,null);
+    }
+    public Result(String status,String exerciseId,Double predictedCorrectness,String modelVersion,String policyVersion,String reasonCode,
+                  Integer historyUsed,Integer historySkipped) {
+      this(status,exerciseId,predictedCorrectness,modelVersion,policyVersion,reasonCode,historyUsed,historySkipped,null,null);
     }
   }
 
@@ -35,6 +46,10 @@ public class AdaptiveGateway {
   public AdaptiveGateway(@Value("${app.ai.url:}") String url,ObjectMapper json) { this.url=url; this.json=json; }
 
   public Result recommend(Request input) {
+    if (input == null || input.getSchemaVersion() != 1 || input.getPredictionTarget() == null
+        || input.getPredictionTarget().isBlank() || input.getEncodingVersion() == null
+        || input.getEncodingVersion().isBlank() || input.getHistory() == null || input.getCandidates() == null)
+      return unavailable("model_not_ready", "incompatible_model_contract");
     if(url.isBlank()) return unavailable("model_not_ready","model_not_configured");
     HttpURLConnection connection=null;
     try {
@@ -53,6 +68,8 @@ public class AdaptiveGateway {
       if(result.getStatus().equals("ready") && (result.getPredictedCorrectness()==null
           || !Double.isFinite(result.getPredictedCorrectness()) || result.getPredictedCorrectness()<0 || result.getPredictedCorrectness()>1
           || result.getModelVersion()==null || result.getModelVersion().isBlank()
+          || !input.getPredictionTarget().equals(result.getPredictionTarget())
+          || !input.getEncodingVersion().equals(result.getEncodingVersion())
           || !"target-correctness-v1:0.70".equals(result.getPolicyVersion())
           || ("experimental_target_correctness".equals(result.getReasonCode()) &&
               (result.getHistoryUsed()==null || result.getHistoryUsed()<1 || result.getHistoryUsed()>input.getHistory().size()

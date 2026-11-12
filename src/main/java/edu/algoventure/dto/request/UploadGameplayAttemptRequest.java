@@ -25,6 +25,9 @@ public class UploadGameplayAttemptRequest {
   @NotNull @Pattern(regexp="[a-z][a-z0-9-]{0,49}") private String lessonId;
   @NotNull @Pattern(regexp="play") private String mode;
   @NotNull private PracticeSource source; private UUID assignmentId;
+  @Pattern(regexp="supplementary") private String activity;
+  @Size(max=80) private String exerciseId;
+  private UUID recommendationId;
   @NotNull private GameDifficulty difficulty;
   @Min(1) @Max(3) private int stage; @NotNull private Instant startedAt;
   @NotNull @Size(max=2000) private List<@NotNull @Valid GameplayEventRequest> events;
