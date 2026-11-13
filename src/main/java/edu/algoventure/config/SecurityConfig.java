@@ -6,6 +6,7 @@ import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.security.AccountDetailsService;
+import edu.algoventure.security.PortalSession;
 import edu.algoventure.service.AccountService;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
@@ -48,6 +49,9 @@ public class SecurityConfig {
             a ->
                 a.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health")
                     .permitAll()
+                    .requestMatchers(org.springframework.http.HttpMethod.POST,
+                        "/api/auth/password-reset-requests", "/api/auth/password-resets")
+                    .permitAll()
                     .requestMatchers(
                         "/swagger-ui.html",
                         "/swagger-ui/**",
@@ -83,6 +87,17 @@ public class SecurityConfig {
         .addFilterAfter(
             new OncePerRequestFilter() {
               @Override
+              protected boolean shouldNotFilter(HttpServletRequest request) {
+                String path = request.getServletPath();
+                if (path.isEmpty()) {
+                  path = request.getRequestURI().substring(request.getContextPath().length());
+                }
+                return ("GET".equals(request.getMethod()) && "/api/auth/csrf".equals(path))
+                    || ("POST".equals(request.getMethod()) && ("/api/auth/password-reset-requests".equals(path)
+                        || "/api/auth/password-resets".equals(path)));
+              }
+
+              @Override
               protected void doFilterInternal(
                   HttpServletRequest q, HttpServletResponse r, FilterChain chain)
                   throws ServletException, IOException {
@@ -90,7 +105,7 @@ public class SecurityConfig {
                 if (auth != null
                     && auth.isAuthenticated()
                     && !auth.getName().equals("anonymousUser")
-                    && !hasCurrentRole(auth, users)) {
+                    && !isCurrentSession(auth, users)) {
                   if (q.getSession(false) != null) q.getSession(false).invalidate();
                   SecurityContextHolder.clearContext();
                   error(
@@ -106,10 +121,14 @@ public class SecurityConfig {
     return http.build();
   }
 
-  private boolean hasCurrentRole(Authentication authentication, AccountService accounts) {
+  private boolean isCurrentSession(Authentication authentication, AccountService accounts) {
+    if (!(authentication.getDetails() instanceof PortalSession session)) return false;
     try {
       var account = accounts.byEmail(authentication.getName());
       if (!UserStatus.ACTIVE.value().equals(account.status())) return false;
+      if (!account.id().equals(session.accountId()) || account.getAuthVersion() != session.authVersion()) {
+        return false;
+      }
       String authority = UserRole.fromValue(account.role()).authority();
       return authentication.getAuthorities().stream()
           .anyMatch(granted -> authority.equals(granted.getAuthority()));

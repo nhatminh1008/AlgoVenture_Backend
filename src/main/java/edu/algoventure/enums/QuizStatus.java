@@ -5,7 +5,8 @@ import com.fasterxml.jackson.annotation.JsonValue;
 
 public enum QuizStatus implements WireValue {
   DRAFT("Draft"),
-  PUBLISHED("Published");
+  PUBLISHED("Published"),
+  CLOSED("Closed");
 
   private final String value;
 

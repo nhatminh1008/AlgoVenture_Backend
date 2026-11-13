@@ -5,6 +5,7 @@ import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.CsrfTokenResponse;
 import edu.algoventure.dto.response.HealthResponse;
 import edu.algoventure.enums.UserRole;
+import edu.algoventure.security.PortalSession;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,8 +43,10 @@ public class AuthServiceImpl implements AuthService {
     var account = users.authenticate(body.getEmail(), body.getPassword());
     if (request.getSession(false) != null) request.changeSessionId();
     var context = SecurityContextHolder.createEmptyContext();
-    context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
-        account.email(), null, AuthorityUtils.createAuthorityList(UserRole.fromValue(account.role()).authority())));
+    var authentication = UsernamePasswordAuthenticationToken.authenticated(
+        account.email(), null, AuthorityUtils.createAuthorityList(UserRole.fromValue(account.role()).authority()));
+    authentication.setDetails(new PortalSession(account.id(), account.getAuthVersion()));
+    context.setAuthentication(authentication);
     SecurityContextHolder.setContext(context);
     new HttpSessionSecurityContextRepository().saveContext(context, request, response);
     CookieCsrfTokenRepository.withHttpOnlyFalse().saveToken(null, request, response);

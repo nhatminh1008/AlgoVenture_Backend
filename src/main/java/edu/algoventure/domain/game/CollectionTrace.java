@@ -1,0 +1,33 @@
+package edu.algoventure.domain.game;
+
+import edu.algoventure.dto.request.GameplayActionRequest;
+import java.util.List;
+import java.util.Set;
+
+public final class CollectionTrace {
+  private static final Set<String> LESSONS =
+      Set.of("stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek");
+
+  private CollectionTrace() {}
+
+  public static boolean supports(String lessonId) {
+    return LESSONS.contains(lessonId);
+  }
+
+  public static boolean verifies(String lessonId, int size, List<GameplayActionRequest> actions) {
+    if (!supports(lessonId)) return false;
+    String operation = lessonId.substring(lessonId.indexOf('-') + 1);
+    boolean stack = lessonId.startsWith("stack-");
+    boolean peek = "peek".equals(operation);
+    int steps = peek ? size * 2 - 1 : size;
+    if (actions.size() != steps) return false;
+    for (int step = 0; step < steps; step++) {
+      int card = peek ? step / 2 : step;
+      int index = stack && !"push".equals(operation) ? size - card - 1 : card;
+      String expected = peek && step % 2 == 1 ? (stack ? "pop" : "dequeue") : operation;
+      var actual = actions.get(step);
+      if (!expected.equals(actual.action()) || actual.index() != index) return false;
+    }
+    return true;
+  }
+}

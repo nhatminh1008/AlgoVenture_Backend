@@ -29,6 +29,13 @@ public class Assignment {
     @Column(name = "lesson_configs", nullable = false, columnDefinition = "TEXT")
     private String lessonConfigs;
 
+    @Column(name = "archived_at")
+    private java.time.OffsetDateTime archivedAt;
+
+    public void archive(java.time.OffsetDateTime at) {
+      archivedAt = at;
+    }
+
     protected Assignment() {
     }
 
@@ -41,6 +48,10 @@ public class Assignment {
         this.due = due;
         this.lessonIds = lessonIds;
         this.lessonConfigs = lessonConfigs;
+    }
+
+    public void close() {
+        status = AssignmentStatus.CLOSED;
     }
 
     public void update(String title, String description, AssignmentStatus status, LocalDate due, String lessonIds, String lessonConfigs) {

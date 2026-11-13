@@ -1,0 +1,383 @@
+package edu.algoventure;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class AssignmentCloseIntegrationTest {
+  private static final String LESSON = "graph-basics";
+  private static final String COMPLETIONS = "/api/game/me/completions";
+  private static final List<Map<String, Object>> ROADS = List.of(0, 2, 5, 9).stream()
+      .map(index -> Map.<String, Object>of("action", "build", "index", index)).toList();
+
+  @Autowired MockMvc mvc;
+  @Autowired ObjectMapper json;
+  @Autowired JdbcTemplate jdbc;
+  @Autowired TransactionTemplate transaction;
+
+  @Test void onlyOwningInstructorCanCloseAndDraftsStayEditable() throws Exception {
+    try (var data = scenario()) {
+      String active = data.challenge("Active");
+      String draft = data.challenge("Draft");
+      String quizDraft = data.quiz("Draft");
+      var admin = login("admin@algoventure.edu", "Admin@Test123");
+      String otherEmail = "other-instructor-" + UUID.randomUUID() + "@example.test";
+      String otherId = read(jsonPost("/api/admin/users", Map.of("email", otherEmail, "name", "Other instructor",
+          "password", "Instructor@Test123", "role", "instructor", "status", "Active"))
+          .session(admin).with(csrf()), 201).path("id").asText();
+      try {
+        var other = login(otherEmail, "Instructor@Test123");
+        mvc.perform(closeRequest(active).session(other)).andExpect(status().isNotFound());
+        mvc.perform(closeRequest(active).session(admin)).andExpect(status().isForbidden());
+        mvc.perform(closeRequest(active)).andExpect(status().isUnauthorized());
+        mvc.perform(closeRequest(active).header("Authorization", data.token)).andExpect(status().isUnauthorized());
+        close(data, UUID.randomUUID().toString()).andExpect(status().isNotFound());
+        close(data, draft).andExpect(status().isConflict());
+        close(data, quizDraft).andExpect(status().isConflict());
+        close(data, active).andExpect(status().isNoContent());
+        close(data, active).andExpect(status().isNoContent());
+        var state = read(get("/api/instructor/state").session(data.teacher), 200);
+        assertEquals("Closed", item(state.path("assignments"), active).path("status").asText());
+        assertEquals("Draft", item(state.path("assignments"), draft).path("status").asText());
+        assertEquals("Draft", item(state.path("quizzes"), quizDraft).path("status").asText());
+      } finally {
+        jdbc.update("DELETE FROM audit_events WHERE actor_id=?", otherId);
+        jdbc.update("DELETE FROM app_users WHERE id=?", otherId);
+      }
+    }
+  }
+
+  @Test void closedChallengePreservesResultAndRejectsNewCompletionAndLogEvents() throws Exception {
+    try (var data = scenario()) {
+      String id = data.challenge("Active");
+      var accepted = challenge(data, id);
+      var pending = challenge(data, id);
+      String logId = UUID.randomUUID().toString();
+      var start = gameplay(id, List.of(gameplayEvent(1, "action")));
+      upload(data, logId, start).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
+      submit(data, accepted).andExpect(status().isOk()).andExpect(jsonPath("$.completed['graph-basics']").value(true));
+      var before = read(get("/api/learner/assignments/" + id).header("Authorization", data.token), 200);
+      var instructorBefore = classProgress(data);
+      String timestamp = completionTime(data, id);
+      close(data, id).andExpect(status().isNoContent());
+      submit(data, pending).andExpect(status().isConflict());
+      submit(data, accepted).andExpect(status().isOk());
+      assertEquals(before, read(get("/api/learner/assignments/" + id).header("Authorization", data.token), 200));
+      assertEquals(instructorBefore, classProgress(data));
+      assertEquals(1, instructorBefore.path("completedLessons").asInt());
+      assertEquals(timestamp, completionTime(data, id));
+      assertEquals(timestamp, jdbc.queryForObject(
+          "SELECT CAST(completed_at AS text) FROM assignment_progress WHERE assignment_id=? AND user_id=?",
+          String.class, id, data.uid));
+      var appended = gameplay(id, List.of(((List<?>) start.get("events")).getFirst(), gameplayEvent(2, "completed")));
+      upload(data, logId, appended).andExpect(status().isConflict());
+      upload(data, UUID.randomUUID().toString(), start).andExpect(status().isConflict());
+      upload(data, logId, start).andExpect(status().isOk())
+          .andExpect(jsonPath("$.acknowledgedSequence").value(1)).andExpect(jsonPath("$.status").value("in_progress"));
+      mvc.perform(graphIssue(data, id)).andExpect(status().isConflict());
+      assertEquals(1, count("assignment_completions", "assignment_id", id));
+      assertEquals(1, count("practice_events", "user_id", data.uid));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void challengeCloseAndSubmitSerializeInBothOrders(boolean closeFirst) throws Exception {
+    try (var data = scenario()) {
+      String id = data.challenge("Active");
+      var proof = challenge(data, id);
+      race(closeFirst, () -> httpStatus(close(data, id)), () -> httpStatus(submit(data, proof)), 200);
+      assertEquals(closeFirst ? 0 : 1, count("assignment_completions", "assignment_id", id));
+      assertEquals(closeFirst ? 0 : 1, count("assignment_progress", "assignment_id", id));
+      assertEquals(closeFirst ? 0 : 1, count("practice_events", "user_id", data.uid));
+      submit(data, proof).andExpect(closeFirst ? status().isConflict() : status().isOk());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void quizCloseAndSubmitSerializeAndKeepGradedAttempts(boolean closeFirst) throws Exception {
+    try (var data = scenario()) {
+      String quiz = data.quiz("Published");
+      var original = quizClaim(0);
+      var first = read(quizRequest(data, quiz, original), 201);
+      assertEquals(100, first.path("scorePercent").asInt());
+      var next = quizClaim(1);
+      race(closeFirst, () -> httpStatus(close(data, quiz)), () -> httpStatus(mvc.perform(quizRequest(data, quiz, next))), 201);
+      assertEquals(closeFirst ? 1 : 2, count("quiz_attempts", "quiz_id", quiz));
+      mvc.perform(quizRequest(data, quiz, quizClaim(0))).andExpect(status().isConflict());
+      assertEquals(first, read(quizRequest(data, quiz, original), 201));
+      var changed = new HashMap<>(original);
+      changed.put("answers", List.of(Map.of("questionId", "q", "selectedIndex", 1)));
+      assertEquals(first, read(quizRequest(data, quiz, changed), 201));
+      var history = read(get("/api/learner/assignments/" + quiz + "/attempts").header("Authorization", data.token), 200);
+      assertEquals(first, history.get(history.size() - 1));
+      assertEquals(100, classProgress(data).path("score").asInt());
+      close(data, quiz).andExpect(status().isNoContent());
+      mvc.perform(put("/api/instructor/quizzes/" + quiz).session(data.teacher).with(csrf())
+          .contentType("application/json").content(json.writeValueAsString(quizBody(data.cid, "Published"))))
+          .andExpect(status().isBadRequest());
+    }
+  }
+
+  @Test void mapPlayAfterCloseCannotCreateAssignmentCredit() throws Exception {
+    try (var data = scenario()) {
+      String id = data.challenge("Active");
+      var freePlay = challenge(data, null);
+      close(data, id).andExpect(status().isNoContent());
+      submit(data, freePlay).andExpect(status().isOk()).andExpect(jsonPath("$.completed['graph-basics']").value(true));
+      assertEquals(0, count("assignment_completions", "assignment_id", id));
+      assertEquals(0, count("assignment_progress", "assignment_id", id));
+    }
+  }
+
+  @Test void closingWaitsForAutomaticAssignmentCreditToCommit() throws Exception {
+    try (var data = scenario()) {
+      String id = data.challenge("Active");
+      var freePlay = challenge(data, null);
+      race(false, () -> httpStatus(close(data, id)), () -> httpStatus(submit(data, freePlay)), 200);
+      assertEquals(1, count("assignment_completions", "assignment_id", id));
+      assertEquals(1, count("assignment_progress", "assignment_id", id));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void classroomArchiveAndChallengeSubmitSerializeInBothOrders(boolean archiveFirst) throws Exception {
+    try (var data = scenario()) {
+      String assignment = data.challenge("Active");
+      var proof = challenge(data, assignment);
+      race(archiveFirst, () -> httpStatus(mvc.perform(delete("/api/instructor/classes/{id}", data.cid)
+              .session(data.teacher).with(csrf()))), () -> httpStatus(submit(data, proof)), 200);
+      assertEquals(archiveFirst ? 0 : 1, count("assignment_completions", "assignment_id", assignment));
+      assertEquals(archiveFirst ? 0 : 1, count("assignment_progress", "assignment_id", assignment));
+      assertEquals(1, count("enrollments", "class_id", data.cid));
+      submit(data, proof).andExpect(archiveFirst ? status().isConflict() : status().isOk());
+    }
+  }
+
+  private void race(boolean closeFirst, Callable<Integer> close, Callable<Integer> submit, int success) throws Exception {
+    var firstApplied = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var blocker = new AtomicInteger();
+    var pool = Executors.newFixedThreadPool(2);
+    try {
+      var first = pool.submit(() -> transaction.execute(ignored -> {
+        blocker.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+        try {
+          int response = (closeFirst ? close : submit).call();
+          firstApplied.countDown();
+          if (!release.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("Release gate timed out");
+          return response;
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+      }));
+      assertTrue(firstApplied.await(10, TimeUnit.SECONDS));
+      var second = pool.submit(closeFirst ? submit : close);
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+      boolean waiting = false;
+      while (System.nanoTime() < deadline && !second.isDone()) {
+        waiting = Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
+            """, Boolean.class, blocker.get()));
+        if (waiting) break;
+        Thread.sleep(25);
+      }
+      assertTrue(waiting, "The other HTTP request must be blocked by the first database transaction");
+      release.countDown();
+      assertEquals(closeFirst ? 204 : success, first.get(10, TimeUnit.SECONDS));
+      assertEquals(closeFirst ? 409 : 204, second.get(10, TimeUnit.SECONDS));
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+      assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+    }
+  }
+
+  private Scenario scenario() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = read(jsonPost("/api/instructor/classes", Map.of("name", "Close " + UUID.randomUUID(),
+        "description", "", "topicId", "graphs", "level", "basic")).session(teacher).with(csrf()), 201);
+    var learner = read(jsonPost("/api/game/auth/register", Map.of("email", "close-" + UUID.randomUUID() + "@example.test",
+        "password", "Learner@Test123", "fullName", "Close learner")), 201);
+    var data = new Scenario(teacher, classroom.path("id").asText(), learner.path("userId").asText(),
+        "Bearer " + learner.path("token").asText());
+    try {
+      read(jsonPost("/api/learner/classes/join", Map.of("code", classroom.path("inviteCode").asText()))
+          .header("Authorization", data.token), 201);
+      return data;
+    } catch (Exception | AssertionError e) {
+      data.close();
+      throw e;
+    }
+  }
+
+  private final class Scenario implements AutoCloseable {
+    private final MockHttpSession teacher;
+    private final String cid;
+    private final String uid;
+    private final String token;
+
+    Scenario(MockHttpSession teacher, String cid, String uid, String token) {
+      this.teacher = teacher;
+      this.cid = cid;
+      this.uid = uid;
+      this.token = token;
+    }
+
+    String challenge(String status) throws Exception {
+      return read(jsonPost("/api/instructor/assignments", Map.of("classId", cid, "title", status + " Graph",
+          "description", "", "status", status, "due", LocalDate.now().plusDays(7), "lessonIds", List.of(LESSON)))
+          .session(teacher).with(csrf()), 201).path("id").asText();
+    }
+
+    String quiz(String status) throws Exception {
+      return read(jsonPost("/api/instructor/quizzes", quizBody(cid, status)).session(teacher).with(csrf()), 201)
+          .path("id").asText();
+    }
+
+    @Override
+    public void close() {
+      transaction.executeWithoutResult(ignored -> {
+        for (String table : List.of("quiz_attempts", "assignment_completions", "lesson_completion_receipts",
+            "practice_events", "lesson_completions", "learning_attempts", "learner_sessions", "learner_profiles")) {
+          jdbc.update("DELETE FROM " + table + " WHERE user_id=?", uid);
+        }
+        jdbc.update("DELETE FROM enrollments WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM audit_events WHERE actor_id=?", uid);
+        jdbc.update("DELETE FROM classrooms WHERE id=?", cid);
+        jdbc.update("DELETE FROM app_users WHERE id=?", uid);
+      });
+    }
+  }
+
+  private MockHttpSession login(String email, String password) throws Exception {
+    return (MockHttpSession) mvc.perform(jsonPost("/api/auth/login", Map.of("email", email, "password", password)).with(csrf()))
+        .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
+  }
+
+  private MockHttpServletRequestBuilder closeRequest(String id) {
+    return post("/api/instructor/assignments/{id}/close", id).with(csrf());
+  }
+
+  private ResultActions close(Scenario data, String id) throws Exception {
+    return mvc.perform(closeRequest(id).session(data.teacher));
+  }
+
+  private MockHttpServletRequestBuilder graphIssue(Scenario data, String assignment) {
+    var request = post("/api/game/me/graph-challenges").header("Authorization", data.token)
+        .param("lessonId", LESSON).param("client", "web").param("level", "0");
+    if (assignment != null) request.param("assignmentId", assignment);
+    return request;
+  }
+
+  private Map<String, Object> challenge(Scenario data, String assignment) throws Exception {
+    var issued = read(graphIssue(data, assignment), 201);
+    var proof = new HashMap<String, Object>(Map.of("clientAttemptId", issued.path("clientAttemptId").asText(),
+        "lessonId", LESSON, "stage", 1, "actions", ROADS));
+    if (assignment != null) proof.put("assignmentId", assignment);
+    return proof;
+  }
+
+  private ResultActions submit(Scenario data, Map<String, Object> proof) throws Exception {
+    return mvc.perform(jsonPost(COMPLETIONS, proof).header("Authorization", data.token));
+  }
+
+  private ResultActions upload(Scenario data, String logId, Map<String, Object> payload) throws Exception {
+    return mvc.perform(put("/api/game/me/learning-attempts/{id}", logId).param("format", "gameplay-v1")
+        .header("Authorization", data.token).contentType("application/json").content(json.writeValueAsString(payload)));
+  }
+
+  private Map<String, Object> gameplay(String id, List<?> events) {
+    return Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", LESSON,
+        "mode", "play", "source", "classroom", "assignmentId", id, "difficulty", "hard",
+        "stage", 1, "startedAt", "2026-01-01T10:00:00Z", "events", events);
+  }
+
+  private Map<String, Object> gameplayEvent(int sequence, String kind) {
+    var event = new HashMap<String, Object>(Map.of("eventId", UUID.randomUUID(), "sequence", sequence,
+        "kind", kind, "elapsedMs", sequence, "occurredAt", Instant.parse("2026-01-01T10:00:01Z")));
+    if ("action".equals(kind)) event.put("action", "build");
+    return event;
+  }
+
+  private static Map<String, Object> quizBody(String cid, String status) {
+    var question = Map.of("id", "q", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "A is correct", "points", 5);
+    return Map.of("classId", cid, "title", status + " Quiz", "description", "", "status", status,
+        "due", LocalDate.now().plusDays(7), "questions", List.of(question), "materialIds", List.of());
+  }
+
+  private static Map<String, Object> quizClaim(int answer) {
+    return Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", answer)));
+  }
+
+  private MockHttpServletRequestBuilder quizRequest(Scenario data, String quiz, Object body) throws Exception {
+    return jsonPost("/api/learner/assignments/" + quiz + "/attempts", body).header("Authorization", data.token);
+  }
+
+  private MockHttpServletRequestBuilder jsonPost(String path, Object body) throws Exception {
+    return post(path).contentType("application/json").content(json.writeValueAsString(body));
+  }
+
+  private int httpStatus(ResultActions result) {
+    return result.andReturn().getResponse().getStatus();
+  }
+
+  private JsonNode read(MockHttpServletRequestBuilder request, int code) throws Exception {
+    return json.readTree(mvc.perform(request).andExpect(status().is(code)).andReturn().getResponse().getContentAsString());
+  }
+
+  private JsonNode item(JsonNode rows, String id) {
+    for (JsonNode row : rows) if (id.equals(row.path("id").asText())) return row;
+    throw new AssertionError("Missing row " + id);
+  }
+
+  private JsonNode classProgress(Scenario data) throws Exception {
+    var state = read(get("/api/instructor/state").session(data.teacher), 200);
+    for (JsonNode row : state.path("students")) if (data.cid.equals(row.path("classId").asText())) return row;
+    throw new AssertionError("Missing student in classroom " + data.cid);
+  }
+
+  private int count(String table, String key, String value) {
+    return jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE " + key + "=?", Integer.class, value);
+  }
+
+  private String completionTime(Scenario data, String id) {
+    return jdbc.queryForObject("SELECT CAST(completed_at AS text) FROM assignment_completions WHERE assignment_id=? AND user_id=?",
+        String.class, id, data.uid);
+  }
+}

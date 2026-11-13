@@ -18,7 +18,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.*;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -41,6 +49,8 @@ class PortalIntegrationTest {
   @Autowired AccountService users;
   @Autowired PortalService store;
   @Autowired ClassroomService classrooms;
+  @Autowired JdbcTemplate jdbc;
+  @Autowired TransactionTemplate transaction;
 
   @Test
   @org.springframework.test.annotation.DirtiesContext(
@@ -563,6 +573,97 @@ class PortalIntegrationTest {
   }
 
   @Test
+  void adminCanEditOwnProfileButCannotChangeOwnRoleOrStatus() throws Exception {
+    var admin = login("admin");
+    String adminId = users.byEmail("admin@algoventure.edu").id();
+    var otherAdmin = mvc.perform(post("/api/admin/users").session(admin).with(csrf())
+        .contentType("application/json")
+        .content("""
+            {"email":"other.admin@example.test","name":"Other Admin","role":"admin",
+             "status":"Active","password":"OtherAdmin@Test123"}
+            """)).andExpect(status().isCreated()).andReturn();
+    String otherAdminId = body(otherAdmin).path("id").asText();
+
+    mvc.perform(put("/api/admin/users/{id}", adminId).session(admin).with(csrf())
+        .contentType("application/json")
+        .content("""
+            {"name":"Admin","role":"admin","status":"Suspended"}
+            """)).andExpect(status().isBadRequest());
+    mvc.perform(put("/api/admin/users/{id}", adminId).session(admin).with(csrf())
+        .contentType("application/json")
+        .content("""
+            {"name":"Admin","role":"learner","status":"Active"}
+            """)).andExpect(status().isBadRequest());
+    mvc.perform(delete("/api/admin/users/{id}", adminId).session(admin).with(csrf()))
+        .andExpect(status().isBadRequest());
+
+    mvc.perform(put("/api/admin/me/profile").session(admin).with(csrf())
+        .contentType("application/json")
+        .content("""
+            {"email":"admin@algoventure.edu","name":"Updated Admin","dateOfBirth":"1990-05-12",
+             "phone":"+84 912 345 678","address":"Hồ Chí Minh"}
+            """)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.name").value("Updated Admin"))
+        .andExpect(jsonPath("$.dateOfBirth").value("1990-05-12"))
+        .andExpect(jsonPath("$.phone").value("+84 912 345 678"))
+        .andExpect(jsonPath("$.address").value("Hồ Chí Minh"))
+        .andExpect(jsonPath("$.role").value("admin"))
+        .andExpect(jsonPath("$.status").value("Active"));
+    mvc.perform(put("/api/admin/users/{id}", otherAdminId).session(admin).with(csrf())
+        .contentType("application/json")
+        .content("""
+            {"name":"Other Admin","role":"admin","status":"Suspended"}
+            """)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("Suspended"));
+  }
+
+  @Test
+  void adminManagesOptionalProfileFieldsAndSeesAccountAudit() throws Exception {
+    var admin = login("admin");
+    var adminId = users.byEmail("admin@algoventure.edu").id();
+    var created = body(mvc.perform(post("/api/admin/users").session(admin).with(csrf())
+        .contentType("application/json").content("""
+            {"email":"audit.profile@example.test","name":"Profile Audit","role":"learner",
+             "status":"Active","password":"Profile@Test123",
+             "profile":{"dateOfBirth":"1990-05-12","phone":"+84 912 345 678","address":"Initial address"}}
+            """)).andExpect(status().isCreated()).andReturn());
+    var id = created.path("id").asText();
+    assertEquals("1990-05-12", created.path("dateOfBirth").asText());
+    assertEquals("+84 912 345 678", created.path("phone").asText());
+    assertEquals("Initial address", created.path("address").asText());
+    mvc.perform(put("/api/admin/users/{id}", id).session(admin).with(csrf())
+        .contentType("application/json")
+        .content("""
+            {"name":"Profile Audit","role":"learner","status":"Suspended"}
+            """)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.phone").value("+84 912 345 678"));
+    mvc.perform(put("/api/admin/users/{id}", id).session(admin).with(csrf())
+        .contentType("application/json").content("""
+            {"name":"Profile Audit","role":"learner","status":"Suspended",
+             "profile":{"dateOfBirth":"1990-05-12","phone":null,"address":"Updated address"}}
+            """)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.phone").doesNotExist())
+        .andExpect(jsonPath("$.address").value("Updated address"));
+
+    var analytics = body(mvc.perform(get("/api/admin/analytics").session(admin))
+        .andExpect(status().isOk()).andReturn());
+    var changes = new ArrayList<JsonNode>();
+    analytics.path("logs").forEach(log -> {
+      if (id.equals(log.path("targetAccountId").asText())) changes.add(log);
+    });
+    assertEquals(3, changes.size());
+    assertTrue(changes.stream().anyMatch(log -> log.path("action").asText().equals("user.create")));
+    assertTrue(changes.stream().anyMatch(log -> log.path("changedFields").toString().equals("[\"status\"]")));
+    var profileLog = changes.stream().filter(log -> log.path("changedFields").toString()
+        .equals("[\"phone\",\"address\"]")).findFirst().orElseThrow();
+    assertEquals(adminId, profileLog.path("actorId").asText());
+    assertEquals("admin@algoventure.edu", profileLog.path("actorEmail").asText());
+    assertEquals("audit.profile@example.test", profileLog.path("targetAccountEmail").asText());
+    assertFalse(analytics.toString().contains("Updated address"));
+    assertFalse(analytics.toString().contains("Profile@Test123"));
+  }
+
+  @Test
   void suspendedAccountLosesExistingSession() throws Exception {
     var instructor = login("instructor");
     var admin = login("admin");
@@ -606,6 +707,122 @@ class PortalIntegrationTest {
         .andExpect(jsonPath("$.message").value("Tài khoản đã bị khóa."));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"Suspended", "Deactive"})
+  void lockingRevokesPortalSessionsAndGameTokensEvenAfterReactivation(String lockedStatus) throws Exception {
+    var admin = login("admin");
+    String email = "revocation." + lockedStatus.toLowerCase(Locale.ROOT) + "@example.test";
+    String password = "Learner@Test123";
+    String credentials = json.writeValueAsString(Map.of("email", email, "password", password));
+    var registration = body(mvc.perform(post("/api/game/auth/register").contentType("application/json")
+        .content(json.writeValueAsString(Map.of("email", email, "password", password, "fullName", "Learner"))))
+        .andExpect(status().isCreated()).andReturn());
+    String id = registration.path("userId").asText();
+    String oldToken = "Bearer " + registration.path("token").asText();
+    var sessionDuringLock = learnerPortalSession(credentials);
+    var sessionUntilReactivation = learnerPortalSession(credentials);
+
+    mvc.perform(get("/api/auth/me").session(sessionDuringLock)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.authVersion").doesNotExist());
+    mvc.perform(get("/api/game/me/state").header("Authorization", oldToken)).andExpect(status().isOk());
+
+    if ("Deactive".equals(lockedStatus)) {
+      mvc.perform(delete("/api/admin/users/" + id).session(admin).with(csrf()))
+          .andExpect(status().isNoContent());
+    } else {
+      changeLearnerStatus(admin, id, lockedStatus);
+    }
+    mvc.perform(get("/api/auth/me").session(sessionDuringLock)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/game/me/state").header("Authorization", oldToken)).andExpect(status().isForbidden());
+    mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json").content(credentials))
+        .andExpect(status().isForbidden());
+    mvc.perform(post("/api/game/auth/login").contentType("application/json").content(credentials))
+        .andExpect(status().isForbidden());
+
+    changeLearnerStatus(admin, id, "Active");
+    mvc.perform(get("/api/auth/me").session(sessionUntilReactivation)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/game/me/state").header("Authorization", oldToken)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/learner/classes").header("Authorization", oldToken)).andExpect(status().isUnauthorized());
+
+    var newSession = learnerPortalSession(credentials);
+    String newToken = "Bearer " + body(mvc.perform(post("/api/game/auth/login")
+        .contentType("application/json").content(credentials)).andExpect(status().isOk()).andReturn())
+        .path("token").asText();
+    mvc.perform(get("/api/auth/me").session(newSession)).andExpect(status().isOk());
+    mvc.perform(get("/api/game/me/state").header("Authorization", newToken)).andExpect(status().isOk());
+    mvc.perform(get("/api/learner/classes").header("Authorization", newToken)).andExpect(status().isOk());
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void credentialsIssuedWhileLockIsUncommittedAreRevokedWhenItCommits() throws Exception {
+    var admin = login("admin");
+    String email = "lock-race-" + UUID.randomUUID() + "@example.test";
+    String password = "Learner@Test123";
+    String credentials = json.writeValueAsString(Map.of("email", email, "password", password));
+    var registration = body(mvc.perform(post("/api/game/auth/register").contentType("application/json")
+        .content(json.writeValueAsString(Map.of("email", email, "password", password, "fullName", "Learner"))))
+        .andExpect(status().isCreated()).andReturn());
+    String id = registration.path("userId").asText();
+    var lockWritten = new CountDownLatch(1);
+    var allowCommit = new CountDownLatch(1);
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      var lock = executor.submit(() -> transaction.executeWithoutResult(ignored -> {
+        try {
+          changeLearnerStatus(admin, id, "Suspended");
+          lockWritten.countDown();
+          assertTrue(allowCommit.await(20, TimeUnit.SECONDS), "Lock commit gate timed out");
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+      }));
+      MockHttpSession overlappingSession;
+      String overlappingToken;
+      try {
+        assertTrue(lockWritten.await(10, TimeUnit.SECONDS), "Lock update did not reach PostgreSQL");
+        // Separate HTTP requests see the last committed version while the row update is uncommitted.
+        overlappingSession = learnerPortalSession(credentials);
+        overlappingToken = gameLoginToken(credentials);
+      } finally {
+        allowCommit.countDown();
+      }
+      lock.get(10, TimeUnit.SECONDS);
+      mvc.perform(get("/api/game/me/state").header("Authorization", overlappingToken)).andExpect(status().isForbidden());
+      mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json").content(credentials))
+          .andExpect(status().isForbidden());
+      mvc.perform(post("/api/game/auth/login").contentType("application/json").content(credentials))
+          .andExpect(status().isForbidden());
+      changeLearnerStatus(admin, id, "Active");
+      mvc.perform(get("/api/auth/me").session(overlappingSession)).andExpect(status().isUnauthorized());
+      mvc.perform(get("/api/game/me/state").header("Authorization", overlappingToken)).andExpect(status().isUnauthorized());
+      mvc.perform(get("/api/auth/me").session(learnerPortalSession(credentials))).andExpect(status().isOk());
+      mvc.perform(get("/api/game/me/state").header("Authorization", gameLoginToken(credentials))).andExpect(status().isOk());
+    } finally {
+      transaction.executeWithoutResult(ignored -> {
+        jdbc.update("DELETE FROM learner_profiles WHERE user_id=?", id);
+        jdbc.update("DELETE FROM audit_events WHERE actor_id=?", id);
+        jdbc.update("DELETE FROM app_users WHERE id=?", id);
+      });
+    }
+  }
+
+  private String gameLoginToken(String credentials) throws Exception {
+    return "Bearer " + body(mvc.perform(post("/api/game/auth/login").contentType("application/json").content(credentials))
+        .andExpect(status().isOk()).andReturn()).path("token").asText();
+  }
+
+  private MockHttpSession learnerPortalSession(String credentials) throws Exception {
+    return (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf())
+        .contentType("application/json").content(credentials)).andExpect(status().isOk()).andReturn()
+        .getRequest().getSession(false);
+  }
+
+  private void changeLearnerStatus(MockHttpSession admin, String id, String accountStatus) throws Exception {
+    mvc.perform(put("/api/admin/users/" + id).session(admin).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("name", "Learner", "role", "learner", "status", accountStatus))))
+        .andExpect(status().isOk());
+  }
+
   @Test
   void adminAndInstructorCanUpdatePermittedPersonalProfiles() throws Exception {
     var admin = login("admin");
@@ -639,6 +856,73 @@ class PortalIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.email").value("profile.learner.updated@example.test"))
         .andExpect(jsonPath("$.name").value("Updated Learner"));
+  }
+
+  @Test
+  void adminSettingsAreIsolatedByRoleAndCsrfAndValidateBeforeSaving() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+    String credentials = json.writeValueAsString(Map.of("email", "settings-learner@example.test",
+        "password", "Learner@Test123"));
+    var learnerRegistration = body(mvc.perform(post("/api/game/auth/register").contentType("application/json")
+        .content(json.writeValueAsString(Map.of("email", "settings-learner@example.test",
+            "password", "Learner@Test123", "fullName", "Settings learner"))))
+        .andExpect(status().isCreated()).andReturn());
+    String bearer = "Bearer " + learnerRegistration.path("token").asText();
+    var learner = learnerPortalSession(credentials);
+    String path = "/api/admin/settings";
+    var before = body(mvc.perform(get(path).session(admin)).andExpect(status().isOk()).andReturn());
+    String valid = "{\"platformName\":\"  AlgoVenture QA  \",\"maintenance\":true}";
+
+    mvc.perform(get(path)).andExpect(status().isUnauthorized());
+    mvc.perform(get(path).header("Authorization", bearer)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/game/me/state").session(learner)).andExpect(status().isUnauthorized());
+    for (var session : List.of(instructor, learner)) {
+      mvc.perform(get(path).session(session)).andExpect(status().isForbidden());
+      mvc.perform(put(path).session(session).with(csrf()).contentType("application/json").content(valid))
+          .andExpect(status().isForbidden());
+    }
+    mvc.perform(put(path).session(admin).contentType("application/json").content(valid)).andExpect(status().isForbidden());
+    assertEquals(before, body(mvc.perform(get(path).session(admin)).andExpect(status().isOk()).andReturn()));
+
+    var saved = body(mvc.perform(put(path).session(admin).with(csrf()).contentType("application/json").content(valid))
+        .andExpect(status().isOk()).andReturn());
+    assertEquals("AlgoVenture QA", saved.path("platformName").asText());
+    assertTrue(saved.path("maintenance").asBoolean());
+    var invalid = json.writeValueAsString(Map.of("platformName", " ", "maintenance", false));
+    mvc.perform(put(path).session(admin).with(csrf()).contentType("application/json").content(invalid))
+        .andExpect(status().isBadRequest());
+    assertEquals(saved, body(mvc.perform(get(path).session(admin)).andExpect(status().isOk()).andReturn()));
+    var exported = body(mvc.perform(get("/api/admin/export").session(admin)).andExpect(status().isOk()).andReturn());
+    assertEquals(saved, exported.path("settings"));
+  }
+
+  @Test
+  void leaderboardToggleThroughAdminIsReflectedInTheGameWithoutClearingHistory() throws Exception {
+    var admin = login("admin");
+    var registration = body(mvc.perform(post("/api/game/auth/register").contentType("application/json")
+        .content(json.writeValueAsString(Map.of("email", "feature-learner@example.test", "password", "Learner@Test123",
+            "fullName", "Feature learner")))).andExpect(status().isCreated()).andReturn());
+    String token = "Bearer " + registration.path("token").asText();
+    String uid = registration.path("userId").asText();
+    fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,?,1)", store.id(), uid, "linear");
+    String toggle = "/api/admin/features/leaderboard";
+    String board = "/api/game/leaderboard";
+    mvc.perform(put(toggle).session(admin).with(csrf()).contentType("application/json").content("{\"enabled\":false}"))
+        .andExpect(status().isOk());
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.leaderboardEnabled").value(false)).andExpect(jsonPath("$.completed.linear").value(true));
+    mvc.perform(get(board).header("Authorization", token)).andExpect(status().isNotFound());
+    mvc.perform(put(toggle).session(admin).with(csrf()).contentType("application/json").content("{}"))
+        .andExpect(status().isBadRequest());
+    assertFalse(fixtures.scalar("SELECT enabled FROM feature_toggles WHERE id='leaderboard'", Boolean.class));
+
+    mvc.perform(put(toggle).session(admin).with(csrf()).contentType("application/json").content("{\"enabled\":true}"))
+        .andExpect(status().isOk());
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.leaderboardEnabled").value(true));
+    mvc.perform(get(board).param("period", "all-time").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.player.score").value(100));
   }
 
   @Test

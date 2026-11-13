@@ -64,6 +64,16 @@ Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEE
 
 Các script PowerShell trong `scripts/` là tiện ích tùy chọn để khởi tạo database portable. Database portable mới mặc định dùng cổng **55433**. `-PrepareOnly` chuẩn bị DB và file cấu hình để chạy main từ IDE. Nếu dùng `-DatabaseRuntimeDirectory`, truyền đúng thư mục runtime và `-DatabasePort` của cluster tương ứng.
 
+## Quên mật khẩu qua SMTP
+
+Đặt `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` và `PUBLIC_WEB_URL` trong môi trường của backend. `PUBLIC_WEB_URL` là URL HTTPS của Web Game, ví dụ `https://game.example.com/`. HTTP chỉ được chấp nhận với địa chỉ loopback để phát triển. Web Game cần truy cập `/api` qua proxy cùng origin để cookie CSRF được gửi cùng yêu cầu. SMTP mặc định dùng xác thực và STARTTLS bắt buộc trên cổng 587. Khi `SMTP_HOST` trống, backend vẫn khởi động và yêu cầu đặt lại trả thông báo chung.
+
+- `GET /api/auth/csrf` trả tên header và token CSRF. Gửi header đó và cookie CSRF khi gọi hai API POST.
+- `POST /api/auth/password-reset-requests` nhận `{"email":"user@example.com"}` và trả `202` với cùng thông báo cho mọi email hợp lệ.
+- `POST /api/auth/password-resets` nhận `{"token":"…","newPassword":"…"}` và trả `204` sau khi đổi mật khẩu thành công.
+
+Flyway V21 tạo bảng lưu hash token. Token mặc định hết hạn sau 30 phút và dùng một lần. Mỗi tài khoản đang hoạt động có tối đa 5 lượt phát hành trong 30 phút. Link mới thay thế link cũ. Đổi mật khẩu thành công thu hồi phiên portal và JWT cũ. Gửi email chạy sau khi DB commit trong hàng đợi của backend. Nếu gửi lỗi, người dùng có thể yêu cầu link mới trong giới hạn lượt.
+
 ## Kiểm thử
 
 GitHub Actions chạy `mvn verify` với JDK 21 và PostgreSQL 18 trên push và pull request. Flyway khởi tạo schema trên database test của từng job.

@@ -16,28 +16,45 @@ import edu.algoventure.integration.*;
 
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import com.fasterxml.jackson.databind.*;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
+import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Import(PersistenceFixture.class)
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class SharedGameIntegrationTest {
   @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired PortalService store;
+  @Autowired JdbcTemplate jdbc;
+  @Autowired TransactionTemplate transaction;
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   @BeforeEach void enableLeaderboard() {
-    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
+    jdbc.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
   }
   JsonNode register(String email) throws Exception {
     return json.readTree(mvc.perform(post("/api/game/auth/register").contentType("application/json").content(json.writeValueAsString(Map.of("email",email,"password","Learner@12345","fullName","New Learner","role","admin","status","Suspended"))))
@@ -149,7 +166,10 @@ class SharedGameIntegrationTest {
     var assignment=assignments.save(teacher,null,new SaveAssignmentRequest(cid,"Operations","",AssignmentStatus.ACTIVE,java.time.LocalDate.now().plusDays(7),ids));
     for(String id:ids) {
       assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM algorithms WHERE id=? AND status='Published'",Integer.class,id));
-      var completion=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId",id,"stage",1);
+      var completion = collectionCompletion(token, id);
+      var invalid = new LinkedHashMap<>(completion);
+      invalid.put("actions", List.of(Map.of("action", "peek", "index", 0)));
+      submitSearch(token, invalid).andExpect(status().isBadRequest());
       for(int retry=0;retry<2;retry++) mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(completion)))
           .andExpect(status().isOk());
       assertTrue(getState(token).path("completed").path(id).asBoolean(),id);
@@ -182,7 +202,7 @@ class SharedGameIntegrationTest {
       fixtures.migrate(new db.migration.V9__Retire_combined_stack_queue());
       var required=CatalogService.currentLessons(legacy);
       for(int index=0;index<required.size();index++) {
-        var completion=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId",required.get(index),"stage",1);
+        var completion = collectionCompletion(token, required.get(index));
         for(int retry=0;retry<2;retry++) mvc.perform(post("/api/game/me/completions").header("Authorization",token)
             .contentType("application/json").content(body(completion))).andExpect(status().isOk());
         assertEquals(index+1,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",Integer.class,assignment.get("id"),uid));
@@ -244,9 +264,9 @@ class SharedGameIntegrationTest {
   }
   @Test void constructionRequiresThreeOrderedStagesAndAwardsOneLessonScore() throws Exception {
     String token=bearer(register("construction.shared@example.test"));
-    var first=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","linked-list","stage",1);
-    var second=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","linked-list","stage",2);
-    var third=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","linked-list","stage",3);
+    var first=linkedRoute(token, "linked-list", 1);
+    var second=linkedRoute(token, "linked-list", 2);
+    var third=linkedRoute(token, "linked-list", 3);
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(second))).andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(first)))
       .andExpect(status().isOk()).andExpect(jsonPath("$.completed['linked-list']").doesNotExist()).andExpect(jsonPath("$.linkedLevels['linked-list'][0]").value(1));
@@ -255,11 +275,26 @@ class SharedGameIntegrationTest {
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(Map.of("clientAttemptId",first.get("clientAttemptId"),"lessonId","linked-list","stage",2)))).andExpect(status().isBadRequest());
     for(int i=0;i<2;i++) mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(second)))
       .andExpect(status().isOk()).andExpect(jsonPath("$.completed['linked-list']").doesNotExist());
-    assertEquals(2,getState(token).path("profile").path("history").size());
+    var partial = getState(token);
+    assertEquals(2, partial.path("profile").path("history").size());
+    var progress = partial.path("lessonProgress").get(0);
+    assertEquals("in_progress", progress.path("status").asText());
+    assertEquals(2, progress.path("highestStage").asInt());
+    assertTrue(progress.path("firstCompletedAt").isNull());
+    assertTrue(progress.path("lastCompletedAt").isNull());
     mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(0));
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(third)))
       .andExpect(status().isOk()).andExpect(jsonPath("$.completed['linked-list']").value(true));
-    assertTrue(getState(token).path("completed").path("linked-list").asBoolean());
+    var finished = getState(token);
+    assertTrue(finished.path("completed").path("linked-list").asBoolean());
+    var finalProgress = finished.path("lessonProgress").get(0);
+    var at = finished.path("profile").path("history").get(0).path("at");
+    assertEquals(at, finalProgress.path("firstCompletedAt"));
+    assertEquals(at, finalProgress.path("lastCompletedAt"));
+    for (var replay : List.of(third, linkedRoute(token, "linked-list", 1), linkedRoute(token, "linked-list", 3))) {
+      submitLinked(token, replay).andExpect(status().isOk());
+      assertEquals(finalProgress, getState(token).path("lessonProgress").get(0));
+    }
     mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(100));
     String uid=fixtures.scalar("SELECT id FROM app_users WHERE email='construction.shared@example.test'",String.class);
     String teacher=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
@@ -267,9 +302,9 @@ class SharedGameIntegrationTest {
     String classId=classroom.getId();
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),classId,uid);
     var assignment=assignments.save(teacher,null,new SaveAssignmentRequest(classId,"Traversal","",AssignmentStatus.ACTIVE,java.time.LocalDate.now().plusDays(7),List.of("linked-traversal")));
-    var traversalFirst=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","linked-traversal","stage",1);
-    var traversalSecond=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","linked-traversal","stage",2);
-    var traversalThird=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","linked-traversal","stage",3);
+    var traversalFirst=linkedRoute(token, "linked-traversal", 1);
+    var traversalSecond=linkedRoute(token, "linked-traversal", 2);
+    var traversalThird=linkedRoute(token, "linked-traversal", 3);
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(traversalThird)))
       .andExpect(status().isBadRequest());
     for(var stage:List.of(traversalFirst,traversalSecond)) {
@@ -278,12 +313,192 @@ class SharedGameIntegrationTest {
       assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
     }
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json")
-        .content(body(Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","linked-search","stage",1))))
+        .content(body(linkedRoute(token, "linked-search", 1))))
       .andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(traversalThird)))
       .andExpect(status().isOk()).andExpect(jsonPath("$.completed['linked-traversal']").value(true));
     assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
+    var assignedAt = fixtures.scalar("SELECT completed_at FROM assignment_completions WHERE assignment_id=? AND user_id=?",
+        OffsetDateTime.class, assignment.getId(), uid);
+    submitLinked(token, linkedRoute(token, "linked-traversal", 3)).andExpect(status().isOk());
+    assertEquals(assignedAt, fixtures.scalar("SELECT completed_at FROM assignment_completions WHERE assignment_id=? AND user_id=?",
+        OffsetDateTime.class, assignment.getId(), uid));
+    assertEquals(assignedAt, fixtures.scalar("SELECT completed_at FROM assignment_progress WHERE assignment_id=? AND user_id=?",
+        OffsetDateTime.class, assignment.getId(), uid));
+    var search = linkedRoute(token, "linked-search", 1);
+    var incomplete = new java.util.HashMap<>(search);
+    incomplete.put("actions", List.of(Map.of("action", "claim", "index", 2)));
+    mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+        .content(body(incomplete))).andExpect(status().isBadRequest());
+    mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+        .content(body(search))).andExpect(status().isOk()).andExpect(jsonPath("$.linkedLevels['linked-search'][0]").value(1));
     mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(200));
+  }
+
+  @Test void legacyLinkedProgressAndLeaderboardUseOnlyTheThreeRequiredStages() throws Exception {
+    var auth = register("legacy.linked.progress@example.test");
+    String token = bearer(auth);
+    String uid = auth.path("userId").asText();
+    String lesson = "linked-list";
+    var legacy = OffsetDateTime.parse("2023-07-01T10:00:00Z");
+    var invalid = legacy.plusYears(30);
+    for (int stage : List.of(2, 3, 4)) {
+      fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage,completed_at) VALUES (?,?,?,?,?)",
+          store.id(), uid, lesson, stage, stage == 4 ? invalid : legacy.plusDays(stage));
+    }
+    fixtures.update("""
+        INSERT INTO lesson_progress(user_id,lesson_id,highest_stage,status,first_completed_at,last_completed_at)
+        VALUES (?, ?, 4, 'completed', ?, ?)
+        """, uid, lesson, legacy, invalid);
+
+    var partial = getState(token);
+    assertFalse(partial.path("completed").path(lesson).asBoolean());
+    assertEquals(json.valueToTree(List.of(2, 3)), partial.path("linkedLevels").path(lesson));
+    var progress = partial.path("lessonProgress").get(0);
+    assertEquals(3, progress.path("highestStage").asInt());
+    assertEquals("in_progress", progress.path("status").asText());
+    assertTrue(progress.path("firstCompletedAt").isNull());
+    assertTrue(progress.path("lastCompletedAt").isNull());
+    mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
+        .andExpect(jsonPath("$.player.score").value(0));
+    submitLinked(token, linkedRoute(token, lesson, 3)).andExpect(status().isBadRequest());
+    submitLinked(token, linkedRoute(token, "linked-traversal", 1)).andExpect(status().isBadRequest());
+
+    submitLinked(token, linkedRoute(token, lesson, 1)).andExpect(status().isOk());
+    var state = getState(token);
+    assertTrue(state.path("completed").path(lesson).asBoolean());
+    assertEquals(json.valueToTree(List.of(1, 2, 3)), state.path("linkedLevels").path(lesson));
+    var completedAt = linkedStageAt(uid, lesson, 1);
+    progress = state.path("lessonProgress").get(0);
+    assertEquals(completedAt.toString(), progress.path("firstCompletedAt").asText());
+    assertEquals(completedAt.toString(), progress.path("lastCompletedAt").asText());
+    assertEquals("completed", progress.path("status").asText());
+    assertEquals(completedAt, fixtures.scalar("SELECT first_completed_at FROM lesson_progress WHERE user_id=? AND lesson_id=?",
+        OffsetDateTime.class, uid, lesson).toInstant());
+    assertEquals(invalid.toInstant(), linkedStageAt(uid, lesson, 4));
+    mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
+        .andExpect(jsonPath("$.player.score").value(100));
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void concurrentFinalLinkedStageKeepsOneCompletionTimeAcrossAttempts() throws Exception {
+    var auth = register("linked.concurrent." + UUID.randomUUID() + "@example.test");
+    String token = bearer(auth);
+    String uid = auth.path("userId").asText();
+    String lesson = "linked-list";
+    try {
+      submitLinked(token, linkedRoute(token, lesson, 1)).andExpect(status().isOk());
+      submitLinked(token, linkedRoute(token, lesson, 2)).andExpect(status().isOk());
+      var first = linkedRoute(token, lesson, 3);
+      var second = linkedRoute(token, lesson, 3);
+
+      var ready = new CountDownLatch(3);
+      var start = new CountDownLatch(1);
+      var pool = Executors.newFixedThreadPool(3);
+      var responses = new ArrayList<Future<JsonNode>>();
+      try {
+        for (var claim : List.of(first, first, second)) {
+          responses.add(pool.submit(() -> {
+            ready.countDown();
+            if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start gate timed out");
+            var response = submitLinked(token, claim).andExpect(status().isOk()).andReturn().getResponse();
+            return json.readTree(response.getContentAsString());
+          }));
+        }
+        assertTrue(ready.await(10, TimeUnit.SECONDS));
+        start.countDown();
+        var completedAt = responses.getFirst().get(15, TimeUnit.SECONDS)
+            .path("lessonProgress").get(0).path("firstCompletedAt");
+        assertFalse(completedAt.isNull());
+        for (var response : responses) {
+          var state = response.get(15, TimeUnit.SECONDS);
+          assertTrue(state.path("completed").path(lesson).asBoolean());
+          var progress = state.path("lessonProgress").get(0);
+          assertEquals(completedAt, progress.path("firstCompletedAt"));
+          assertEquals(completedAt, progress.path("lastCompletedAt"));
+        }
+        assertEquals(completedAt.asText(), getState(token).path("lessonProgress").get(0).path("lastCompletedAt").asText());
+      } finally {
+        start.countDown();
+        pool.shutdownNow();
+        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+      }
+
+      assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM lesson_completions WHERE user_id=? AND lesson_id=?",
+          Integer.class, uid, lesson));
+      assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM practice_events WHERE user_id=? AND lesson_id=? AND stage=3",
+          Integer.class, uid, lesson));
+      mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
+          .andExpect(jsonPath("$.player.score").value(100));
+    } finally {
+      transaction.executeWithoutResult(status -> {
+        jdbc.update("DELETE FROM lesson_completion_receipts WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM practice_events WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM lesson_completions WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM learner_sessions WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM learner_profiles WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM audit_events WHERE actor_id=?", uid);
+        jdbc.update("DELETE FROM app_users WHERE id=?", uid);
+      });
+    }
+  }
+
+  private Instant linkedStageAt(String uid, String lesson, int stage) {
+    return fixtures.scalar("SELECT completed_at FROM lesson_completions WHERE user_id=? AND lesson_id=? AND stage=?",
+        OffsetDateTime.class, uid, lesson, stage).toInstant();
+  }
+
+  private org.springframework.test.web.servlet.ResultActions submitLinked(String token, Map<String, Object> claim) throws Exception {
+    return mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+        .contentType("application/json").content(body(claim)));
+  }
+
+  private Map<String, Object> linkedRoute(String token, String lesson, int stage) throws Exception {
+    var challenge = json.readTree(mvc.perform(post("/api/game/me/linked-route-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("stage", Integer.toString(stage))).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    boolean search = "linked-search".equals(lesson);
+    var actions = new java.util.ArrayList<Map<String, Object>>();
+    if ("linked-list".equals(lesson)) {
+      if (stage == 1) for (int i = 0; i < 6; i++) actions.add(Map.of("action", "discover", "index", i));
+      else for (int i = 1; i <= 5; i++) actions.add(Map.of("action", "label", "index", i, "target", 0));
+    } else {
+      int visits = stage + (search ? 2 : 4);
+      for (int i = 0; i < visits; i++) actions.add(Map.of("action", "visit", "index", i));
+      if (search) actions.add(Map.of("action", "claim", "index", visits - 1));
+    }
+    return Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(), "lessonId", lesson,
+        "stage", stage, "actions", actions);
+  }
+
+  @Test void lessonsWithGameplayVerificationRequireCompletionEvidence() throws Exception {
+    var auth = register("proof.required@example.test");
+    String token = bearer(auth);
+    String userId = auth.path("userId").asText();
+    var current = new ArrayList<String>();
+    for (var topic : store.catalog().topics()) {
+      for (var lesson : topic.path("lessons")) {
+        String id = lesson.get(0).asText();
+        // Matrix is a separate curriculum route and has no gameplay verifier yet.
+        if (store.catalog().isCurrent(id) && !topic.path("id").asText().equals("matrix")) current.add(id);
+      }
+    }
+    assertEquals(29, current.size());
+    // Satisfy every prerequisite so the assertion exercises the evidence gate.
+    for (String lesson : current) {
+      int stages = lesson.startsWith("linked-") ? 3 : 1;
+      for (int stage = 1; stage <= stages; stage++) {
+        fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,?,?)",
+            store.id(), userId, lesson, stage);
+      }
+    }
+    for (String lesson : current) {
+      mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+          .contentType("application/json").content(body(Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", lesson, "stage", 1))))
+          .andExpect(result -> assertEquals(400, result.getResponse().getStatus(), lesson));
+    }
+    assertTrue(getState(token).path("profile").path("history").isEmpty());
   }
 
   @Test void gameStateIsPersistentIsolatedAndCompletionRetriesAreIdempotent() throws Exception {
@@ -291,7 +506,7 @@ class SharedGameIntegrationTest {
     String other=bearer(register("other.shared@example.test"));
     assertTrue(getState(token).path("completed").isEmpty());
     mvc.perform(put("/api/game/me/profile").header("Authorization",token).contentType("application/json").content(body(Map.of("name","Tên mới","avatar","buta")))).andExpect(status().isOk()).andExpect(jsonPath("$.profile.name").value("Tên mới"));
-    var completion=Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","linear","stage",1);
+    var completion = searchCompletion(searchChallenge(token, "linear"), "linear");
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","selection","stage",1)))).andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/completions").header("Authorization", token)
         .contentType("application/json").content(body(completion))).andExpect(status().isOk());
@@ -316,5 +531,274 @@ class SharedGameIntegrationTest {
     mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(100));
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(Map.of("clientAttemptId",completion.get("clientAttemptId"),"lessonId","bubble","stage",1)))).andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","nonexistent","stage",1)))).andExpect(status().isNotFound());
+  }
+
+  @Test void searchCompletionRequiresTheOwnersServerDeckAndValidActions() throws Exception {
+    String owner = bearer(register("search-proof@example.test"));
+    String stranger = bearer(register("search-proof-other@example.test"));
+    var linear = searchChallenge(owner, "linear");
+    var linearCompletion = searchCompletion(linear, "linear");
+    submitSearch(owner, Map.of("clientAttemptId", linear.path("clientAttemptId").asText(),
+        "lessonId", "linear", "stage", 1)).andExpect(status().isBadRequest());
+    submitSearch(stranger, linearCompletion).andExpect(status().isBadRequest());
+    var incorrect = new LinkedHashMap<>(linearCompletion);
+    incorrect.put("actions", List.of(Map.of("action", "claim", "index", 0)));
+    submitSearch(owner, incorrect).andExpect(status().isBadRequest());
+    assertTrue(getState(owner).path("completed").isEmpty());
+    submitSearch(owner, linearCompletion).andExpect(status().isOk()).andExpect(jsonPath("$.completed.linear").value(true));
+
+    var binary = searchChallenge(owner, "binary");
+    var binaryCompletion = searchCompletion(binary, "binary");
+    incorrect = new LinkedHashMap<>(binaryCompletion);
+    incorrect.put("actions", List.of(Map.of("action", "choose-middle", "index", 5),
+        Map.of("action", "move-left", "index", 0)));
+    submitSearch(owner, incorrect).andExpect(status().isBadRequest());
+    submitSearch(owner, binaryCompletion).andExpect(status().isOk()).andExpect(jsonPath("$.completed.binary").value(true));
+    submitSearch(owner, binaryCompletion).andExpect(status().isOk());
+    mvc.perform(get("/api/game/leaderboard").header("Authorization", owner).param("period", "all-time"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(200));
+  }
+
+  @Test void publishingAndUnpublishingAffectsNewAttemptsAndKeepsAcceptedProgress() throws Exception {
+    var admin = loginAdmin();
+    var user = register("publication.shared@example.test");
+    String token = bearer(user);
+    String lesson = "graph-basics";
+    var validRoads = graphActions("build", 0, 2, 5, 9);
+    String issuedBeforeDraft = graphChallenge(token, lesson, "web", 0);
+    configureLesson(admin, lesson, "Draft", List.of());
+    mvc.perform(get("/api/game/curriculum").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.lessons[?(@.id == 'graph-basics')].status")
+            .value(org.hamcrest.Matchers.contains("Draft")));
+    assertFalse(lessonRule(getState(token), lesson).path("published").asBoolean());
+    mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("client", "web").param("level", "0")).andExpect(status().isNotFound());
+    var pending = graphClaim(issuedBeforeDraft, lesson, validRoads);
+    submitSearch(token, pending).andExpect(status().isNotFound());
+    assertTrue(getState(token).path("lessonProgress").isEmpty());
+    assertEquals(0, fixtures.scalar("SELECT count(*) FROM lesson_completion_receipts WHERE user_id=?",
+        Integer.class, user.path("userId").asText()));
+
+    configureLesson(admin, lesson, "Published", List.of());
+    assertTrue(lessonRule(getState(token), lesson).path("published").asBoolean());
+    String spare = graphChallenge(token, lesson, "web", 0);
+    submitSearch(token, pending).andExpect(status().isOk()).andExpect(jsonPath("$.completed['graph-basics']").value(true));
+    var accepted = getState(token);
+
+    configureLesson(admin, lesson, "Draft", List.of());
+    submitSearch(token, graphClaim(spare, lesson, validRoads)).andExpect(status().isNotFound());
+    submitSearch(token, pending).andExpect(status().isOk()).andExpect(jsonPath("$.completed['graph-basics']").value(true));
+    var after = getState(token);
+    assertEquals(accepted.path("lessonProgress"), after.path("lessonProgress"));
+    assertEquals(accepted.path("profile").path("history"), after.path("profile").path("history"));
+  }
+
+  @Test void builtInAndConfiguredPrerequisitesRequireThreeLinkedStagesForTheSameLearner() throws Exception {
+    var admin = loginAdmin();
+    configureLesson(admin, "binary", "Published", List.of("linked-list"));
+    String token = bearer(register("prerequisite.shared@example.test"));
+    String peer = bearer(register("prerequisite-peer.shared@example.test"));
+    var binary = searchCompletion(searchChallenge(token, "binary"), "binary");
+    assertEquals(json.valueToTree(List.of("linear", "linked-list")), lessonRule(getState(token), "binary").path("prerequisites"));
+
+    for (int stage : List.of(1, 2, 3)) {
+      submitLinked(peer, linkedRoute(peer, "linked-list", stage)).andExpect(status().isOk());
+    }
+    var peerBinary = searchCompletion(searchChallenge(peer, "binary"), "binary");
+    submitSearch(peer, peerBinary).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Hãy hoàn thành bài tiên quyết trước."));
+    submitSearch(token, binary).andExpect(status().isBadRequest());
+    assertTrue(getState(token).path("lessonProgress").isEmpty());
+    submitSearch(token, searchCompletion(searchChallenge(token, "linear"), "linear")).andExpect(status().isOk());
+
+    for (int stage : List.of(1, 2)) {
+      submitLinked(token, linkedRoute(token, "linked-list", stage)).andExpect(status().isOk());
+      submitSearch(token, binary).andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.message").value("Hãy hoàn thành bài tiên quyết trước."));
+      assertFalse(getState(token).path("completed").path("binary").asBoolean());
+    }
+    submitLinked(token, linkedRoute(token, "linked-list", 3)).andExpect(status().isOk());
+    submitSearch(token, binary).andExpect(status().isOk()).andExpect(jsonPath("$.completed.binary").value(true));
+    assertFalse(getState(peer).path("completed").path("binary").asBoolean());
+  }
+
+  @Test void weeklyScoreUsesVietnamMondayAndTheTimeTheThirdRequiredStageWasRecorded() throws Exception {
+    var registration = register("weekly-boundary.shared@example.test");
+    String uid = registration.path("userId").asText();
+    String token = bearer(registration);
+    var zone = ZoneId.of("Asia/Ho_Chi_Minh");
+    var monday = LocalDate.now(zone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        .atStartOfDay(zone).toOffsetDateTime();
+    var beforeMonday = monday.minusSeconds(1);
+    insertCompletionAt(uid, "linear", 1, beforeMonday);
+    insertCompletionAt(uid, "binary", 1, monday);
+    insertCompletionAt(uid, "linked-list", 1, beforeMonday.minusDays(2));
+    insertCompletionAt(uid, "linked-list", 2, beforeMonday);
+    insertCompletionAt(uid, "linked-traversal", 1, monday);
+
+    expectScore(token, "weekly", 100);
+    expectScore(token, "all-time", 200);
+    assertFalse(getState(token).path("completed").path("linked-list").asBoolean());
+
+    insertCompletionAt(uid, "linked-list", 3, monday);
+    expectScore(token, "weekly", 200);
+    expectScore(token, "all-time", 300);
+    var state = getState(token);
+    assertTrue(state.path("completed").path("linked-list").asBoolean());
+    assertFalse(state.path("completed").path("linked-traversal").asBoolean());
+    var linked = rowWith(state.path("lessonProgress"), "lessonId", "linked-list");
+    assertEquals(monday.toInstant().toString(), linked.path("firstCompletedAt").asText());
+    assertEquals(linked.path("firstCompletedAt"), linked.path("lastCompletedAt"));
+    mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "monthly"))
+        .andExpect(status().isBadRequest());
+  }
+
+  private void insertCompletionAt(String uid, String lesson, int stage, OffsetDateTime at) {
+    fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage,completed_at) VALUES (?,?,?,?,?)",
+        store.id(), uid, lesson, stage, at);
+  }
+
+  private void expectScore(String token, String period, int score) throws Exception {
+    mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", period))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.period").value(period))
+        .andExpect(jsonPath("$.player.score").value(score));
+  }
+
+  private MockHttpSession loginAdmin() throws Exception {
+    return (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json")
+        .content(body(Map.of("email", "admin@algoventure.edu", "password", "Admin@Test123"))))
+        .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
+  }
+
+  private void configureLesson(MockHttpSession admin, String lesson, String publication, List<String> prerequisites) throws Exception {
+    var config = Map.of("timeLimit", 300, "starThresholds", List.of(100, 200, 300),
+        "hintsAllowed", true, "prerequisites", prerequisites);
+    mvc.perform(put("/api/admin/algorithms/{lesson}", lesson).session(admin).with(csrf())
+        .contentType("application/json").content(body(Map.of("name", lesson, "difficulty", "Easy",
+            "status", publication, "config", config)))).andExpect(status().isOk());
+  }
+
+  private JsonNode lessonRule(JsonNode state, String lesson) {
+    return rowWith(state.path("lessonRules"), "id", lesson);
+  }
+
+  private JsonNode rowWith(JsonNode rows, String key, String value) {
+    for (var row : rows) if (value.equals(row.path(key).asText())) return row;
+    throw new AssertionError("Missing row " + value);
+  }
+
+  @Test void graphCompletionReplaysConnectivityTraversalAndShortestPath() throws Exception {
+    String token = bearer(register("graph-proof@example.test"));
+    String other = bearer(register("other-graph-proof@example.test"));
+    var roads = graphChallenge(token, "graph-basics", "web", 0);
+    var validRoads = graphActions("build", 0, 2, 5, 9);
+    submitSearch(other, graphClaim(roads, "graph-basics", validRoads)).andExpect(status().isBadRequest());
+    submitSearch(token, graphClaim(roads, "graph-basics", graphActions("build", 0, 2, 5)))
+        .andExpect(status().isBadRequest());
+    submitSearch(token, graphClaim(roads, "graph-basics", graphActions("build", 0, 1, 3, 6)))
+        .andExpect(status().isBadRequest());
+    submitSearch(token, graphClaim(roads, "graph-basics", validRoads)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.completed['graph-basics']").value(true));
+    var unityRoads = graphChallenge(token, "graph-basics", "unity", 2);
+    submitSearch(token, graphClaim(unityRoads, "graph-basics", validRoads)).andExpect(status().isBadRequest());
+    submitSearch(token, graphClaim(unityRoads, "graph-basics", graphActions("build", 0, 1, 8, 9, 19, 20)))
+        .andExpect(status().isOk());
+
+    var bfs = graphChallenge(token, "bfs", "web", 2);
+    submitSearch(token, graphClaim(bfs, "bfs", graphActions("visit", 0, 2, 1, 3, 4, 5, 6)))
+        .andExpect(status().isBadRequest());
+    submitSearch(token, graphClaim(bfs, "bfs", graphActions("visit", 0, 1, 2, 3, 4, 5, 6)))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.completed.bfs").value(true));
+    var dfs = graphChallenge(token, "dfs", "unity", 2);
+    submitSearch(token, graphClaim(dfs, "dfs", graphActions("visit", 0, 1, 2, 3, 4, 5, 6)))
+        .andExpect(status().isBadRequest());
+    submitSearch(token, graphClaim(dfs, "dfs", graphActions("visit", 0, 1, 3, 4, 2, 5, 6)))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.completed.dfs").value(true));
+
+    var dijkstra = graphChallenge(token, "dijkstra", "web", 2);
+    submitSearch(token, graphClaim(dijkstra, "dijkstra", graphActions("settle", 0, 6)))
+        .andExpect(status().isBadRequest());
+    var claim = graphClaim(dijkstra, "dijkstra", graphActions("settle", 0, 2, 1, 4, 5, 6));
+    submitSearch(token, claim).andExpect(status().isOk()).andExpect(jsonPath("$.completed.dijkstra").value(true));
+    submitSearch(token, claim).andExpect(status().isOk());
+    mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(400));
+  }
+
+  private String graphChallenge(String token, String lesson, String client, int level) throws Exception {
+    return json.readTree(mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("client", client).param("level", Integer.toString(level)))
+        .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("clientAttemptId").asText();
+  }
+
+  private List<Map<String, Object>> graphActions(String action, int... indices) {
+    return Arrays.stream(indices).mapToObj(index -> Map.<String, Object>of("action", action, "index", index)).toList();
+  }
+
+  private Map<String, Object> graphClaim(String id, String lesson, List<Map<String, Object>> actions) {
+    return Map.of("clientAttemptId", id, "lessonId", lesson, "stage", 1, "actions", actions);
+  }
+
+  private JsonNode searchChallenge(String token, String lessonId) throws Exception {
+    return json.readTree(mvc.perform(post("/api/game/me/search-challenges")
+        .header("Authorization", token).param("lessonId", lessonId)).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+  }
+
+  private Map<String, Object> searchCompletion(JsonNode challenge, String lessonId) {
+    var actions = new ArrayList<Map<String, Object>>();
+    var input = challenge.path("input");
+    int target = challenge.path("target").asInt();
+    if ("linear".equals(lessonId)) {
+      for (int index = 0; index < input.size(); index++) {
+        actions.add(Map.of("action", "scan", "index", index));
+        if (input.get(index).asInt() == target) {
+          actions.add(Map.of("action", "claim", "index", index));
+          break;
+        }
+      }
+    } else {
+      int low = 0;
+      int high = input.size() - 1;
+      while (low <= high) {
+        int middle = (low + high + 1) / 2;
+        actions.add(Map.of("action", "choose-middle", "index", middle));
+        int value = input.get(middle).asInt();
+        if (value == target) break;
+        if (value < target) {
+          low = middle + 1;
+          actions.add(Map.of("action", "move-left", "index", low));
+        } else {
+          high = middle - 1;
+          actions.add(Map.of("action", "move-right", "index", high));
+        }
+      }
+    }
+    return Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(),
+        "lessonId", lessonId, "stage", 1, "actions", actions);
+  }
+
+  private Map<String, Object> collectionCompletion(String token, String lessonId) throws Exception {
+    var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+        .param("lessonId", lessonId)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    int size = issued.path("input").size();
+    String operation = lessonId.substring(6);
+    boolean stack = lessonId.startsWith("stack-");
+    var actions = new ArrayList<Map<String, Object>>();
+    for (int card = 0; card < size; card++) {
+      int index = stack && !"push".equals(operation) ? size - card - 1 : card;
+      actions.add(Map.of("action", operation, "index", index));
+      if ("peek".equals(operation) && card < size - 1) {
+        actions.add(Map.of("action", stack ? "pop" : "dequeue", "index", index));
+      }
+    }
+    return Map.of("clientAttemptId", issued.path("clientAttemptId").asText(),
+        "lessonId", lessonId, "stage", 1, "actions", actions);
+  }
+
+  private org.springframework.test.web.servlet.ResultActions submitSearch(String token, Map<String, Object> completion)
+      throws Exception {
+    return mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+        .contentType("application/json").content(body(completion)));
   }
 }

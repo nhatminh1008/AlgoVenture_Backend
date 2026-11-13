@@ -3,8 +3,10 @@ package edu.algoventure.dto.request;
 import edu.algoventure.enums.UserStatus;
 
 import edu.algoventure.enums.UserRole;
+import edu.algoventure.security.PasswordPolicy;
 
 import jakarta.validation.constraints.Email;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -30,6 +32,8 @@ private UserRole role;
     @NotNull
 private UserStatus status;
     @NotBlank
-    @Size(min = 10, max = 72)
+    @Size(min = PasswordPolicy.ACCOUNT_PASSWORD_MIN, max = PasswordPolicy.BCRYPT_MAX_BYTES)
     private String password;
+    @Valid
+    private AccountProfileFields profile;
 }

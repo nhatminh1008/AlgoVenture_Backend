@@ -1,5 +1,6 @@
 package edu.algoventure.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.LocalDate;
@@ -27,6 +28,8 @@ public class AccountResponse {
     private LocalDate dateOfBirth;
     private String phone;
     private String address;
+    @JsonIgnore
+    private long authVersion;
 
     // Compatibility accessors while service code is migrated away from Java records.
     public String id() {

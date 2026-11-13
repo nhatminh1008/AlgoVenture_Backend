@@ -17,6 +17,7 @@ public class JwtTokenService {
     private final JwtEncoder encoder;
 
     public static final long TOKEN_LIFETIME_HOURS = 8;
+    public static final String AUTH_VERSION_CLAIM = "authVersion";
 
     public JwtTokenService(JwtEncoder encoder) {
         this.encoder = encoder;
@@ -34,6 +35,7 @@ public class JwtTokenService {
                 .expiresAt(expiresAt)
                 .subject(account.email())
                 .claim("userId", account.id())
+                .claim(AUTH_VERSION_CLAIM, Long.toString(account.getAuthVersion()))
                 .claim("role", account.role())
                 .claim("status", account.status())
                 .build();

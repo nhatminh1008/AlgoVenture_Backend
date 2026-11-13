@@ -6,7 +6,6 @@ import edu.algoventure.dto.request.UpdateGameProfileRequest;
 import edu.algoventure.dto.response.BubbleChallengeResponse;
 import edu.algoventure.dto.response.CurriculumLessonResponse;
 import edu.algoventure.dto.response.CurriculumResponse;
-import edu.algoventure.dto.response.FeatureFlagResponse;
 import edu.algoventure.dto.response.GameStateResponse;
 import edu.algoventure.dto.response.LeaderboardEntryResponse;
 import edu.algoventure.dto.response.LeaderboardResponse;
@@ -19,11 +18,10 @@ import edu.algoventure.enums.UserStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.BubbleChallenge;
-import edu.algoventure.model.FeatureToggle;
 import edu.algoventure.model.LearnerProfile;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.BubbleChallengeRepository;
-import edu.algoventure.repository.FeatureToggleRepository;
+import edu.algoventure.service.GameFeatures;
 import edu.algoventure.repository.LearnerProfileRepository;
 import edu.algoventure.repository.LessonCompletionRepository;
 import edu.algoventure.service.AccountService;
@@ -72,7 +70,7 @@ public class GameServiceImpl implements GameService {
   private final LearnerProfileRepository profiles;
   private final LessonCompletionRepository lessonCompletions;
   private final BubbleChallengeRepository challenges;
-  private final FeatureToggleRepository features;
+  private final GameFeatures features;
 
   public String user(Authentication auth) {
     var account = users.byEmail(auth.getName());
@@ -141,9 +139,7 @@ public class GameServiceImpl implements GameService {
     var lessons = algorithms.findCurrent(AlgorithmStatus.RETIRED).stream()
         .map(algorithm -> new CurriculumLessonResponse(algorithm.getId(), algorithm.getName(),
             algorithm.getStatus(), s.decode(algorithm.getConfig()))).toList();
-    var flags = features.findAll().stream()
-        .map(feature -> new FeatureFlagResponse(feature.getId(), feature.isEnabled())).toList();
-    return new CurriculumResponse(s.catalog().topics(), lessons, flags);
+    return new CurriculumResponse(s.catalog().topics(), lessons, features.list());
   }
 
   public LeaderboardResponse leaderboard(Authentication auth, String period) {
@@ -170,6 +166,6 @@ public class GameServiceImpl implements GameService {
   }
 
   private boolean leaderboardEnabled() {
-    return features.findById("leaderboard").map(FeatureToggle::isEnabled).orElse(true);
+    return features.enabled("leaderboard");
   }
 }

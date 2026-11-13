@@ -1,5 +1,6 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.LessonCompletionSnapshot.LinkedProgress;
 import edu.algoventure.model.LearnerActivityDay;
 import edu.algoventure.model.LearnerActivityDayId;
 import edu.algoventure.model.LessonProgress;
@@ -38,6 +39,13 @@ public class GameProgressServiceImpl implements GameProgressService {
     lessons.save(new LessonProgress(userId, lessonId, highestStage,
         lessonCompleted ? "completed" : "in_progress", firstCompleted, lastCompleted));
     recordActivityDay(userId, now);
+  }
+
+  @Override
+  public void recordAcceptedLinkedAttempt(String userId, String lessonId, LinkedProgress progress, Instant activityAt) {
+    var completedAt = progress.completedAt();
+    lessons.save(new LessonProgress(userId, lessonId, progress.highestStage(), progress.status(), completedAt, completedAt));
+    recordActivityDay(userId, activityAt);
   }
 
   @Override

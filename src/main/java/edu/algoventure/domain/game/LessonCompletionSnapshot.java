@@ -1,9 +1,11 @@
 package edu.algoventure.domain.game;
 
-import java.util.ArrayList;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 import java.util.function.Predicate;
 
 public final class LessonCompletionSnapshot {
@@ -11,13 +13,13 @@ public final class LessonCompletionSnapshot {
 
   private final Predicate<String> currentLesson;
   private final Map<String, Boolean> completed = new LinkedHashMap<>();
-  private final Map<String, List<Integer>> linkedLevels = new LinkedHashMap<>();
+  private final Map<String, NavigableMap<Integer, Instant>> linkedStages = new LinkedHashMap<>();
 
   public LessonCompletionSnapshot(Predicate<String> currentLesson) {
     this.currentLesson = currentLesson;
   }
 
-  public void add(String lessonId, int stage) {
+  public void add(String lessonId, int stage, Instant completedAt) {
     if ("tree-traversal".equals(lessonId)) {
       completed.put("tree-dfs", true);
       completed.put("tree-bfs", true);
@@ -28,25 +30,48 @@ public final class LessonCompletionSnapshot {
       completed.put(lessonId, true);
       return;
     }
-    linkedLevels.computeIfAbsent(lessonId, key -> new ArrayList<>()).add(stage);
+    if (REQUIRED_LINKED_STAGES.contains(stage)) {
+      linkedStages.computeIfAbsent(lessonId, key -> new TreeMap<>()).putIfAbsent(stage, completedAt);
+    }
   }
 
   public boolean hasLinkedStage(String lessonId, int stage) {
-    return linkedLevels.getOrDefault(lessonId, List.of()).contains(stage);
+    var stages = linkedStages.get(lessonId);
+    return stages != null && stages.containsKey(stage);
+  }
+
+  public boolean hasPreviousLinkedStages(String lessonId, int stage) {
+    return REQUIRED_LINKED_STAGES.stream().filter(previous -> previous < stage)
+        .allMatch(previous -> hasLinkedStage(lessonId, previous));
   }
 
   public boolean isComplete(String lessonId) {
-    return completed.containsKey(lessonId)
-        || linkedLevels.getOrDefault(lessonId, List.of()).containsAll(REQUIRED_LINKED_STAGES);
+    var stages = linkedStages.get(lessonId);
+    return completed.containsKey(lessonId) || stages != null && stages.size() == REQUIRED_LINKED_STAGES.size();
   }
 
   public Map<String, Boolean> completed() {
     var result = new LinkedHashMap<>(completed);
-    linkedLevels.keySet().stream().filter(this::isComplete).forEach(lessonId -> result.put(lessonId, true));
+    linkedStages.keySet().stream().filter(this::isComplete).forEach(lessonId -> result.put(lessonId, true));
     return result;
   }
 
   public Map<String, List<Integer>> linkedLevels() {
-    return linkedLevels;
+    var levels = new LinkedHashMap<String, List<Integer>>();
+    linkedStages.forEach((lessonId, stages) -> levels.put(lessonId, List.copyOf(stages.keySet())));
+    return levels;
+  }
+
+  public LinkedProgress linkedProgress(String lessonId) {
+    var stages = linkedStages.get(lessonId);
+    if (stages == null) return new LinkedProgress(0, null);
+    Instant completedAt = isComplete(lessonId) ? stages.values().stream().max(Instant::compareTo).orElseThrow() : null;
+    return new LinkedProgress(stages.lastKey(), completedAt);
+  }
+
+  public record LinkedProgress(int highestStage, Instant completedAt) {
+    public String status() {
+      return completedAt == null ? "in_progress" : "completed";
+    }
   }
 }

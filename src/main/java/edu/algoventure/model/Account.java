@@ -15,6 +15,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 
 /**
  * Hibernate mapping for the existing app_users table.
@@ -24,6 +25,7 @@ import lombok.NoArgsConstructor;
  */
 @Entity
 @Table(name = "app_users")
+@DynamicUpdate
 @Getter
 @Builder
 @NoArgsConstructor
@@ -47,6 +49,9 @@ public class Account {
 
   @Column(name = "status", nullable = false)
   private UserStatus status;
+
+  @Column(name = "auth_version", nullable = false)
+  private long authVersion;
 
   @Column(name = "joined", nullable = false)
   private OffsetDateTime joined;
@@ -76,12 +81,19 @@ public class Account {
   }
 
   public void updateProfile(String name, UserRole role, UserStatus status) {
+    if (this.role != role || this.status != status) authVersion++;
     this.name = name;
     this.role = role;
     this.status = status;
   }
 
+  public void resetPassword(String newHash) {
+    passwordHash = newHash;
+    authVersion++;
+  }
+
   public void updatePersonal(String email, String name, LocalDate dateOfBirth, String phone, String address) {
+    if (!this.email.equals(email)) authVersion++;
     this.email = email;
     this.name = name;
     this.dateOfBirth = dateOfBirth;

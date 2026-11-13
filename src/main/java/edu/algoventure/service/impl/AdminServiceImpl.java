@@ -1,7 +1,9 @@
 package edu.algoventure.service.impl;
 
 import edu.algoventure.domain.game.LessonPrerequisites;
+import edu.algoventure.dto.request.AccountProfileFields;
 import edu.algoventure.dto.request.AssignInstructorRequest;
+import edu.algoventure.dto.request.SaveAdminClassroomRequest;
 import edu.algoventure.dto.request.CreateUserRequest;
 import edu.algoventure.dto.request.EnrollMemberRequest;
 import edu.algoventure.dto.request.UpdateAlgorithmRequest;
@@ -38,7 +40,9 @@ import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.SystemSettingRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminService;
+import edu.algoventure.security.PasswordPolicy;
 import edu.algoventure.service.AuditService;
+import edu.algoventure.service.ClassroomService;
 import edu.algoventure.service.PortalService;
 import java.time.Instant;
 import java.util.*;
@@ -61,6 +65,7 @@ public class AdminServiceImpl implements AdminService {
 
   private final PasswordEncoder passwords;
   private final ClassroomRepository classrooms;
+  private final ClassroomService classroomService;
   private final EnrollmentRepository enrollments;
 
   private final AccountRepository accounts;
@@ -84,8 +89,7 @@ public class AdminServiceImpl implements AdminService {
 
 
   public AccountResponse createUser(Authentication a,   CreateUserRequest v) {
-    if (v.getPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
-      throw ApplicationException.validationFailed("Mật khẩu tối đa 72 byte UTF-8.");
+    PasswordPolicy.requireBcryptLength(v.getPassword());
     String id = store.id();
     users.create(
         id,
@@ -94,16 +98,21 @@ public class AdminServiceImpl implements AdminService {
         passwords.encode(v.getPassword()),
         v.getRole(),
         v.getStatus());
-    auditService.log(actor(a), "user.create");
-    return users.byId(id);
+    var created = updateAccountProfileFields(users.byId(id), v.getProfile());
+    auditService.logAccountChange(actor(a), "user.create", id, List.of());
+    return created;
   }
 
 
   public AccountResponse updateUser(Authentication a,  String id,   UpdateUserRequest v) {
-    String auditActor = actor(a);
     // Lock every admin row in a stable order to preserve at least one active administrator.
     long activeAdminCount = users.lockAndCountActiveAdmins();
-    var previous = users.byId(id);
+    var previous = users.byIdForUpdate(id);
+    String auditActor = actor(a);
+    if (auditActor.equals(id)
+        && (!previous.role().equals(v.getRole().value()) || !previous.status().equals(v.getStatus().value()))) {
+      throw ApplicationException.validationFailed("Bạn không thể tự thay đổi vai trò hoặc trạng thái của mình.");
+    }
     if (UserRole.ADMIN.value().equals(previous.role())
         && previous.status().equals(UserStatus.ACTIVE.value())
         && (v.getRole() != UserRole.ADMIN || v.getStatus() != UserStatus.ACTIVE)
@@ -113,16 +122,20 @@ public class AdminServiceImpl implements AdminService {
       throw ApplicationException.validationFailed("Hãy chuyển các lớp cho giảng viên khác trước khi đổi vai trò.");
     if (v.getRole() != UserRole.LEARNER
         && enrollments.existsByUserId(id)) throw ApplicationException.validationFailed("Hãy gỡ đăng ký lớp trước khi đổi vai trò học viên.");
-    users.updateProfile(id, v.getName().trim(), v.getRole(), v.getStatus());
-    auditService.log(auditActor, "user.update");
-    return users.byId(id);
+    var updated = users.updateProfile(id, v.getName().trim(), v.getRole(), v.getStatus());
+    updated = updateAccountProfileFields(updated, v.getProfile());
+    logAccountUpdate(auditActor, "user.update", previous, updated);
+    return updated;
   }
 
   /** Changes status only; account, enrolment and audit data are deliberately retained. */
   public void deactivateUser(Authentication a, String id) {
-    String auditActor = actor(a);
     long activeAdminCount = users.lockAndCountActiveAdmins();
-    var user = users.byId(id);
+    var user = users.byIdForUpdate(id);
+    String auditActor = actor(a);
+    if (auditActor.equals(id)) {
+      throw ApplicationException.validationFailed("Bạn không thể tự vô hiệu hóa tài khoản của mình.");
+    }
     if (UserRole.ADMIN.value().equals(user.role())
         && user.status().equals(UserStatus.ACTIVE.value())
         && activeAdminCount <= 1) {
@@ -130,24 +143,43 @@ public class AdminServiceImpl implements AdminService {
     }
     if (!user.status().equals(UserStatus.DEACTIVATED.value())) {
       users.updateProfile(id, user.name(), UserRole.fromValue(user.role()), UserStatus.DEACTIVATED);
-      auditService.log(auditActor, "user.deactivate");
+      auditService.logAccountChange(auditActor, "user.deactivate", id, List.of("status"));
     }
   }
 
   public AccountResponse updateMyProfile(Authentication a, UpdatePersonalProfileRequest v) {
     String id = actor(a);
+    var previous = users.byIdForUpdate(id);
     var updated = users.updatePersonal(id, v.getEmail(), v.getName(), v.getDateOfBirth(), v.getPhone(), v.getAddress());
-    auditService.log(id, "admin.profile.update");
+    logAccountUpdate(id, "admin.profile.update", previous, updated);
     return updated;
   }
 
   public AccountResponse updateLearnerProfile(Authentication a, String learnerId, UpdatePersonalProfileRequest v) {
     String actor = actor(a);
-    var learner = users.byId(learnerId);
+    var learner = users.byIdForUpdate(learnerId);
     if (!UserRole.LEARNER.value().equals(learner.role())) throw new ResourceNotFoundException();
     var updated = users.updatePersonal(learnerId, v.getEmail(), v.getName(), v.getDateOfBirth(), v.getPhone(), v.getAddress());
-    auditService.log(actor, "learner.profile.update");
+    logAccountUpdate(actor, "learner.profile.update", learner, updated);
     return updated;
+  }
+
+  private AccountResponse updateAccountProfileFields(AccountResponse account, AccountProfileFields profile) {
+    if (profile == null) return account;
+    return users.updatePersonal(account.id(), account.email(), account.name(),
+        profile.dateOfBirth(), profile.phone(), profile.address());
+  }
+
+  private void logAccountUpdate(String actor, String action, AccountResponse previous, AccountResponse updated) {
+    var changed = new ArrayList<String>();
+    if (!Objects.equals(previous.name(), updated.name())) changed.add("name");
+    if (!Objects.equals(previous.email(), updated.email())) changed.add("email");
+    if (!Objects.equals(previous.role(), updated.role())) changed.add("role");
+    if (!Objects.equals(previous.status(), updated.status())) changed.add("status");
+    if (!Objects.equals(previous.getDateOfBirth(), updated.getDateOfBirth())) changed.add("dateOfBirth");
+    if (!Objects.equals(previous.getPhone(), updated.getPhone())) changed.add("phone");
+    if (!Objects.equals(previous.getAddress(), updated.getAddress())) changed.add("address");
+    if (!changed.isEmpty()) auditService.logAccountChange(actor, action, updated.id(), changed);
   }
 
   @Transactional(readOnly = true)
@@ -233,7 +265,9 @@ public class AdminServiceImpl implements AdminService {
         .map(role -> new RoleCountResponse(role.getRole().value(), role.getTotal())).toList();
     var logs = auditEvents.findRecent(PageRequest.of(0, 50)).stream()
         .map(event -> new AuditLogResponse(event.getAction(), event.getCreatedAt().toInstant().toString(),
-            event.getActor())).toList();
+            event.getActor(), event.getId(), event.getActorId(), event.getActorEmail(),
+            event.getTargetAccountId(), event.getTargetAccountName(), event.getTargetAccountEmail(),
+            event.getChangedFields() == null ? List.of() : List.of(event.getChangedFields().split(",")))).toList();
     return new AdminAnalyticsResponse(counts, roles, logs, true);
   }
 
@@ -249,25 +283,34 @@ public class AdminServiceImpl implements AdminService {
   }
 
 
+  @Override
+  public ClassroomResponse createClass(Authentication a, SaveAdminClassroomRequest request) {
+    return classroomService.saveAsAdmin(actor(a), null, request);
+  }
+
+  @Override
+  public ClassroomResponse updateClass(Authentication a, String classId, SaveAdminClassroomRequest request) {
+    return classroomService.saveAsAdmin(actor(a), classId, request);
+  }
+
+  @Override
+  public void archiveClass(Authentication a, String classId) {
+    classroomService.archive(actor(a), classId, true);
+  }
+
   public List<ClassroomResponse> assignInstructor(
       Authentication a,  String id,   AssignInstructorRequest v) {
-    var instructor = users.byId(v.getInstructorId());
-    if (!UserRole.INSTRUCTOR.value().equals(instructor.role()) || !instructor.status().equals(UserStatus.ACTIVE.value()))
-      throw ApplicationException.validationFailed("Chọn Instructor đang hoạt động.");
-    var classroom = classrooms.findById(id).orElseThrow(ResourceNotFoundException::new);
-    classroom.assignInstructor(v.getInstructorId());
-    classrooms.saveAndFlush(classroom);
-    auditService.log(actor(a), "classroom.assign-instructor");
+    classroomService.assignInstructor(actor(a), id, v.getInstructorId());
     return classes();
   }
 
 
 
   public List<ClassMemberResponse> enroll(Authentication a,  String id,   EnrollMemberRequest v) {
-    var user = users.byId(v.getUserId());
+    var user = users.byIdForUpdate(v.getUserId());
     if (!UserRole.LEARNER.value().equals(user.role()) || !user.status().equals(UserStatus.ACTIVE.value()))
       throw ApplicationException.validationFailed("Chọn Learner đang hoạt động.");
-    if (!classrooms.existsById(id)) throw new ResourceNotFoundException();
+    store.activeClassForWrite(id);
     enrollments.saveAndFlush(new Enrollment(store.id(), id, v.getUserId()));
     auditService.log(actor(a), "enrollment.create");
     return members(id);
@@ -282,6 +325,8 @@ public class AdminServiceImpl implements AdminService {
 
 
   public void unenroll(Authentication a,  String id,  String uid) {
+    accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
+    store.activeClassForWrite(id);
     var enrollment = enrollments.findByUserIdAndClassId(uid, id).orElseThrow(ResourceNotFoundException::new);
     enrollments.delete(enrollment);
     enrollments.flush();

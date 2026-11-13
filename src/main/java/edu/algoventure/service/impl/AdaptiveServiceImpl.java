@@ -16,9 +16,11 @@ import edu.algoventure.repository.AdaptiveRecommendationRepository;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.LearningInteractionRepository;
+import edu.algoventure.domain.game.LessonCompletionSnapshot;
 import edu.algoventure.repository.LessonCompletionRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdaptiveService;
+import edu.algoventure.service.GameFeatures;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.PracticeCatalogService;
 import java.time.Instant;
@@ -40,6 +42,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
   private final AccountService users;
   private final PracticeCatalogService catalog;
   private final AdaptiveGateway gateway;
+  private final GameFeatures features;
 
   private final AccountRepository accounts;
   private final AlgorithmRepository algorithms;
@@ -62,14 +65,23 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     if (lesson.isEmpty()) return List.of();
     var config = (Map<?, ?>) s.decode(lesson.get().getConfig());
     var prerequisites = (List<?>) config.get("prerequisites");
-    if (prerequisites != null)
-      for (Object id : prerequisites)
-        if (!completions.existsByUserIdAndLessonId(uid, (String) id)) return List.of();
+    if (prerequisites != null && !prerequisites.isEmpty()) {
+      var rows = completions.findAllByUserIdOrderByLessonIdAscStageAsc(uid);
+      var completion = new LessonCompletionSnapshot(s.catalog()::isCurrent);
+      rows.forEach(row -> completion.add(row.getLessonId(), row.getStage(), row.getCompletedAt()));
+      for (Object prerequisite : prerequisites) {
+        String id = (String) prerequisite;
+        boolean met = id.startsWith("linked-") ? completion.isComplete(id)
+            : rows.stream().anyMatch(row -> id.equals(row.getLessonId()));
+        if (!met) return List.of();
+      }
+    }
     return catalog.all();
   }
 
   @Transactional(readOnly = true)
   public PracticeExercisesResponse exercises(Authentication auth, UUID assignmentId) {
+    features.requireEnabled("practice");
     return new PracticeExercisesResponse(eligible(owner(auth), assignmentId).stream()
         .map(exercise -> new PracticeExerciseResponse(exercise.getId(), exercise.getVersion(), exercise.getLessonId(),
             exercise.getKcId(), exercise.getTitle(), exercise.getDescription(), exercise.getDifficulty(),
@@ -90,6 +102,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
    * </ol>
    */
   public PracticeRecommendationResponse recommend(Authentication auth, RecommendPracticeRequest request) {
+    features.requireEnabled("practice");
+    features.requireEnabled("adaptive");
     String uid = owner(auth);
     String context = s.encode(s.map("assignmentId", request.getAssignmentId()));
     String clientRequestId = request.getClientRequestId().toString();
@@ -198,6 +212,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
    */
   private PracticeRecommendationResponse saveRecommendation(String uid, String clientRequestId, String context,
       String id, PracticeRecommendationResponse response) {
+    features.requireEnabled("practice");
+    features.requireEnabled("adaptive");
     // Re-acquire lock before writing to prevent duplicate inserts under concurrency.
     accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
     var existing = recommendations.findByUserIdAndClientRequestId(uid, clientRequestId);
@@ -206,6 +222,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
         throw ApplicationException.resourceConflict("Mã yêu cầu đã được dùng trong ngữ cảnh khác.");
       return s.decode(existing.get().getResponseJson(), PracticeRecommendationResponse.class);
     }
+    Object assignmentId = ((Map<?, ?>) s.decode(context)).get("assignmentId");
+    if (assignmentId != null) s.learnerAssignment(uid, assignmentId.toString(), "bubble");
     recommendations.save(new AdaptiveRecommendation(id, uid, clientRequestId, context, s.encode(response), Instant.now()));
     return response;
   }

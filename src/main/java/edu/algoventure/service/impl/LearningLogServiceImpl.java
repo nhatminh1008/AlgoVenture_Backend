@@ -12,7 +12,6 @@ import edu.algoventure.dto.response.LearningObservationResponse;
 import edu.algoventure.dto.response.LearningObservationsResponse;
 import edu.algoventure.dto.response.LearningUploadResponse;
 import edu.algoventure.dto.response.ObservationSupportResponse;
-import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.enums.AttemptStatus;
 import edu.algoventure.enums.PracticeSource;
 import edu.algoventure.exception.ApplicationException;
@@ -22,7 +21,6 @@ import edu.algoventure.model.LearningAttemptId;
 import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AdaptiveRecommendationRepository;
-import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.BubbleChallengeRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.repository.LearningInteractionRepository;
@@ -31,8 +29,10 @@ import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.LearningLogService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.PracticeCatalogService;
+
 import java.time.Instant;
 import java.util.*;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -53,7 +53,6 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final CatalogService lessons;
 
     private final AccountRepository accounts;
-    private final AssignmentRepository assignments;
     private final AdaptiveRecommendationRepository recommendations;
     private final BubbleChallengeRepository challenges;
     private final LearningAttemptRepository attempts;
@@ -72,22 +71,13 @@ public class LearningLogServiceImpl implements LearningLogService {
         if (issued.isPresent()) {
             var challenge = issued.get();
             if (!uid.equals(challenge.getUserId())) throw new ResourceNotFoundException();
-            if (!challenge.getDifficulty().equals(v.getDifficulty().value()) || v.getActivity() != null
-                    || !Objects.equals(challenge.getAssignmentId(), Objects.toString(v.getAssignmentId(), null))
-                    || !v.getInput().equals(s.decode(challenge.getInputJson())))
+            if (!challenge.getDifficulty().equals(v.getDifficulty().value()) || v.getActivity() != null || !Objects.equals(challenge.getAssignmentId(), Objects.toString(v.getAssignmentId(), null)) || !v.getInput().equals(s.decode(challenge.getInputJson())))
                 throw ApplicationException.validationFailed("Nhật ký Bubble Sort không khớp đề máy chủ đã cấp.");
         }
         if ((v.getSource() == PracticeSource.CLASSROOM) != (v.getAssignmentId() != null))
             throw ApplicationException.validationFailed("Nguồn bài chơi không khớp bài giao.");
         if ((v.getActivity() != null) != (v.getExerciseId() != null) || (v.getRecommendationId() != null && v.getExerciseId() == null))
             throw ApplicationException.validationFailed("Thông tin bài luyện bổ trợ chưa đầy đủ.");
-        int timeLimitMs = 300000;
-        if (v.getAssignmentId() != null && v.getActivity() == null) {
-            var item = s.learnerAssignment(uid, v.getAssignmentId().toString(), "bubble");
-            var config = item.getLessonConfigs().get("bubble");
-            if (config != null && config.get("timeLimitSeconds") instanceof Number seconds)
-                timeLimitMs = seconds.intValue() * 1000;
-        }
         String metadata = s.encode(new BubbleAttemptMetadata(v));
         var previous = attempts.findById(new LearningAttemptId(uid, aid));
         if (previous.isPresent() && !previous.get().getMetadata().equals(metadata))
@@ -97,22 +87,22 @@ public class LearningLogServiceImpl implements LearningLogService {
             if (!exercise.getInput().equals(v.getInput()) || !exercise.getDifficulty().equals(v.getDifficulty().value()))
                 throw ApplicationException.validationFailed("Cấu hình không khớp bài luyện.");
             if (v.getRecommendationId() != null) {
-                var record = recommendations.findByIdAndUserId(v.getRecommendationId().toString(), uid)
-                    .orElseThrow(ResourceNotFoundException::new);
+                var record = recommendations.findByIdAndUserId(v.getRecommendationId().toString(), uid).orElseThrow(ResourceNotFoundException::new);
                 var response = (Map<?, ?>) s.decode(record.getResponseJson());
                 var context = (Map<?, ?>) s.decode(record.getContextJson());
-                if (!"ready".equals(response.get("status")) || !v.getExerciseId().equals(response.get("exerciseId"))
-                        || !Objects.equals(Objects.toString(v.getAssignmentId(), null), context.get("assignmentId")))
+                if (!"ready".equals(response.get("status")) || !v.getExerciseId().equals(response.get("exerciseId")) || !Objects.equals(Objects.toString(v.getAssignmentId(), null), context.get("assignmentId")))
                     throw ApplicationException.validationFailed("Bài luyện không khớp đề xuất.");
             }
         }
-        if (previous.isEmpty() && v.getAssignmentId() != null) {
-            var assignment = assignments.findActiveForLearner(v.getAssignmentId().toString(), uid, AssignmentStatus.ACTIVE);
-            if (assignment.isEmpty() || !((List<?>) s.decode(assignment.get().getLessonIds())).contains("bubble"))
-                throw new ResourceNotFoundException();
+        var old = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid).stream().map(LearningInteraction::getRawEvent).toList();
+        boolean addsEvents = previous.isEmpty() || v.getEvents().size() > old.size();
+        int timeLimitMs = 300000;
+        if (v.getAssignmentId() != null) {
+            var item = s.learnerAssignment(uid, v.getAssignmentId().toString(), "bubble", addsEvents);
+            var config = v.getActivity() == null ? item.getLessonConfigs().get("bubble") : null;
+            if (config != null && config.get("timeLimitSeconds") instanceof Number seconds)
+                timeLimitMs = seconds.intValue() * 1000;
         }
-        var old = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid).stream()
-            .map(LearningInteraction::getRawEvent).toList();
         for (int i = 0; i < Math.min(old.size(), v.getEvents().size()); i++)
             if (!old.get(i).equals(s.encode(v.getEvents().get(i))))
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");
@@ -134,8 +124,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                     throw ApplicationException.validationFailed("Trạng thái trước thao tác không khớp engine Bubble Sort.");
                 int comparisons = trace.comparisons();
                 boolean correct = trace.move(e.getItemId(), e.getTargetIndex());
-                evaluation.putAll(s.map("kcId", KC, "correct", correct, "opportunity", opportunity, "firstResponse", first,
-                        "before", before, "after", trace.snapshot(), "automaticComparisons", trace.comparisons() - comparisons - (correct ? 1 : 0)));
+                evaluation.putAll(s.map("kcId", KC, "correct", correct, "opportunity", opportunity, "firstResponse", first, "before", before, "after", trace.snapshot(), "automaticComparisons", trace.comparisons() - comparisons - (correct ? 1 : 0)));
                 first = false;
                 if (correct) {
                     opportunity++;
@@ -151,7 +140,8 @@ public class LearningLogServiceImpl implements LearningLogService {
                         paused = true;
                     }
                     case "resume" -> {
-                        if (!paused || e.getReason() != null) throw ApplicationException.validationFailed("Tiếp tục không hợp lệ.");
+                        if (!paused || e.getReason() != null)
+                            throw ApplicationException.validationFailed("Tiếp tục không hợp lệ.");
                         paused = false;
                     }
                     case "completed" -> {
@@ -174,13 +164,12 @@ public class LearningLogServiceImpl implements LearningLogService {
             }
             evaluations.add(evaluation);
         }
-        var attempt = previous.orElseGet(() ->
-            attempts.saveAndFlush(new LearningAttempt(uid, aid, "bubble", metadata, v.getStartedAt())));
+        var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, "bubble", metadata, v.getStartedAt())));
         for (int i = old.size(); i < v.getEvents().size(); i++) {
             var e = v.getEvents().get(i);
             interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), Instant.now()));
         }
-        if (v.getEvents().size() >= old.size()) attempt.acknowledge(status, v.getEvents().size());
+        if (addsEvents) attempt.acknowledge(status, v.getEvents().size());
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus());
     }
 
@@ -189,8 +178,7 @@ public class LearningLogServiceImpl implements LearningLogService {
             throw new ResourceNotFoundException();
         if ((upload.getSource() == PracticeSource.CLASSROOM) != (upload.getAssignmentId() != null))
             throw ApplicationException.validationFailed("Nguồn bài chơi không khớp bài giao.");
-        if ((upload.getActivity() != null) != (upload.getExerciseId() != null)
-                || (upload.getRecommendationId() != null && upload.getExerciseId() == null))
+        if ((upload.getActivity() != null) != (upload.getExerciseId() != null) || (upload.getRecommendationId() != null && upload.getExerciseId() == null))
             throw ApplicationException.validationFailed("Thông tin bài luyện bổ trợ chưa đầy đủ.");
 
         String uid = owner(auth), aid = id.toString();
@@ -198,9 +186,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         if (challenges.existsById(aid))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng cho Bubble Sort.");
         var previous = attempts.findById(new LearningAttemptId(uid, aid));
-        var metadataValues = s.map("schemaVersion", upload.getSchemaVersion(), "engineVersion", upload.getEngineVersion(),
-                "lessonId", upload.getLessonId(), "mode", upload.getMode(), "source", upload.getSource(), "assignmentId", upload.getAssignmentId(),
-                "difficulty", upload.getDifficulty(), "stage", upload.getStage(), "startedAt", upload.getStartedAt());
+        var metadataValues = s.map("schemaVersion", upload.getSchemaVersion(), "engineVersion", upload.getEngineVersion(), "lessonId", upload.getLessonId(), "mode", upload.getMode(), "source", upload.getSource(), "assignmentId", upload.getAssignmentId(), "difficulty", upload.getDifficulty(), "stage", upload.getStage(), "startedAt", upload.getStartedAt());
         if (upload.getActivity() != null) metadataValues.put("activity", upload.getActivity());
         if (upload.getExerciseId() != null) metadataValues.put("exerciseId", upload.getExerciseId());
         if (upload.getRecommendationId() != null) metadataValues.put("recommendationId", upload.getRecommendationId());
@@ -209,29 +195,21 @@ public class LearningLogServiceImpl implements LearningLogService {
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng với cấu hình khác.");
         if (previous.isEmpty() && upload.getExerciseId() != null) {
             var exercise = catalog.get(upload.getExerciseId());
-            if (!exercise.getLessonId().equals(upload.getLessonId())
-                    || !exercise.getDifficulty().equals(upload.getDifficulty().value()))
+            if (!exercise.getLessonId().equals(upload.getLessonId()) || !exercise.getDifficulty().equals(upload.getDifficulty().value()))
                 throw ApplicationException.validationFailed("Cấu hình không khớp bài luyện.");
             if (upload.getRecommendationId() != null) {
-                var record = recommendations.findByIdAndUserId(upload.getRecommendationId().toString(), uid)
-                    .orElseThrow(ResourceNotFoundException::new);
+                var record = recommendations.findByIdAndUserId(upload.getRecommendationId().toString(), uid).orElseThrow(ResourceNotFoundException::new);
                 var response = (Map<?, ?>) s.decode(record.getResponseJson());
                 var context = (Map<?, ?>) s.decode(record.getContextJson());
-                if (!"ready".equals(response.get("status"))
-                        || !upload.getExerciseId().equals(response.get("exerciseId"))
-                        || !Objects.equals(Objects.toString(upload.getAssignmentId(), null), context.get("assignmentId")))
+                if (!"ready".equals(response.get("status")) || !upload.getExerciseId().equals(response.get("exerciseId")) || !Objects.equals(Objects.toString(upload.getAssignmentId(), null), context.get("assignmentId")))
                     throw ApplicationException.validationFailed("Bài luyện không khớp đề xuất.");
             }
         }
-        if (previous.isEmpty() && upload.getAssignmentId() != null) {
-            var assignment = assignments.findActiveForLearner(upload.getAssignmentId().toString(), uid, AssignmentStatus.ACTIVE);
-            if (assignment.isEmpty() || ((List<?>) s.decode(assignment.get().getLessonIds())).stream()
-                    .map(Object::toString).flatMap(lesson -> CatalogService.currentLessons(lesson).stream()).noneMatch(upload.getLessonId()::equals))
-                throw new ResourceNotFoundException();
+        var old = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid).stream().map(LearningInteraction::getRawEvent).toList();
+        boolean addsEvents = previous.isEmpty() || upload.getEvents().size() > old.size();
+        if (upload.getAssignmentId() != null) {
+            s.learnerAssignment(uid, upload.getAssignmentId().toString(), upload.getLessonId(), addsEvents);
         }
-
-        var old = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid).stream()
-            .map(LearningInteraction::getRawEvent).toList();
         var encoded = new ArrayList<String>();
         var ids = new HashSet<UUID>();
         AttemptStatus status = AttemptStatus.IN_PROGRESS;
@@ -242,14 +220,13 @@ public class LearningLogServiceImpl implements LearningLogService {
             if (event.getSequence() != index + 1 || !ids.add(event.getEventId()) || event.getElapsedMs() < elapsed || status != AttemptStatus.IN_PROGRESS)
                 throw ApplicationException.validationFailed("Chuỗi sự kiện không liên tục, bị trùng hoặc đã kết thúc.");
             elapsed = event.getElapsedMs();
-            if ("action".equals(event.getKind()) != (event.getAction() != null)
-                    || (event.getDetails() != null && (event.getAction() == null || event.getDetails().values().stream()
-                    .anyMatch(value -> !value.isValueNode() || (value.isTextual() && value.textValue().length() > 240)))))
+            if ("action".equals(event.getKind()) != (event.getAction() != null) || (event.getDetails() != null && (event.getAction() == null || event.getDetails().values().stream().anyMatch(value -> !value.isValueNode() || (value.isTextual() && value.textValue().length() > 240)))))
                 throw ApplicationException.validationFailed("Dữ liệu thao tác không hợp lệ.");
             switch (event.getKind()) {
                 case "pause", "resume" -> {
                     boolean nextPaused = event.getKind().equals("pause");
-                    if (nextPaused == paused) throw ApplicationException.validationFailed("Trạng thái tạm dừng không hợp lệ.");
+                    if (nextPaused == paused)
+                        throw ApplicationException.validationFailed("Trạng thái tạm dừng không hợp lệ.");
                     paused = nextPaused;
                 }
                 case "completed", "abandoned", "timed_out" -> status = AttemptStatus.fromValue(event.getKind());
@@ -261,26 +238,20 @@ public class LearningLogServiceImpl implements LearningLogService {
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");
             encoded.add(raw);
         }
-        var attempt = previous.orElseGet(() -> attempts.saveAndFlush(
-            new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
+        var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
         for (int i = old.size(); i < encoded.size(); i++) {
             var event = upload.getEvents().get(i);
-            interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(),
-                    event.getOccurredAt(), encoded.get(i), "{}", Instant.now()));
+            interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), "{}", Instant.now()));
         }
-        if (encoded.size() >= old.size()) attempt.acknowledge(status, encoded.size());
+        if (addsEvents) attempt.acknowledge(status, encoded.size());
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus());
     }
 
     @Transactional(readOnly = true)
     public LearningAttemptResponse read(String uid, UUID id) {
-        var attempt = attempts.findById(new LearningAttemptId(uid, id.toString()))
-            .orElseThrow(ResourceNotFoundException::new);
-        var events = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, id.toString()).stream()
-            .map(event -> new LearningEventResponse(s.decode(event.getRawEvent(), JsonNode.class),
-                s.decode(event.getEvaluation(), JsonNode.class), event.getReceivedAt().toString())).toList();
-        return new LearningAttemptResponse(id, s.decode(attempt.getMetadata(), JsonNode.class), attempt.getStatus(),
-            attempt.getEventCount(), attempt.getReceivedAt().toString(), attempt.getUpdatedAt().toString(), events);
+        var attempt = attempts.findById(new LearningAttemptId(uid, id.toString())).orElseThrow(ResourceNotFoundException::new);
+        var events = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, id.toString()).stream().map(event -> new LearningEventResponse(s.decode(event.getRawEvent(), JsonNode.class), s.decode(event.getEvaluation(), JsonNode.class), event.getReceivedAt().toString())).toList();
+        return new LearningAttemptResponse(id, s.decode(attempt.getMetadata(), JsonNode.class), attempt.getStatus(), attempt.getEventCount(), attempt.getReceivedAt().toString(), attempt.getUpdatedAt().toString(), events);
     }
 
     @Transactional(readOnly = true)
@@ -294,8 +265,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         var attempt = read(owner(auth), id);
         var metadata = attempt.getMetadata();
         if ("gameplay-v1".equals(metadata.path("engineVersion").asText())) {
-            return new LearningObservationsResponse(1, id, metadata, "not_available", null,
-                null, null, null, null, null, List.of(), null);
+            return new LearningObservationsResponse(1, id, metadata, "not_available", null, null, null, null, null, null, List.of(), null);
         }
 
         var observations = new ArrayList<LearningObservationResponse>();
@@ -309,18 +279,9 @@ public class LearningLogServiceImpl implements LearningLogService {
             boolean correctMove = evaluation.path("correct").asBoolean();
             if (correctMove) correct++;
             if (evaluation.path("firstResponse").asBoolean()) {
-                observations.add(new LearningObservationResponse(event.path("eventId").asText(),
-                    event.path("sequence").asInt(), event.path("occurredAt").asText(), row.getReceivedAt(),
-                    event.path("elapsedMs").asInt(), KC, correctMove ? 1 : 0, evaluation.path("opportunity").asInt()));
+                observations.add(new LearningObservationResponse(event.path("eventId").asText(), event.path("sequence").asInt(), event.path("occurredAt").asText(), row.getReceivedAt(), event.path("elapsedMs").asInt(), KC, correctMove ? 1 : 0, evaluation.path("opportunity").asInt()));
             }
         }
-        return new LearningObservationsResponse(1, id, metadata, "checkpoint_not_configured", null,
-            new KnowledgeComponentResponse(KC, "Thực hiện phép đổi chỗ kế tiếp hợp lệ trong Bubble Sort"),
-            new ObservationSupportResponse(true, true, true, false), decisions, correct, decisions - observations.size(),
-            observations, List.of(
-                "Only first responses per swap opportunity are model observations; retries stay in raw logs.",
-                "Automatic keeps, pass changes and completion are not learner answers.",
-                "This task does not measure an explicit keep/no-swap decision or unassisted mastery.",
-                "Semantic KC IDs require a verified mapping/training pipeline before simpleKT inference."));
+        return new LearningObservationsResponse(1, id, metadata, "checkpoint_not_configured", null, new KnowledgeComponentResponse(KC, "Thực hiện phép đổi chỗ kế tiếp hợp lệ trong Bubble Sort"), new ObservationSupportResponse(true, true, true, false), decisions, correct, decisions - observations.size(), observations, List.of("Only first responses per swap opportunity are model observations; retries stay in raw logs.", "Automatic keeps, pass changes and completion are not learner answers.", "This task does not measure an explicit keep/no-swap decision or unassisted mastery.", "Semantic KC IDs require a verified mapping/training pipeline before simpleKT inference."));
     }
 }

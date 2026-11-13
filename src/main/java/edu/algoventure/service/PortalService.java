@@ -33,6 +33,11 @@ public interface PortalService {
 
     ClassroomResponse ownedClass(String classId, String owner);
 
+    Classroom activeClassForWrite(String classId);
+    Classroom activeOwnedClassForWrite(String classId, String owner);
+    Classroom ownedAssignmentClassForWrite(String assignmentId, String owner);
+    Classroom ownedQuizClassForWrite(String quizId, String owner);
+
     AssignmentResponse assignment(Assignment assignment);
 
     QuizResponse quiz(Quiz quiz);
@@ -44,4 +49,5 @@ public interface PortalService {
     StudentProgressResponse student(String enrollmentId, String uid, String cid, String name, String email);
 
     AssignmentResponse learnerAssignment(String uid, String id, String lesson);
+    AssignmentResponse learnerAssignment(String uid, String id, String lesson, boolean requireOpen);
 }

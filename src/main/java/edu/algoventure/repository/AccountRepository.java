@@ -16,6 +16,9 @@ import org.springframework.data.jpa.repository.Lock;
 public interface AccountRepository extends JpaRepository<Account, String> {
   Optional<Account> findByEmail(String email);
 
+  @Query("select account.id from Account account where account.email = :email")
+  Optional<String> findIdByEmail(String email);
+
   boolean existsByEmail(String email);
 
   List<Account> findAllByOrderByJoinedDesc();
@@ -28,6 +31,10 @@ public interface AccountRepository extends JpaRepository<Account, String> {
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select account from Account account where account.id = :id")
   Optional<Account> lockById(String id);
+
+  @Lock(LockModeType.PESSIMISTIC_READ)
+  @Query("select account from Account account where account.id = :id and account.role = :role and account.status = :status")
+  Optional<Account> lockByIdWithRoleAndStatus(String id, UserRole role, UserStatus status);
 
   @Query("select account from Account account join Enrollment enrollment on enrollment.userId = account.id where enrollment.classId = :classId order by account.name, account.id")
   List<Account> findClassMembers(String classId);

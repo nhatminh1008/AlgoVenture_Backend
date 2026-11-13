@@ -1,0 +1,287 @@
+package edu.algoventure;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.mail.internet.MimeMessage;
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+@SpringBootTest(properties = {
+    "spring.mail.host=127.0.0.1",
+    "spring.mail.properties[mail.smtp.auth]=false",
+    "spring.mail.properties[mail.smtp.starttls.enable]=false",
+    "spring.mail.properties[mail.smtp.starttls.required]=false",
+    "app.auth.password-reset.from=no-reply@example.test",
+    "app.auth.password-reset.public-url=http://127.0.0.1:5173/"
+})
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class PasswordResetIntegrationTest {
+  private static final String OLD_PASSWORD = "Learner@Test123";
+  private static final String NEW_PASSWORD = "ĐổiMậtKhẩu@Test123";
+  private static final String REQUEST = "/api/auth/password-reset-requests";
+  private static final String RESET = "/api/auth/password-resets";
+  private static final Pattern LINK = Pattern.compile(
+      "http://127[.]0[.]0[.]1:5173/#reset-token=([A-Za-z0-9_-]{43})");
+  private static final SmtpInbox SMTP = new SmtpInbox();
+
+  @Autowired MockMvc mvc;
+  @Autowired ObjectMapper json;
+  @Autowired JdbcTemplate jdbc;
+
+  @DynamicPropertySource
+  static void smtpPort(DynamicPropertyRegistry registry) {
+    registry.add("spring.mail.port", SMTP::port);
+  }
+
+  @AfterAll
+  static void closeInbox() throws Exception {
+    SMTP.close();
+  }
+
+  @Test
+  void resetUsesSmtpStoresOnlyHashAndRevokesOldSessionAndJwt() throws Exception {
+    var learner = register();
+    var session = (MockHttpSession) portalLogin(learner.email(), OLD_PASSWORD).andExpect(status().isOk())
+        .andReturn().getRequest().getSession(false);
+    mvc.perform(get("/api/auth/me").session(session)).andExpect(status().isOk());
+
+    var unknown = request("unknown-" + UUID.randomUUID() + "@example.test").andExpect(status().isAccepted())
+        .andReturn().getResponse();
+    var known = request(" " + learner.email().toUpperCase(java.util.Locale.ROOT) + " ")
+        .andExpect(status().isAccepted()).andReturn().getResponse();
+    assertEquals(unknown.getContentAsString(), known.getContentAsString());
+    assertEquals("no-store", known.getHeader("Cache-Control"));
+    String token = SMTP.receiveToken(learner.email());
+    String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+        .digest(token.getBytes(StandardCharsets.US_ASCII)));
+    assertEquals(hash, jdbc.queryForObject("SELECT token_hash FROM password_reset_tokens WHERE user_id=?",
+        String.class, learner.id()));
+    assertEquals(1800, jdbc.queryForObject(
+        "SELECT extract(epoch FROM expires_at - created_at)::int FROM password_reset_tokens WHERE user_id=?",
+        Integer.class, learner.id()));
+
+    reset(token, "é".repeat(37)).andExpect(status().isBadRequest());
+    reset(token, NEW_PASSWORD).andExpect(status().isNoContent());
+    reset(token, OLD_PASSWORD).andExpect(status().isBadRequest());
+    portalLogin(learner.email(), OLD_PASSWORD).andExpect(status().isUnauthorized());
+    portalLogin(learner.email(), NEW_PASSWORD).andExpect(status().isOk());
+    mvc.perform(get("/api/auth/me").session(session)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/game/me/state").header("Authorization", learner.token())).andExpect(status().isUnauthorized());
+    assertEquals(1, jdbc.queryForObject(
+        "SELECT count(*) FROM audit_events WHERE actor_id=? AND action='auth.password_reset'", Integer.class, learner.id()));
+  }
+
+  @Test
+  void replacementExpiryAndRateLimitUseTheSamePublicResponse() throws Exception {
+    var learner = register();
+    request(learner.email()).andExpect(status().isAccepted());
+    String first = SMTP.receiveToken(learner.email());
+    for (int i = 0; i < 4; i++) {
+      request(learner.email()).andExpect(status().isAccepted());
+      SMTP.receiveToken(learner.email());
+    }
+    reset(first, NEW_PASSWORD).andExpect(status().isBadRequest());
+    request(learner.email()).andExpect(status().isAccepted());
+    assertNull(SMTP.inbox.poll(350, TimeUnit.MILLISECONDS));
+    assertEquals(5, jdbc.queryForObject("SELECT count(*) FROM password_reset_tokens WHERE user_id=?", Integer.class, learner.id()));
+
+    var other = register();
+    request(other.email()).andExpect(status().isAccepted());
+    String expired = SMTP.receiveToken(other.email());
+    jdbc.update("UPDATE password_reset_tokens SET expires_at=now()-interval '1 second' WHERE user_id=?", other.id());
+    reset(expired, NEW_PASSWORD).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void smtpFailureIsOpaqueAndAnotherRequestCanSend() throws Exception {
+    var learner = register();
+    SMTP.reject.set(true);
+    try {
+      request(learner.email()).andExpect(status().isAccepted());
+      assertNotNull(SMTP.rejections.poll(5, TimeUnit.SECONDS));
+    } finally {
+      SMTP.reject.set(false);
+    }
+    request(learner.email()).andExpect(status().isAccepted());
+    reset(SMTP.receiveToken(learner.email()), NEW_PASSWORD).andExpect(status().isNoContent());
+  }
+
+  @Test
+  void resetNeedsCsrfAndOnlyOneConcurrentRequestCanConsumeTheToken() throws Exception {
+    var learner = register();
+    mvc.perform(post(REQUEST).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(Map.of("email", learner.email())))).andExpect(status().isForbidden());
+    request(learner.email()).andExpect(status().isAccepted());
+    String token = SMTP.receiveToken(learner.email());
+    mvc.perform(post(RESET).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(Map.of("token", token, "newPassword", NEW_PASSWORD))))
+        .andExpect(status().isForbidden());
+
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var start = new java.util.concurrent.CountDownLatch(1);
+      var attempts = List.of(executor.submit(() -> {
+        start.await();
+        return reset(token, NEW_PASSWORD).andReturn().getResponse().getStatus();
+      }), executor.submit(() -> {
+        start.await();
+        return reset(token, OLD_PASSWORD).andReturn().getResponse().getStatus();
+      }));
+      start.countDown();
+      assertEquals(List.of(204, 400), List.of(attempts.get(0).get(10, TimeUnit.SECONDS),
+          attempts.get(1).get(10, TimeUnit.SECONDS)).stream().sorted().toList());
+    }
+    assertEquals(1, jdbc.queryForObject("SELECT auth_version FROM app_users WHERE id=?", Integer.class, learner.id()));
+  }
+
+  @Test
+  void tokenIssuedBeforeAnAccountLockCannotBeUsedAfterReactivation() throws Exception {
+    var learner = register();
+    request(learner.email()).andExpect(status().isAccepted());
+    String token = SMTP.receiveToken(learner.email());
+    var admin = (MockHttpSession) portalLogin("admin@algoventure.edu", "Admin@Test123")
+        .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
+    for (String status : List.of("Suspended", "Active")) {
+      mvc.perform(put("/api/admin/users/{id}", learner.id()).session(admin).with(csrf())
+          .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+              Map.of("name", "Reset learner", "role", "learner", "status", status))))
+          .andExpect(status().isOk());
+    }
+    reset(token, NEW_PASSWORD).andExpect(status().isBadRequest());
+  }
+
+  private Learner register() throws Exception {
+    String email = "reset-" + UUID.randomUUID() + "@example.test";
+    JsonNode result = json.readTree(mvc.perform(post("/api/game/auth/register").contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(Map.of("email", email, "password", OLD_PASSWORD, "fullName", "Reset learner"))))
+        .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    return new Learner(email, result.path("userId").asText(), "Bearer " + result.path("token").asText());
+  }
+
+  private ResultActions portalLogin(String email, String password) throws Exception {
+    return mvc.perform(post("/api/auth/login").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(Map.of("email", email, "password", password))));
+  }
+
+  private ResultActions request(String email) throws Exception {
+    return mvc.perform(post(REQUEST).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(Map.of("email", email))));
+  }
+
+  private ResultActions reset(String token, String password) throws Exception {
+    return mvc.perform(post(RESET).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        .content(json.writeValueAsString(Map.of("token", token, "newPassword", password))));
+  }
+
+  private record Learner(String email, String id, String token) {}
+
+  private static final class SmtpInbox implements AutoCloseable {
+    final BlockingQueue<byte[]> inbox = new LinkedBlockingQueue<>();
+    final BlockingQueue<Boolean> rejections = new LinkedBlockingQueue<>();
+    final AtomicBoolean reject = new AtomicBoolean();
+    private final ServerSocket listener;
+    private final Thread server;
+
+    SmtpInbox() {
+      try {
+        listener = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
+      } catch (java.io.IOException e) {
+        throw new IllegalStateException("Could not start test SMTP server", e);
+      }
+      server = Thread.ofVirtual().start(() -> {
+        while (!listener.isClosed()) {
+          try (var socket = listener.accept()) {
+            socket.setSoTimeout(5000);
+            var input = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+            var output = socket.getOutputStream();
+            reply(output, "220 localhost SMTP test");
+            String line;
+            while ((line = input.readLine()) != null) {
+              if (line.equals("QUIT")) {
+                reply(output, "221 Closing");
+                break;
+              } else if (line.equals("DATA")) {
+                reply(output, "354 End with a dot");
+                var mail = new ByteArrayOutputStream();
+                while ((line = input.readLine()) != null && !line.equals(".")) {
+                  mail.writeBytes(((line.startsWith("..") ? line.substring(1) : line) + "\r\n")
+                      .getBytes(StandardCharsets.US_ASCII));
+                }
+                if (reject.get()) {
+                  reply(output, "550 Test delivery rejection");
+                  rejections.add(true);
+                } else {
+                  reply(output, "250 Accepted");
+                  inbox.add(mail.toByteArray());
+                }
+              } else {
+                reply(output, "250 OK");
+              }
+            }
+          } catch (java.io.IOException e) {
+            if (!listener.isClosed()) throw new IllegalStateException("Test SMTP connection failed", e);
+          }
+        }
+      });
+    }
+
+    int port() { return listener.getLocalPort(); }
+
+    String receiveToken(String email) throws Exception {
+      byte[] mail = inbox.poll(8, TimeUnit.SECONDS);
+      assertNotNull(mail, "Expected mail via loopback SMTP");
+      var message = new MimeMessage(jakarta.mail.Session.getInstance(new java.util.Properties()), new ByteArrayInputStream(mail));
+      assertEquals(email, message.getAllRecipients()[0].toString());
+      assertEquals("no-reply@example.test", message.getFrom()[0].toString());
+      var match = LINK.matcher(message.getContent().toString());
+      assertTrue(match.find(), "Expected a reset link with a URL-safe token");
+      return match.group(1);
+    }
+
+    private static void reply(OutputStream output, String line) throws java.io.IOException {
+      output.write((line + "\r\n").getBytes(StandardCharsets.US_ASCII));
+      output.flush();
+    }
+
+    @Override
+    public void close() throws Exception {
+      listener.close();
+      server.join(5000);
+    }
+  }
+}

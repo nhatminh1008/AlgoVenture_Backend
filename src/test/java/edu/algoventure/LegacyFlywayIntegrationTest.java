@@ -1,0 +1,199 @@
+package edu.algoventure;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import edu.algoventure.dto.response.LessonProgressResponse;
+import edu.algoventure.dto.response.PracticeHistoryEntryResponse;
+import edu.algoventure.service.GameService;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Supplier;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Import(PersistenceFixture.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class LegacyFlywayIntegrationTest {
+  private static final String LEARNER = "legacy-learner";
+  private static final String ASSIGNMENT = "legacy-mixed";
+  private static final List<String> CURRENT_LESSONS = List.of("stack-push", "stack-pop", "stack-peek",
+      "queue-enqueue", "queue-dequeue", "queue-peek", "tree-dfs", "tree-bfs", "bubble");
+
+  @Autowired DataSource dataSource;
+  @Autowired JdbcTemplate db;
+  @Autowired TransactionTemplate transactions;
+  @Autowired GameService game;
+
+  @Test
+  void upgradesPopulatedV8AndReconcilesV19WithoutChangingEvidenceOrScores() {
+    String schema = "legacy_" + UUID.randomUUID().toString().replace("-", "");
+    var zone = ZoneId.of("Asia/Ho_Chi_Minh");
+    var monday = LocalDate.now(zone).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        .atStartOfDay(zone).toOffsetDateTime();
+    var learner = UsernamePasswordAuthenticationToken.authenticated("legacy-learner@example.test", null, List.of());
+
+    try {
+      flyway(schema, "8").migrate();
+      var before = inSchema(schema, () -> {
+        var connection = DataSourceUtils.getConnection(dataSource);
+        try {
+          ScriptUtils.executeSqlScript(connection, new ClassPathResource("fixtures/legacy-v8.sql"));
+        } finally {
+          DataSourceUtils.releaseConnection(connection, dataSource);
+        }
+        db.update("UPDATE lesson_completions SET completed_at=? WHERE id='linked-2'", monday);
+        return history();
+      });
+
+      flyway(schema, "19").migrate();
+      var oldScore = inSchema(schema, () -> {
+        assertEquals(before, history());
+        assertEquals("completed", progress("linked-traversal").get("status"));
+        assertEquals(5, progress("linked-traversal").get("highest_stage"));
+        assertEquals(4, assignedLessons().size());
+        // Also exercise the upsert's insert path on a database missing a projection row.
+        db.update("DELETE FROM lesson_progress WHERE user_id=? AND lesson_id='linked-search'", LEARNER);
+        db.update("DELETE FROM assignment_progress WHERE assignment_id=? AND user_id=? AND lesson_id='bubble'",
+            ASSIGNMENT, LEARNER);
+        // Simulate a normalized row left behind when an assignment changed after V16.
+        db.update("INSERT INTO assignment_lessons(assignment_id,lesson_id,sort_order) VALUES ('legacy-bst','bst',1)");
+        return Map.of("all-time", game.leaderboard(learner, "all-time").getPlayer().getScore(),
+            "weekly", game.leaderboard(learner, "weekly").getPlayer().getScore());
+      });
+      assertEquals(Map.of("all-time", 600L, "weekly", 100L), oldScore);
+
+      var upgrade = flyway(schema, "20");
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      assertEquals("20", upgrade.info().current().getVersion().getVersion());
+      upgrade.validate();
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+
+      inSchema(schema, () -> {
+        assertEquals(before, history());
+        assertProgress("linked-list", 3, "completed", monday);
+        assertProgress("linked-traversal", 3, "in_progress", null);
+        assertProgress("linked-search", 0, "in_progress", null);
+        assertProgress("bubble", 1, "completed", OffsetDateTime.parse("2025-01-05T16:04:00Z"));
+        var state = game.state(learner);
+        assertEquals(List.of(1, 2, 3), state.getLinkedLevels().get("linked-list"));
+        assertEquals(List.of(1, 3), state.getLinkedLevels().get("linked-traversal"));
+        assertFalse(state.getCompleted().containsKey("linked-traversal"));
+        assertTrue(state.getCompleted().get("tree-dfs"));
+        assertTrue(state.getCompleted().get("tree-bfs"));
+        String finished = monday.toInstant().toString();
+        assertTrue(state.getLessonProgress().contains(
+            new LessonProgressResponse("linked-list", 3, "completed", finished, finished)));
+        assertEquals(List.of("2025-01-05", "2025-01-06"), state.getProfile().getPracticeDays());
+        assertEquals(List.of(
+            new PracticeHistoryEntryResponse("linked-list", "2025-01-05T17:01:00Z"),
+            new PracticeHistoryEntryResponse("tree-traversal", "2025-01-05T17:00:00Z"),
+            new PracticeHistoryEntryResponse("linked-list", "2025-01-05T16:05:00Z")), state.getProfile().getHistory());
+        oldScore.forEach((period, score) -> assertEquals(score.longValue(), game.leaderboard(learner, period).getPlayer().getScore()));
+
+        assertEquals(CURRENT_LESSONS, assignedLessons());
+        assertEquals("Closed", db.queryForObject("SELECT status FROM assignments WHERE id='legacy-bst'", String.class));
+        assertEquals(List.of("stack-push", "stack-pop", "stack-peek", "tree-dfs", "tree-bfs"),
+            db.queryForList("""
+                SELECT value FROM jsonb_array_elements_text(
+                  (SELECT config::jsonb -> 'prerequisites' FROM algorithms WHERE id='bubble'))
+                """, String.class));
+        assertEquals("Draft", db.queryForObject("SELECT status FROM algorithms WHERE id='stack-push'", String.class));
+        assertEquals("Draft", db.queryForObject("SELECT status FROM algorithms WHERE id='tree-dfs'", String.class));
+        assertEquals(45, db.queryForObject("""
+            SELECT (config_json::jsonb ->> 'timeLimit')::int FROM assignment_lessons
+            WHERE assignment_id=? AND lesson_id='bubble'
+            """, Integer.class, ASSIGNMENT));
+        var results = db.queryForList("""
+            SELECT assignment_id,user_id,lesson_id,completed_at FROM assignment_progress ORDER BY assignment_id,user_id,lesson_id
+            """);
+        assertEquals(List.of("bubble", "tree-bfs", "tree-dfs"),
+            results.stream().map(row -> row.get("lesson_id")).toList());
+        assertEquals(db.queryForList("""
+            SELECT assignment_id,user_id,lesson_id,completed_at FROM assignment_completions
+            WHERE assignment_id=? AND lesson_id IN ('bubble','tree-bfs','tree-dfs')
+            ORDER BY assignment_id,user_id,lesson_id
+            """, ASSIGNMENT), results);
+        assertEquals(87, db.queryForObject("SELECT score FROM quiz_attempts WHERE id='legacy-quiz-attempt'", Integer.class));
+        assertEquals(db.queryForList("SELECT * FROM learning_interactions"),
+            db.queryForList("SELECT * FROM game_events"));
+        assertEquals("bubble-run", db.queryForObject("""
+            SELECT challenge.id FROM game_attempts attempt JOIN game_challenges challenge
+              ON challenge.id=attempt.challenge_id AND challenge.user_id=attempt.user_id
+            WHERE attempt.user_id=? AND attempt.client_attempt_id='bubble-run' AND challenge.assignment_id=?
+            """, String.class, LEARNER, ASSIGNMENT));
+        return null;
+      });
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  private Flyway flyway(String schema, String target) {
+    var config = Flyway.configure().dataSource(dataSource).schemas(schema);
+    if (target != null) config.target(target);
+    return config.load();
+  }
+
+  private <T> T inSchema(String schema, Supplier<T> readOrWrite) {
+    return transactions.execute(transaction -> {
+      db.execute("SET LOCAL search_path TO " + schema);
+      return readOrWrite.get();
+    });
+  }
+
+  private List<String> assignedLessons() {
+    return db.queryForList("SELECT lesson_id FROM assignment_lessons WHERE assignment_id=? ORDER BY sort_order",
+        String.class, ASSIGNMENT);
+  }
+
+  private Map<String, Object> progress(String lessonId) {
+    return db.queryForMap("""
+        SELECT highest_stage,status,first_completed_at,last_completed_at FROM lesson_progress
+        WHERE user_id=? AND lesson_id=?
+        """, LEARNER, lessonId);
+  }
+
+  private void assertProgress(String lessonId, int highestStage, String status, OffsetDateTime completedAt) {
+    var row = progress(lessonId);
+    assertEquals(highestStage, row.get("highest_stage"));
+    assertEquals(status, row.get("status"));
+    var timestamp = completedAt == null ? null : java.sql.Timestamp.from(completedAt.toInstant());
+    assertEquals(timestamp, row.get("first_completed_at"));
+    assertEquals(timestamp, row.get("last_completed_at"));
+  }
+
+  private List<List<Map<String, Object>>> history() {
+    return List.of(
+        db.queryForList("SELECT * FROM lesson_completions ORDER BY user_id,lesson_id,stage"),
+        db.queryForList("SELECT * FROM practice_events ORDER BY user_id,client_id"),
+        db.queryForList("SELECT * FROM quiz_attempts ORDER BY id"),
+        db.queryForList("SELECT * FROM enrollments ORDER BY id"),
+        db.queryForList("SELECT * FROM learning_attempts ORDER BY user_id,client_attempt_id"),
+        db.queryForList("SELECT * FROM learning_interactions ORDER BY user_id,client_attempt_id,sequence_no"),
+        db.queryForList("SELECT * FROM bubble_challenges ORDER BY id"),
+        db.queryForList("""
+            SELECT * FROM assignment_completions WHERE lesson_id IN ('stack','queue','tree-traversal','bst','bubble')
+            ORDER BY assignment_id,user_id,lesson_id
+            """));
+  }
+}

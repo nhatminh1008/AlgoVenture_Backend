@@ -24,8 +24,31 @@ public class AssignmentServiceImpl implements AssignmentService {
   private final PortalService portal;
   private final AuditService auditService;
 
+  @Override
+  public void close(String owner, String assignmentId) {
+    var classroom = portal.ownedAssignmentClassForWrite(assignmentId, owner);
+    var assignment = assignments.findByIdAndClassId(assignmentId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
+    if (classroom.getArchivedAt() != null || assignment.getArchivedAt() != null)
+      throw ApplicationException.resourceConflict("Lớp hoặc bài giao đã lưu trữ.");
+    if (assignment.getStatus() == AssignmentStatus.CLOSED) return;
+    if (assignment.getStatus() != AssignmentStatus.ACTIVE) {
+      throw ApplicationException.resourceConflict("Chỉ có thể đóng bài đã giao.");
+    }
+    assignment.close();
+    auditService.log(owner, "assignment.close");
+  }
+
+  @Override
+  public void archive(String owner, String assignmentId) {
+    var classroom = portal.ownedAssignmentClassForWrite(assignmentId, owner);
+    var assignment = assignments.findByIdAndClassId(assignmentId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
+    if (assignment.getArchivedAt() != null) return;
+    assignment.archive(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC));
+    auditService.log(owner, "assignment.archive");
+  }
+
   public AssignmentResponse save(String owner, String assignmentId, SaveAssignmentRequest request) {
-    var classroom = portal.ownedClass(request.getClassId(), owner);
+    var classroom = portal.activeOwnedClassForWrite(request.getClassId(), owner);
     Set<String> lessons = portal.catalog().lessons(classroom.getTopicId());
     if (new HashSet<>(request.getLessonIds()).size() != request.getLessonIds().size() || !lessons.containsAll(request.getLessonIds()))
       throw ApplicationException.validationFailed("Bài học phải thuộc chủ đề của lớp và không trùng nhau.");
@@ -38,6 +61,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     if (request.getStatus() == AssignmentStatus.CLOSED) throw ApplicationException.validationFailed("Chỉ có thể lưu bản nháp hoặc giao bài.");
     if (assignmentId != null) {
       var entity = assignments.findByIdAndClassId(assignmentId, request.getClassId()).orElseThrow(ResourceNotFoundException::new);
+      if (entity.getArchivedAt() != null) throw ApplicationException.resourceConflict("Bài giao đã lưu trữ.");
       if (entity.getStatus() != AssignmentStatus.DRAFT) throw ApplicationException.validationFailed("Chỉ có thể sửa bản nháp.");
       entity.update(request.getTitle().trim(), request.getDescription(), request.getStatus(), request.getDue(),
           portal.encode(request.getLessonIds()), portal.encode(configs));

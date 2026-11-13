@@ -29,8 +29,11 @@ public interface InstructorService {
     PracticeReportResponse practice(Authentication authentication, String classId);
     ClassroomResponse createClass(Authentication authentication, SaveClassroomRequest classroom);
     ClassroomResponse updateClass(Authentication authentication, String classId, SaveClassroomRequest classroom);
+    void archiveClass(Authentication authentication, String classId);
     AssignmentResponse createAssignment(Authentication authentication, SaveAssignmentRequest assignment);
     AssignmentResponse updateAssignment(Authentication authentication, String assignmentId, SaveAssignmentRequest assignment);
+    void closeAssignment(Authentication authentication, String assignmentId);
+    void archiveAssignment(Authentication authentication, String assignmentId);
     QuizResponse createQuiz(Authentication authentication, SaveQuizRequest quiz);
     QuizResponse updateQuiz(Authentication authentication, String quizId, SaveQuizRequest quiz);
     void deleteQuiz(Authentication authentication, String quizId);

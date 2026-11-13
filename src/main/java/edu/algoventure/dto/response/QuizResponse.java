@@ -1,6 +1,7 @@
 package edu.algoventure.dto.response;
 
 import java.util.List;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Value;
 
 @Value
@@ -15,4 +16,6 @@ public class QuizResponse {
   String createdAt;
   String updatedAt;
   List<String> materialIds;
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  String archivedAt;
 }

@@ -16,7 +16,9 @@ import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.PortalService;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.Objects;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,10 +46,19 @@ public class GameStateServiceImpl implements GameStateService {
         users.byId(uid).joined(), history, dates);
     var completion = new LessonCompletionSnapshot(portal.catalog()::isCurrent);
     lessonCompletions.findAllByUserIdOrderByLessonIdAscStageAsc(uid)
-        .forEach(row -> completion.add(row.getLessonId(), row.getStage()));
-    var progressRows = lessonProgress.findAllByUserIdOrderByLessonId(uid).stream().map(row ->
-        new LessonProgressResponse(row.getLessonId(), row.getHighestStage(), row.getStatus(),
-            Objects.toString(row.getFirstCompletedAt(), null), Objects.toString(row.getLastCompletedAt(), null))).toList();
-    return new GameStateResponse(profile, completion.completed(), completion.linkedLevels(), progressRows, null, null);
+        .forEach(row -> completion.add(row.getLessonId(), row.getStage(), row.getCompletedAt()));
+    var otherProgress = lessonProgress.findAllByUserIdOrderByLessonId(uid).stream()
+        .filter(row -> !row.getLessonId().startsWith("linked-"))
+        .map(row -> new LessonProgressResponse(row.getLessonId(), row.getHighestStage(), row.getStatus(),
+            Objects.toString(row.getFirstCompletedAt(), null), Objects.toString(row.getLastCompletedAt(), null)));
+    var linkedLevels = completion.linkedLevels();
+    var linkedProgress = linkedLevels.keySet().stream().map(lessonId -> {
+      var progress = completion.linkedProgress(lessonId);
+      var completedAt = Objects.toString(progress.completedAt(), null);
+      return new LessonProgressResponse(lessonId, progress.highestStage(), progress.status(), completedAt, completedAt);
+    });
+    var progressRows = Stream.concat(otherProgress, linkedProgress)
+        .sorted(Comparator.comparing(LessonProgressResponse::getLessonId)).toList();
+    return new GameStateResponse(profile, completion.completed(), linkedLevels, progressRows, null, null);
   }
 }

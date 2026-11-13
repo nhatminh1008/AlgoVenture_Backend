@@ -11,6 +11,7 @@ import edu.algoventure.dto.response.ClassMemberResponse;
 import java.util.List;
 
 import edu.algoventure.dto.request.AssignInstructorRequest;
+import edu.algoventure.dto.request.SaveAdminClassroomRequest;
 import edu.algoventure.dto.request.CreateUserRequest;
 import edu.algoventure.dto.request.EnrollMemberRequest;
 import edu.algoventure.dto.request.UpdateAlgorithmRequest;
@@ -121,6 +122,24 @@ public class AdminController {
     @GetMapping("/classes")
     public ResponseEntity<List<ClassroomResponse>> getAllClasses() {
         return ResponseEntity.ok(adminService.classes());
+    }
+
+    @PostMapping("/classes")
+    public ResponseEntity<ClassroomResponse> createClass(Authentication authentication,
+            @Valid @RequestBody SaveAdminClassroomRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(adminService.createClass(authentication, request));
+    }
+
+    @PutMapping("/classes/{classId}")
+    public ResponseEntity<ClassroomResponse> updateClass(Authentication authentication, @PathVariable String classId,
+            @Valid @RequestBody SaveAdminClassroomRequest request) {
+        return ResponseEntity.ok(adminService.updateClass(authentication, classId, request));
+    }
+
+    @DeleteMapping("/classes/{classId}")
+    public ResponseEntity<Void> archiveClass(Authentication authentication, @PathVariable String classId) {
+        adminService.archiveClass(authentication, classId);
+        return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/classes/{classId}/instructor")

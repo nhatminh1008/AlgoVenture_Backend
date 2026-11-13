@@ -68,6 +68,18 @@ public class InstructorController {
         return ResponseEntity.ok(instructorService.updateClass(authentication, classId, classroom));
     }
 
+    @DeleteMapping("/classes/{classId}")
+    public ResponseEntity<Void> archiveClass(Authentication authentication, @PathVariable String classId) {
+        instructorService.archiveClass(authentication, classId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/assignments/{assignmentId}")
+    public ResponseEntity<Void> archiveAssignment(Authentication authentication, @PathVariable String assignmentId) {
+        instructorService.archiveAssignment(authentication, assignmentId);
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/assignments")
     public ResponseEntity<AssignmentResponse> createAssignment(Authentication authentication,
                                               @Valid @RequestBody SaveAssignmentRequest assignment) {
@@ -80,6 +92,12 @@ public class InstructorController {
                                               @PathVariable String assignmentId,
                                               @Valid @RequestBody SaveAssignmentRequest assignment) {
         return ResponseEntity.ok(instructorService.updateAssignment(authentication, assignmentId, assignment));
+    }
+
+    @PostMapping("/assignments/{assignmentId}/close")
+    public ResponseEntity<Void> closeAssignment(Authentication authentication, @PathVariable String assignmentId) {
+        instructorService.closeAssignment(authentication, assignmentId);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/quizzes")

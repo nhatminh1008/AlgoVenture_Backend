@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
 import edu.algoventure.exception.ResourceNotFoundException;
+import edu.algoventure.security.JwtTokenService;
 import edu.algoventure.service.AccountService;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
@@ -13,6 +14,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -38,7 +40,9 @@ public class ClassroomSecurity {
             });
             jwt.jwtAuthenticationConverter(converter);
         }))
-        .authorizeHttpRequests(auth -> auth.requestMatchers(org.springframework.http.HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login").permitAll().anyRequest().hasRole(UserRole.LEARNER.name()))
+        .authorizeHttpRequests(auth -> auth.requestMatchers(org.springframework.http.HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login").permitAll()
+            .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/game/features").permitAll()
+            .anyRequest().hasRole(UserRole.LEARNER.name()))
         .exceptionHandling(errors -> errors.authenticationEntryPoint((q,r,e) -> SecurityConfig.error(json, r,401,"Vui lòng đăng nhập để tiếp tục.")).accessDeniedHandler((q,r,e) -> SecurityConfig.error(json, r,403,"Bạn không có quyền truy cập.")))
         .addFilterBefore(new OncePerRequestFilter() {
           @Override protected void doFilterInternal(HttpServletRequest q,HttpServletResponse r,FilterChain chain) throws ServletException, IOException {
@@ -54,6 +58,14 @@ public class ClassroomSecurity {
               if (!UserRole.LEARNER.value().equals(account.role()) || !account.status().equals(UserStatus.ACTIVE.value())) {
                 SecurityContextHolder.clearContext();
                 SecurityConfig.error(json, r,403,"Tài khoản học viên không có quyền truy cập hoặc đã bị khóa.");
+                return;
+              }
+              if (!(auth instanceof JwtAuthenticationToken jwt)
+                  || !account.id().equals(jwt.getToken().getClaimAsString("userId"))
+                  || !Long.toString(account.getAuthVersion()).equals(
+                      jwt.getToken().getClaimAsString(JwtTokenService.AUTH_VERSION_CLAIM))) {
+                SecurityContextHolder.clearContext();
+                SecurityConfig.error(json, r, 401, "Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.");
                 return;
               }
             } catch (ResourceNotFoundException ex) {

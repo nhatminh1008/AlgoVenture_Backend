@@ -99,15 +99,49 @@ public class PortalServiceImpl implements PortalService {
   }
   @Override public ClassroomResponse classroom(Classroom value) {
     return new ClassroomResponse(value.getId(), value.getInviteCode(), value.getInstructorId(), value.getName(),
-        value.getDescription(), value.getTopicId(), value.getLevel().value(), value.getCreatedAt().toInstant().toString());
+        value.getDescription(), value.getTopicId(), value.getLevel().value(), value.getCreatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
   }
   @Override public ClassroomResponse ownedClass(String classId, String owner) {
     return classroom(classrooms.findByIdAndInstructorId(classId, owner).orElseThrow(ResourceNotFoundException::new));
   }
+  private static String archiveTime(java.time.OffsetDateTime value) {
+    return value == null ? null : value.toInstant().toString();
+  }
+
+  @Override
+  public Classroom activeClassForWrite(String classId) {
+    return requireActive(classrooms.lockForUse(classId).orElseThrow(ResourceNotFoundException::new));
+  }
+
+  @Override
+  public Classroom activeOwnedClassForWrite(String classId, String owner) {
+    return requireActive(requireOwner(classrooms.lockForUse(classId).orElseThrow(ResourceNotFoundException::new), owner));
+  }
+
+  @Override
+  public Classroom ownedAssignmentClassForWrite(String assignmentId, String owner) {
+    return requireOwner(classrooms.lockForAssignment(assignmentId).orElseThrow(ResourceNotFoundException::new), owner);
+  }
+
+  @Override
+  public Classroom ownedQuizClassForWrite(String quizId, String owner) {
+    return requireOwner(classrooms.lockForQuiz(quizId).orElseThrow(ResourceNotFoundException::new), owner);
+  }
+
+  private Classroom requireOwner(Classroom classroom, String owner) {
+    if (!owner.equals(classroom.getInstructorId())) throw new ResourceNotFoundException();
+    return classroom;
+  }
+
+  private Classroom requireActive(Classroom classroom) {
+    if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
+    return classroom;
+  }
+
   @Override public AssignmentResponse assignment(Assignment value) {
     return new AssignmentResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
         value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getLessonIds(), new TypeReference<>() {}),
-        decode(value.getLessonConfigs(), new TypeReference<>() {}));
+        decode(value.getLessonConfigs(), new TypeReference<>() {}), archiveTime(value.getArchivedAt()));
   }
   @Override
   public QuizResponse quiz(Quiz value) {
@@ -127,7 +161,7 @@ public class PortalServiceImpl implements PortalService {
   private QuizResponse quiz(Quiz value, List<String> materialIds) {
     return new QuizResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
         value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getQuestions(), new TypeReference<>() {}),
-        value.getCreatedAt().toInstant().toString(), value.getUpdatedAt().toInstant().toString(), materialIds);
+        value.getCreatedAt().toInstant().toString(), value.getUpdatedAt().toInstant().toString(), materialIds, archiveTime(value.getArchivedAt()));
   }
 
   @Override
@@ -139,20 +173,20 @@ public class PortalServiceImpl implements PortalService {
     var enrolled = enrollments.findAllByClassIdIn(classIds);
     var userIds = enrolled.stream().map(Enrollment::getUserId).distinct().toList();
     var accountById = accounts.findAllById(userIds).stream().collect(Collectors.toMap(Account::getId, account -> account));
-    var activeByClass = assigned.stream().filter(assignment -> assignment.getStatus() == AssignmentStatus.ACTIVE)
+    var gradedByClass = assigned.stream().filter(assignment -> assignment.getStatus() != AssignmentStatus.DRAFT)
         .collect(Collectors.groupingBy(Assignment::getClassId));
     var scores = quizAttempts.findBestScores(classIds, userIds).stream()
         .collect(Collectors.groupingBy(score -> new StudentClass(score.getUserId(), score.getClassId()),
             Collectors.mapping(QuizAttemptRepository.BestScore::getScore, Collectors.toList())));
-    var activeIds = activeByClass.values().stream().flatMap(List::stream).map(Assignment::getId).toList();
-    var completions = assignmentCompletions.findAllByAssignmentIdInAndUserIdIn(activeIds, userIds).stream()
+    var gradedIds = gradedByClass.values().stream().flatMap(List::stream).map(Assignment::getId).toList();
+    var completions = assignmentCompletions.findAllByAssignmentIdInAndUserIdIn(gradedIds, userIds).stream()
         .collect(Collectors.groupingBy(AssignmentCompletion::getUserId));
     var students = enrolled.stream().sorted(Comparator.comparing(row -> accountById.get(row.getUserId()).getName()))
         .map(row -> {
           var account = accountById.get(row.getUserId());
           return studentResponse(row.getId(), row.getClassId(), account.getName(), account.getEmail(),
               scores.getOrDefault(new StudentClass(row.getUserId(), row.getClassId()), List.of()),
-              activeByClass.getOrDefault(row.getClassId(), List.of()), completions.getOrDefault(row.getUserId(), List.of()));
+              gradedByClass.getOrDefault(row.getClassId(), List.of()), completions.getOrDefault(row.getUserId(), List.of()));
         }).toList();
     return new InstructorStateResponse(owned.stream().map(this::classroom).toList(),
         assigned.stream().map(this::assignment).toList(), quizResponses(quizzes.findAllByClassIdInOrderByCreatedAt(classIds)), students);
@@ -166,7 +200,7 @@ public class PortalServiceImpl implements PortalService {
 
   @Override
   public StudentProgressResponse student(String enrollmentId, String userId, String classId, String name, String email) {
-    var assigned = assignments.findAllByClassIdAndStatus(classId, AssignmentStatus.ACTIVE);
+    var assigned = assignments.findAllByClassIdAndStatusNot(classId, AssignmentStatus.DRAFT);
     var scores = quizAttempts.findBestScores(List.of(classId), List.of(userId)).stream()
         .map(QuizAttemptRepository.BestScore::getScore).toList();
     var completions = assignmentCompletions.findAllByAssignmentIdInAndUserId(
@@ -192,10 +226,22 @@ public class PortalServiceImpl implements PortalService {
   }
 
   @Override public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId) {
-    Assignment assignment = assignments.findById(assignmentId).orElseThrow(ResourceNotFoundException::new);
-    if (!enrollments.existsByClassIdAndUserId(assignment.getClassId(), userId) || assignment.getStatus() != AssignmentStatus.ACTIVE) throw new ResourceNotFoundException();
+    return learnerAssignment(userId, assignmentId, lessonId, true);
+  }
+
+  @Override public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId, boolean requireOpen) {
+    // All write paths acquire the classroom before its assignment or quiz.
+    Classroom classroom = classrooms.lockForAssignment(assignmentId, userId).orElseThrow(ResourceNotFoundException::new);
+    Assignment assignment = assignments.lockForSubmission(assignmentId, userId)
+        .filter(row -> row.getStatus() != AssignmentStatus.DRAFT).orElseThrow(ResourceNotFoundException::new);
     AssignmentResponse value = assignment(assignment);
-    if (!value.getLessonIds().contains(lessonId)) throw new ResourceNotFoundException();
+    if (value.getLessonIds().stream().flatMap(lesson -> CatalogService.currentLessons(lesson).stream()).noneMatch(lessonId::equals))
+      throw new ResourceNotFoundException();
+    if (!requireOpen) return value;
+    requireActive(classroom);
+    if (assignment.getArchivedAt() != null) throw ApplicationException.resourceConflict("Bài giao đã lưu trữ.");
+    if (assignment.getStatus() == AssignmentStatus.CLOSED)
+      throw ApplicationException.resourceConflict("Bài giao đã đóng.");
     String due = value.getDue();
     if (!due.isEmpty() && LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).isAfter(LocalDate.parse(due))) throw ApplicationException.validationFailed("Bài giao đã quá hạn.");
     return value;

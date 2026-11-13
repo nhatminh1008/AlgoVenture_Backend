@@ -1,0 +1,101 @@
+package edu.algoventure.integration;
+
+import edu.algoventure.config.PasswordResetProperties;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
+import java.net.URI;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.mail.MailException;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.util.StringUtils;
+
+@Component
+public class PasswordResetMail {
+  private static final Logger log = LoggerFactory.getLogger(PasswordResetMail.class);
+
+  private final JavaMailSender sender;
+  private final PasswordResetProperties properties;
+  private final TaskExecutor executor;
+
+  public PasswordResetMail(
+      ObjectProvider<JavaMailSender> sender,
+      PasswordResetProperties properties,
+      @Qualifier("passwordResetMailExecutor") TaskExecutor executor,
+      @Value("${spring.mail.host:}") String host) {
+    this.properties = properties;
+    this.executor = executor;
+    this.sender = StringUtils.hasText(host) ? sender.getObject() : null;
+    if (this.sender != null) {
+      if (!StringUtils.hasText(properties.from())) {
+        throw new IllegalArgumentException("MAIL_FROM is required when SMTP is enabled.");
+      }
+      validatePublicUrl(properties.publicUrl());
+      try {
+        new InternetAddress(properties.from(), true).validate();
+      } catch (AddressException e) {
+        throw new IllegalArgumentException("A valid MAIL_FROM is required when SMTP is enabled.");
+      }
+    }
+  }
+
+  public boolean enabled() {
+    return sender != null;
+  }
+
+  @TransactionalEventListener
+  public void afterCommit(Delivery event) {
+    try {
+      executor.execute(() -> send(event));
+    } catch (TaskRejectedException e) {
+      log.warn("Password reset mail queue is full.");
+    }
+  }
+
+  private void send(Delivery event) {
+    String base = properties.publicUrl().toASCIIString();
+    String link = base + (base.endsWith("/") ? "" : "/") + "#reset-token=" + event.token();
+    var message = new SimpleMailMessage();
+    message.setFrom(properties.from());
+    message.setTo(event.email());
+    message.setSubject("AlgoVenture - Đặt lại mật khẩu");
+    message.setText("""
+        Mở liên kết sau để đặt lại mật khẩu AlgoVenture:
+        %s
+
+        Liên kết có hiệu lực trong %d phút và chỉ sử dụng được một lần.
+        Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này.
+        """.formatted(link, properties.ttl().toMinutes()));
+    try {
+      sender.send(message);
+    } catch (MailException e) {
+      // The mail exception can contain the destination or message body.
+      log.warn("Password reset email could not be delivered.");
+    }
+  }
+
+  private static void validatePublicUrl(URI url) {
+    if (url != null && url.getHost() != null && url.getUserInfo() == null
+        && url.getRawQuery() == null && url.getRawFragment() == null
+        && ("https".equalsIgnoreCase(url.getScheme()) || "http".equalsIgnoreCase(url.getScheme())
+            && Set.of("localhost", "127.0.0.1", "[::1]").contains(url.getHost().toLowerCase(java.util.Locale.ROOT)))) {
+      return;
+    }
+    throw new IllegalArgumentException("PUBLIC_WEB_URL must be an HTTPS URL or a local HTTP URL without a query or fragment.");
+  }
+
+  public record Delivery(String email, String token) {
+    @Override public String toString() {
+      return "Password reset delivery";
+    }
+  }
+}

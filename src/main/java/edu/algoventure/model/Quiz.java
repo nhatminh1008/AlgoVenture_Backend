@@ -20,10 +20,21 @@ public class Quiz {
   @Column(nullable = false, columnDefinition = "TEXT") private String questions;
   @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
   @Column(name = "updated_at", nullable = false) private OffsetDateTime updatedAt;
+  @Column(name = "archived_at")
+  private java.time.OffsetDateTime archivedAt;
+
+  public void archive(java.time.OffsetDateTime at) {
+    archivedAt = at;
+  }
+
   protected Quiz() {}
   public Quiz(String id, String classId, String title, String description, QuizStatus status, LocalDate due, String questions) {
     this.id=id; this.classId=classId; this.title=title; this.description=description; this.status=status; this.due=due; this.questions=questions;
   }
+  public void close() {
+    status = QuizStatus.CLOSED;
+  }
+
   public void update(String title, String description, QuizStatus status, LocalDate due, String questions) { this.title=title; this.description=description; this.status=status; this.due=due; this.questions=questions; }
   @PrePersist void insertTimes() { var now=OffsetDateTime.now(java.time.ZoneOffset.UTC); if(createdAt==null) createdAt=now; if(updatedAt==null) updatedAt=now; }
   @PreUpdate void updateTime() { updatedAt=OffsetDateTime.now(java.time.ZoneOffset.UTC); }

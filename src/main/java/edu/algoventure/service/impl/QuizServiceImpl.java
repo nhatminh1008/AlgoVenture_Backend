@@ -31,6 +31,8 @@ public class QuizServiceImpl implements QuizService {
     private final AuditService auditService;
 
     public void validate(SaveQuizRequest request) {
+        if (request.getStatus() == QuizStatus.CLOSED)
+            throw ApplicationException.validationFailed("Hãy dùng thao tác đóng bài đã công bố.");
         if (request.getStatus() == QuizStatus.PUBLISHED && request.getQuestions().isEmpty())
             throw ApplicationException.validationFailed("Thêm ít nhất một câu hỏi.");
         Set<String> ids = new HashSet<>();
@@ -55,10 +57,11 @@ public class QuizServiceImpl implements QuizService {
     }
 
     public QuizResponse save(String owner, String quizId, SaveQuizRequest request) {
-        portal.ownedClass(request.getClassId(), owner);
+        portal.activeOwnedClassForWrite(request.getClassId(), owner);
         validate(request);
         if (quizId != null) {
             var entity = quizzes.findByIdAndClassId(quizId, request.getClassId()).orElseThrow(ResourceNotFoundException::new);
+            if (entity.getArchivedAt() != null) throw ApplicationException.resourceConflict("Bài giao đã lưu trữ.");
             if (entity.getStatus() != QuizStatus.DRAFT) throw ApplicationException.validationFailed("Nội dung đã công bố được giữ nguyên.");
             entity.update(request.getTitle().trim(), request.getDescription(), request.getStatus(), request.getDue(), portal.encode(request.getQuestions()));
             quizzes.saveAndFlush(entity);
@@ -75,12 +78,35 @@ public class QuizServiceImpl implements QuizService {
         return portal.quiz(quizzes.findById(quizId).orElseThrow(ResourceNotFoundException::new));
     }
 
+    @Override
+    public void close(String owner, String quizId) {
+        var classroom = portal.ownedQuizClassForWrite(quizId, owner);
+        var quiz = quizzes.findByIdAndClassId(quizId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
+        if (classroom.getArchivedAt() != null || quiz.getArchivedAt() != null)
+            throw ApplicationException.resourceConflict("Lớp hoặc bài giao đã lưu trữ.");
+        if (quiz.getStatus() == QuizStatus.CLOSED) return;
+        if (quiz.getStatus() != QuizStatus.PUBLISHED)
+            throw ApplicationException.resourceConflict("Chỉ có thể đóng bài đã công bố.");
+        quiz.close();
+        auditService.log(owner, "quiz.close");
+    }
+
     public void remove(String owner, String quizId) {
-        String classId = quizzes.findById(quizId).map(quiz -> quiz.getClassId()).orElseThrow(ResourceNotFoundException::new);
-        portal.ownedClass(classId, owner);
-        var quiz = quizzes.findById(quizId).orElseThrow(ResourceNotFoundException::new);
-        if (quiz.getStatus() != QuizStatus.DRAFT) throw ApplicationException.validationFailed("Chỉ có thể xóa bản nháp.");
-        quizzes.delete(quiz);
-        auditService.log(owner, "quiz.delete");
+        archive(owner, quizId, true);
+    }
+
+    @Override
+    public void archive(String owner, String quizId) {
+        archive(owner, quizId, false);
+    }
+
+    private void archive(String owner, String quizId, boolean draftOnly) {
+        var classroom = portal.ownedQuizClassForWrite(quizId, owner);
+        var quiz = quizzes.findByIdAndClassId(quizId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
+        if (quiz.getArchivedAt() != null) return;
+        if (draftOnly && quiz.getStatus() != QuizStatus.DRAFT)
+            throw ApplicationException.validationFailed("Chỉ có thể xóa bản nháp.");
+        quiz.archive(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC));
+        auditService.log(owner, "quiz.archive");
     }
 }

@@ -11,6 +11,7 @@ import edu.algoventure.dto.response.ClassMemberResponse;
 import java.util.List;
 
 import edu.algoventure.dto.request.AssignInstructorRequest;
+import edu.algoventure.dto.request.SaveAdminClassroomRequest;
 import edu.algoventure.dto.request.CreateUserRequest;
 import edu.algoventure.dto.request.EnrollMemberRequest;
 import edu.algoventure.dto.request.UpdateAlgorithmRequest;
@@ -38,6 +39,9 @@ public interface AdminService {
     AdminAnalyticsResponse analytics();
     AdminExportResponse export();
     List<ClassroomResponse> classes();
+    ClassroomResponse createClass(Authentication a, SaveAdminClassroomRequest request);
+    ClassroomResponse updateClass(Authentication a, String classId, SaveAdminClassroomRequest request);
+    void archiveClass(Authentication a, String classId);
     List<ClassroomResponse> assignInstructor(Authentication a, String id, AssignInstructorRequest v);
     List<ClassMemberResponse> enroll(Authentication a, String id, EnrollMemberRequest v);
     List<ClassMemberResponse> members(String id);

@@ -17,6 +17,7 @@ public interface LessonCompletionRepository extends JpaRepository<LessonCompleti
                else min(completion.completedAt) end as completedAt
       from LessonCompletion completion
       where completion.userId in :userIds
+        and (completion.lessonId not like 'linked-%' or completion.stage in (1, 2, 3))
       group by completion.userId, completion.lessonId
       having completion.lessonId not like 'linked-%' or count(distinct completion.stage) = 3
       """)

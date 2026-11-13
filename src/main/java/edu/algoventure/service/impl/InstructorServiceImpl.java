@@ -139,6 +139,18 @@ public class InstructorServiceImpl implements InstructorService {
 
 
 
+  @Override
+  public void archiveClass(Authentication authentication, String classId) {
+    classrooms.archive(owner(authentication), classId, false);
+  }
+
+  @Override
+  public void archiveAssignment(Authentication authentication, String assignmentId) {
+    String owner = owner(authentication);
+    if (assignmentRows.existsById(assignmentId)) assignments.archive(owner, assignmentId);
+    else quizzes.archive(owner, assignmentId);
+  }
+
   public AssignmentResponse createAssignment(Authentication a,   SaveAssignmentRequest v) {
     return assignments.save(owner(a), null, v);
   }
@@ -147,6 +159,13 @@ public class InstructorServiceImpl implements InstructorService {
   public AssignmentResponse updateAssignment(
       Authentication a,  String id,   SaveAssignmentRequest v) {
     return assignments.save(owner(a), id, v);
+  }
+
+  @Override
+  public void closeAssignment(Authentication authentication, String assignmentId) {
+    String owner = owner(authentication);
+    if (assignmentRows.existsById(assignmentId)) assignments.close(owner, assignmentId);
+    else quizzes.close(owner, assignmentId);
   }
 
 
@@ -200,7 +219,7 @@ public class InstructorServiceImpl implements InstructorService {
        String description)
       throws IOException {
     String owner = owner(a);
-    store.ownedClass(cid, owner);
+    store.activeOwnedClassForWrite(cid, owner);
     String filename = Objects.toString(file.getOriginalFilename(), "").replace('\\', '/');
     filename = filename.substring(filename.lastIndexOf('/') + 1);
     String extension = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
@@ -237,7 +256,7 @@ public class InstructorServiceImpl implements InstructorService {
 
   public void deleteMaterial(Authentication a,  String cid,  String id) {
     String owner = owner(a);
-    store.ownedClass(cid, owner);
+    store.activeOwnedClassForWrite(cid, owner);
     if (quizMaterials.existsByMaterialId(id)) throw ApplicationException.validationFailed("Tài liệu đang được sử dụng bởi bộ câu hỏi.");
     materials.delete(materials.findByIdAndClassId(id, cid).orElseThrow(ResourceNotFoundException::new));
     materials.flush();

@@ -21,6 +21,13 @@ public class Classroom {
   @Column(name = "invite_code", nullable = false, length = 8) private String inviteCode;
   @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
 
+  @Column(name = "archived_at")
+  private java.time.OffsetDateTime archivedAt;
+
+  public void archive(java.time.OffsetDateTime at) {
+    archivedAt = at;
+  }
+
   protected Classroom() {}
   public Classroom(String id, String instructorId, String name, String nameKey, String description,
       String topicId, ClassroomLevel level, String inviteCode) {

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -48,6 +49,12 @@ public class AccountServiceImpl implements AccountService {
 
   public AccountResponse byId(String id) {
     return accounts.findById(id).map(this::publicAccount).orElseThrow(ResourceNotFoundException::new);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public AccountResponse byIdForUpdate(String id) {
+    return accounts.lockById(id).map(this::publicAccount).orElseThrow(ResourceNotFoundException::new);
   }
 
   public String passwordHash(String id) {
@@ -90,7 +97,7 @@ public class AccountServiceImpl implements AccountService {
 
   public AccountResponse updatePersonal(
       String id, String email, String name, LocalDate dateOfBirth, String phone, String address) {
-    var account = accounts.findById(id).orElseThrow(ResourceNotFoundException::new);
+    var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
     String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
     accounts.findByEmail(normalizedEmail)
         .filter(other -> !other.getId().equals(id))
@@ -112,6 +119,7 @@ public class AccountServiceImpl implements AccountService {
         .name(account.getName())
         .role(account.getRole().value())
         .status(account.getStatus().value())
+        .authVersion(account.getAuthVersion())
         .joined(account.getJoined().toInstant().toString())
         .dateOfBirth(account.getDateOfBirth())
         .phone(account.getPhone())

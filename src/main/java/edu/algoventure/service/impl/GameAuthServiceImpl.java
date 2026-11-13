@@ -11,7 +11,7 @@ import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.GameAuthService;
 import edu.algoventure.service.PortalService;
-import java.nio.charset.StandardCharsets;
+import edu.algoventure.security.PasswordPolicy;
 import java.util.*;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -39,7 +39,7 @@ public class GameAuthServiceImpl implements GameAuthService {
 
 
   public GameTokenResponse register(RegisterLearnerRequest body) {
-    if(body.getPassword().getBytes(StandardCharsets.UTF_8).length>72) throw ApplicationException.validationFailed("Mật khẩu tối đa 72 byte UTF-8.");
+    PasswordPolicy.requireBcryptLength(body.getPassword());
     if (users.existsByEmail(body.getEmail().trim()))
       throw ApplicationException.resourceConflict("Email đã được sử dụng.");
     String id = store.id();

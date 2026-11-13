@@ -11,6 +11,7 @@ public interface AccountService {
   AccountResponse authenticate(String email, String password);
   AccountResponse byEmail(String email);
   AccountResponse byId(String id);
+  AccountResponse byIdForUpdate(String id);
   String passwordHash(String id);
   boolean existsByEmail(String email);
   List<AccountResponse> all();

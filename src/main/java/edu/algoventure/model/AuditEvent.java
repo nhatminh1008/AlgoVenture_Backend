@@ -21,15 +21,27 @@ public class AuditEvent {
   @Column(name = "action", nullable = false, length = 100)
   private String action;
 
+  @Column(name = "target_account_id", length = 36)
+  private String targetAccountId;
+
+  @Column(name = "changed_fields", length = 255)
+  private String changedFields;
+
   @Column(name = "created_at", nullable = false)
   private OffsetDateTime createdAt;
 
   protected AuditEvent() {}
 
   public AuditEvent(String id, String actorId, String action) {
+    this(id, actorId, action, null, null);
+  }
+
+  public AuditEvent(String id, String actorId, String action, String targetAccountId, String changedFields) {
     this.id = id;
     this.actorId = actorId;
     this.action = action;
+    this.targetAccountId = targetAccountId;
+    this.changedFields = changedFields;
   }
 
   @PrePersist

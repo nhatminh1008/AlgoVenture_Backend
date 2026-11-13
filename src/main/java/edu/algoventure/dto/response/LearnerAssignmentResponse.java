@@ -19,4 +19,6 @@ public class LearnerAssignmentResponse {
   Map<String, Map<String, Object>> lessonConfigs;
   @JsonInclude(JsonInclude.Include.NON_NULL)
   List<String> completedLessonIds;
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  String archivedAt;
 }

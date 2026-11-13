@@ -1,7 +1,7 @@
 CREATE TABLE app_users (
  id VARCHAR(36) PRIMARY KEY, email VARCHAR(254) NOT NULL UNIQUE, name VARCHAR(100) NOT NULL,
  password_hash VARCHAR(100) NOT NULL, role VARCHAR(20) NOT NULL CHECK (role IN ('admin','instructor','learner')),
- status VARCHAR(20) NOT NULL CHECK (status IN ('Active','Pending','Suspended')),
+ status VARCHAR(20) NOT NULL CHECK (status IN ('Active','Pending','Suspended','Deactive')),
  joined TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE classrooms (
