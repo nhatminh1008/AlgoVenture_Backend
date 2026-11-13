@@ -11,6 +11,7 @@ import edu.algoventure.dto.response.GameStateResponse;
 import edu.algoventure.dto.response.LeaderboardEntryResponse;
 import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.response.LessonRuleResponse;
+import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.enums.UserRole;
@@ -41,6 +42,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -81,8 +83,10 @@ public class GameServiceImpl implements GameService {
   public GameStateResponse state(Authentication auth) {
     var result = gameState.state(user(auth));
     var rules = algorithms.findCurrent(AlgorithmStatus.RETIRED).stream().map(algorithm -> {
-      return new LessonRuleResponse(algorithm.getId(), algorithm.getStatus() == AlgorithmStatus.PUBLISHED,
-          s.decode(algorithm.getConfig(), JsonNode.class).get("prerequisites"));
+      var required = new LinkedHashSet<>(LessonPrerequisites.requiredBefore(algorithm.getId()));
+      var configured = s.decode(algorithm.getConfig(), JsonNode.class).path("prerequisites");
+      if (configured.isArray()) configured.forEach(lesson -> required.add(lesson.asText()));
+      return new LessonRuleResponse(algorithm.getId(), algorithm.getStatus() == AlgorithmStatus.PUBLISHED, List.copyOf(required));
     }).toList();
     return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
         result.getLessonProgress(), rules, leaderboardEnabled());

@@ -124,6 +124,19 @@
     ]
   },
   {
+    "id": "matrix",
+    "name": "Matrix",
+    "label": "Ma trận",
+    "description": "Duyệt, chuyển vị và tìm đường trên lưới hai chiều.",
+    "lessons": [
+      ["matrix", "Duyệt theo hàng"],
+      ["matrix-transpose", "Chuyển vị ma trận"],
+      ["matrix-spiral", "Duyệt xoắn ốc"],
+      ["matrix-bfs", "BFS trên lưới"],
+      ["matrix-dfs", "DFS trên lưới"]
+    ]
+  },
+  {
     "id": "graphs",
     "name": "Graphs / Pathfinding",
     "label": "Đồ thị và đường đi",

@@ -56,6 +56,56 @@ class LearnerIntegrationTest {
   JsonNode getJson(String path, MockHttpSession session) throws Exception {
     return json.readTree(mvc.perform(get(path).session(session)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
   }
+  @Test void matrixAssignmentsFollowTheMapOrderAndUpdateInstructorProgress() throws Exception {
+    var ids = List.of("matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs");
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Matrix Classroom", "description", "", "topicId", "matrix", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    var assignment = postJson("/api/instructor/assignments", teacher,
+        Map.of("classId", classId, "title", "Matrix practice", "description", "", "status", "Active",
+            "due", "2099-12-01", "lessonIds", ids));
+    String assignmentId = assignment.path("id").asText();
+    String learnerEmail = "matrix-student@example.test";
+    String student = learner(learnerEmail);
+    String outsider = learner("matrix-outsider@example.test");
+    postJson("/api/learner/classes/join", student, Map.of("code", classroom.path("inviteCode").asText()));
+    String detailPath = "/api/learner/assignments/" + assignmentId;
+    assertEquals(json.valueToTree(ids), getJson(detailPath, student).path("lessonIds"));
+
+    String completePath = "/api/game/me/completions";
+    var first = Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", "matrix", "stage", 1, "assignmentId", assignmentId);
+    mvc.perform(post(completePath).header("Authorization", outsider).contentType("application/json")
+        .content(json.writeValueAsString(first))).andExpect(status().isNotFound());
+    mvc.perform(post(completePath).header("Authorization", student).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", "matrix-transpose",
+            "stage", 1, "assignmentId", assignmentId)))).andExpect(status().isBadRequest());
+
+    var state = getJson("/api/game/me/state", student);
+    var rules = state.path("lessonRules");
+    var rule = java.util.stream.StreamSupport.stream(rules.spliterator(), false)
+        .filter(value -> value.path("id").asText().equals("matrix-dfs")).findFirst().orElseThrow();
+    assertEquals(json.valueToTree(ids.subList(0, 4)), rule.path("prerequisites"));
+
+    postJson(completePath, student, first);
+    postJson(completePath, student, first);
+    assertEquals(1, getJson(detailPath, student).path("completedLessonIds").size());
+    for (String id : ids.subList(1, ids.size()))
+      postJson(completePath, student, Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", id,
+          "stage", 1, "assignmentId", assignmentId));
+
+    var completed = getJson(detailPath, student).path("completedLessonIds");
+    Set<String> completedIds = new HashSet<>();
+    completed.forEach(item -> completedIds.add(item.asText()));
+    assertEquals(Set.copyOf(ids), completedIds);
+    var instructor = getJson("/api/instructor/state", teacher);
+    var row = java.util.stream.StreamSupport.stream(instructor.path("students").spliterator(), false)
+        .filter(item -> item.path("email").asText().equals(learnerEmail)).findFirst().orElseThrow();
+    assertEquals(5, row.path("completedLessons").asInt());
+    assertEquals(5, row.path("assignedLessons").asInt());
+    assertEquals(100, row.path("progressPercent").asInt());
+  }
+
   @Test void classroomMembershipAndQuizStayIsolatedFromGameProgress() throws Exception {
     var teacher=login("instructor@algoventure.edu","Instructor@Test123");
     var classroom=postJson("/api/instructor/classes",teacher,Map.of("name","Connected Classroom","description","","topicId","sorting","level","basic"));

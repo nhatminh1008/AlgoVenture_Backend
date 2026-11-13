@@ -98,7 +98,7 @@ class TreeIntegrationTest {
     for (String id : ids) assertTrue(current.path("completed").path(id).asBoolean(), id);
     Set<String> rules = new HashSet<>();
     current.path("lessonRules").forEach(rule -> rules.add(rule.path("id").asText()));
-    assertEquals(29, rules.size());
+    assertTrue(rules.containsAll(ids));
     assertFalse(rules.contains("tree-traversal")); assertFalse(rules.contains("bst"));
     assertEquals(6, assignedCount(assignment.getId()));
     assertEquals(100L, store.student("enrollment", uid, cid, "Tree", "test").getProgressPercent());

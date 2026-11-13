@@ -6,6 +6,7 @@ public final class LessonPrerequisites {
   private static final List<List<String>> ROUTES = List.of(
       List.of("bubble", "selection", "insertion", "merge", "quick"),
       List.of("linear", "binary"),
+      List.of("matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs"),
       List.of("linked-list", "linked-traversal", "linked-search", "linked-insertion", "linked-deletion", "linked-reversal"),
       List.of("tree-basics", "tree-dfs", "tree-bfs", "bst-search", "bst-insert", "bst-delete"),
       List.of("graph-basics", "bfs", "dfs", "dijkstra"));
