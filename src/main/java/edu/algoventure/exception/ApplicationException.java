@@ -27,4 +27,7 @@ public class ApplicationException extends RuntimeException {
   public static ApplicationException accessDenied(String message) {
     return new ApplicationException(ApplicationError.ACCESS_DENIED, message);
   }
+  public static ApplicationException rateLimited(String message) {
+    return new ApplicationException(ApplicationError.RATE_LIMITED, message);
+  }
 }

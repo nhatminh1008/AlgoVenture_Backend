@@ -15,6 +15,7 @@ import jakarta.servlet.http.*;
 import java.io.IOException;
 
 import org.springframework.context.annotation.*;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.*;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -29,6 +30,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 @Configuration
 public class SecurityConfig {
+    private static final String[] PASSWORD_RESET_PATHS = {
+            "/api/auth/password-reset-requests", "/api/auth/password-resets",
+            "/api/auth/password-reset-otp-requests", "/api/auth/password-reset-otp-resends",
+            "/api/auth/password-reset-otp-verifications"
+    };
+
     @Bean
     public PasswordEncoder passwords() {
         return new BCryptPasswordEncoder(12);
@@ -52,8 +59,7 @@ public class SecurityConfig {
                         a ->
                                 a.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health")
                                         .permitAll()
-                                        .requestMatchers(org.springframework.http.HttpMethod.POST,
-                                                "/api/auth/password-reset-requests", "/api/auth/password-resets")
+                                        .requestMatchers(HttpMethod.POST, PASSWORD_RESET_PATHS)
                                         .permitAll()
                                         .requestMatchers(
                                                 "/swagger-ui.html",
@@ -96,8 +102,8 @@ public class SecurityConfig {
                                     path = request.getRequestURI().substring(request.getContextPath().length());
                                 }
                                 return ("GET".equals(request.getMethod()) && "/api/auth/csrf".equals(path))
-                                        || ("POST".equals(request.getMethod()) && ("/api/auth/password-reset-requests".equals(path)
-                                        || "/api/auth/password-resets".equals(path)));
+                                        || ("POST".equals(request.getMethod())
+                                        && java.util.Arrays.asList(PASSWORD_RESET_PATHS).contains(path));
                             }
 
                             @Override
