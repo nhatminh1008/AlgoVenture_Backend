@@ -13,18 +13,22 @@ import lombok.NoArgsConstructor;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class SystemSetting {
-  @Id
-  @Column(name = "id", nullable = false)
-  private Integer id;
+    @Id
+    @Column(name = "id", nullable = false)
+    private Integer id;
 
-  @Column(name = "platform_name", nullable = false, length = 100)
-  private String platformName;
+    @Column(name = "platform_name", nullable = false, length = 100)
+    private String platformName;
 
-  @Column(name = "maintenance", nullable = false)
-  private boolean maintenance;
+    @Column(name = "maintenance", nullable = false)
+    private boolean maintenance;
 
-  public void update(String platformName, boolean maintenance) {
-    this.platformName = platformName;
-    this.maintenance = maintenance;
-  }
+    @Column(name = "topic_names", nullable = false, columnDefinition = "text")
+    private String topicNames;
+
+    public void update(String platformName, boolean maintenance, String topicNames) {
+        this.platformName = platformName;
+        this.maintenance = maintenance;
+        this.topicNames = topicNames;
+    }
 }

@@ -28,6 +28,8 @@ public class AccountResponse {
     private LocalDate dateOfBirth;
     private String phone;
     private String address;
+    @lombok.Setter
+    private String displayName;
     @JsonIgnore
     private long authVersion;
 

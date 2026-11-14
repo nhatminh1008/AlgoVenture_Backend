@@ -704,7 +704,8 @@ class PortalIntegrationTest {
                 .contentType("application/json")
                 .content("{\"email\":\"deactivate.learner@example.test\",\"password\":\"Learner@Test123\"}"))
         .andExpect(status().isForbidden())
-        .andExpect(jsonPath("$.message").value("Tài khoản đã bị khóa."));
+        .andExpect(jsonPath("$.code").value("ACCOUNT_DEACTIVATED"))
+        .andExpect(jsonPath("$.message").value("Tài khoản của bạn đã bị vô hiệu hóa, vui lòng liên hệ Instructor."));
   }
 
   @ParameterizedTest
@@ -726,18 +727,22 @@ class PortalIntegrationTest {
         .andExpect(jsonPath("$.authVersion").doesNotExist());
     mvc.perform(get("/api/game/me/state").header("Authorization", oldToken)).andExpect(status().isOk());
 
-    if ("Deactive".equals(lockedStatus)) {
-      mvc.perform(delete("/api/admin/users/" + id).session(admin).with(csrf()))
-          .andExpect(status().isNoContent());
-    } else {
-      changeLearnerStatus(admin, id, lockedStatus);
-    }
-    mvc.perform(get("/api/auth/me").session(sessionDuringLock)).andExpect(status().isUnauthorized());
-    mvc.perform(get("/api/game/me/state").header("Authorization", oldToken)).andExpect(status().isForbidden());
+    changeLearnerStatus(admin, id, lockedStatus);
+    var portalAccess = mvc.perform(get("/api/auth/me").session(sessionDuringLock)).andExpect(status().isUnauthorized());
+    var gameAccess = mvc.perform(get("/api/game/lesson-rules").header("Authorization", oldToken)).andExpect(status().isForbidden());
     mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json").content(credentials))
         .andExpect(status().isForbidden());
     mvc.perform(post("/api/game/auth/login").contentType("application/json").content(credentials))
         .andExpect(status().isForbidden());
+    if ("Deactive".equals(lockedStatus)) {
+      portalAccess.andExpect(jsonPath("$.code").value("ACCOUNT_DEACTIVATED"))
+          .andExpect(jsonPath("$.message").value("Tài khoản của bạn đã bị vô hiệu hóa, vui lòng liên hệ Instructor."));
+      gameAccess.andExpect(jsonPath("$.code").value("ACCOUNT_DEACTIVATED"))
+          .andExpect(jsonPath("$.message").value("Tài khoản của bạn đã bị vô hiệu hóa, vui lòng liên hệ Instructor."));
+    } else {
+      portalAccess.andExpect(jsonPath("$.code").value("ACCOUNT_SUSPENDED"));
+      gameAccess.andExpect(jsonPath("$.code").value("ACCOUNT_SUSPENDED"));
+    }
 
     changeLearnerStatus(admin, id, "Active");
     mvc.perform(get("/api/auth/me").session(sessionUntilReactivation)).andExpect(status().isUnauthorized());
@@ -898,6 +903,44 @@ class PortalIntegrationTest {
   }
 
   @Test
+  void learnerOwnProfileUpdatesGameDisplayName() throws Exception {
+    String credentials = json.writeValueAsString(Map.of("email", "profile-game@example.test", "password", "Learner@Test123"));
+    var registration = body(mvc.perform(post("/api/game/auth/register").contentType("application/json")
+        .content(json.writeValueAsString(Map.of("email", "profile-game@example.test", "password", "Learner@Test123",
+            "fullName", "Original name")))).andExpect(status().isCreated()).andReturn());
+    var session = learnerPortalSession(credentials);
+    mvc.perform(put("/api/profile").session(session).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("email", "profile-game@example.test", "name", "Personal name",
+            "displayName", "Unity profile", "role", "admin", "status", "Deactive"))))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("learner"))
+        .andExpect(jsonPath("$.status").value("Active")).andExpect(jsonPath("$.displayName").value("Unity profile"));
+    mvc.perform(get("/api/game/me/state").header("Authorization", "Bearer " + registration.path("token").asText()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.profile.name").value("Unity profile"));
+  }
+
+  @Test
+  void publicGameRulesTrackAdminPublication() throws Exception {
+    var admin = login("admin");
+    for (String publication : List.of("Unpublished", "Publish")) {
+      mvc.perform(put("/api/admin/algorithms/bubble").session(admin).with(csrf())
+          .contentType("application/json").content(json.writeValueAsString(Map.of(
+              "name", "Bubble", "difficulty", "Easy", "status", publication, "config", Map.of(
+                  "timeLimit", 300, "starThresholds", List.of(100, 200, 300),
+                  "hintsAllowed", true, "prerequisites", List.of())))))
+          .andExpect(status().isOk());
+      var rules = body(mvc.perform(get("/api/game/lesson-rules")).andExpect(status().isOk())
+          .andExpect(header().string("Cache-Control", "no-store")).andReturn());
+      assertTrue(rules.isArray());
+      var bubble = java.util.stream.StreamSupport.stream(rules.spliterator(), false)
+          .filter(rule -> "bubble".equals(rule.path("id").asText())).findFirst().orElseThrow();
+      assertTrue(bubble.path("published").isBoolean());
+      assertEquals("Publish".equals(publication), bubble.path("published").asBoolean());
+      assertEquals("Bubble", bubble.path("name").asText());
+      assertEquals("Easy", bubble.path("difficulty").asText());
+    }
+  }
+
+  @Test
   void leaderboardToggleThroughAdminIsReflectedInTheGameWithoutClearingHistory() throws Exception {
     var admin = login("admin");
     var registration = body(mvc.perform(post("/api/game/auth/register").contentType("application/json")
@@ -937,6 +980,15 @@ class PortalIntegrationTest {
         .andExpect(status().isOk());
     mvc.perform(get("/api/admin/settings").session(admin))
         .andExpect(jsonPath("$.platformName").value("My Portal"));
+    mvc.perform(put("/api/admin/settings").session(admin).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("platformName", "My Portal", "maintenance", true,
+            "topicNames", Map.of("queue", "Queue Lab", "linked", "Linked Lab")))))
+        .andExpect(status().isOk());
+    mvc.perform(get("/api/game/settings")).andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.platformName").value("My Portal")).andExpect(jsonPath("$.maintenance").value(true))
+        .andExpect(jsonPath("$.topicNames.queue").value("Queue Lab"))
+        .andExpect(jsonPath("$.topicNames.linked").value("Linked Lab"));
     mvc.perform(
             put("/api/admin/algorithms/bubble")
                 .session(admin)

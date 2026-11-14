@@ -8,14 +8,26 @@ import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.UpdateGameProfileRequest;
 
+import edu.algoventure.dto.response.LessonRuleResponse;
+import java.util.List;
 import org.springframework.security.core.Authentication;
 
 public interface GameService {
     String user(Authentication auth);
+
     GameStateResponse state(Authentication auth);
+
+    List<LessonRuleResponse> lessonRules();
+
+    void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId);
+
     GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v);
+
     BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId);
+
     GameStateResponse complete(Authentication auth, CompleteLessonRequest v);
+
     CurriculumResponse curriculum();
+
     LeaderboardResponse leaderboard(Authentication auth, String period);
 }

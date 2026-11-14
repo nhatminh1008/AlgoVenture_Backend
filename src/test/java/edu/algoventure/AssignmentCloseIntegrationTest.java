@@ -81,6 +81,9 @@ class AssignmentCloseIntegrationTest {
   @Test void closedChallengePreservesResultAndRejectsNewCompletionAndLogEvents() throws Exception {
     try (var data = scenario()) {
       String id = data.challenge("Active");
+      var access = get("/api/game/me/assignment-lesson-access").header("Authorization", data.token)
+          .param("assignmentId", id).param("lessonId", "graph-basics");
+      mvc.perform(access).andExpect(status().isNoContent());
       var accepted = challenge(data, id);
       var pending = challenge(data, id);
       String logId = UUID.randomUUID().toString();
@@ -91,6 +94,7 @@ class AssignmentCloseIntegrationTest {
       var instructorBefore = classProgress(data);
       String timestamp = completionTime(data, id);
       close(data, id).andExpect(status().isNoContent());
+      mvc.perform(access).andExpect(status().isConflict());
       submit(data, pending).andExpect(status().isConflict());
       submit(data, accepted).andExpect(status().isOk());
       assertEquals(before, read(get("/api/learner/assignments/" + id).header("Authorization", data.token), 200));

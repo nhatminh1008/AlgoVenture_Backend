@@ -163,8 +163,12 @@ class ClassroomArchiveIntegrationTest {
     String openChallenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid)), 201)
         .path("id").asText();
     var openProof = graphProof(openChallenge, learner);
+    var gameAccess = get("/api/game/me/assignment-lesson-access").header("Authorization", learner)
+        .param("assignmentId", openChallenge).param("lessonId", "graph-basics");
+    mvc.perform(gameAccess).andExpect(status().isNoContent());
+    archive("/api/admin/classes/" + cid, admin).andExpect(status().isNoContent());
+    mvc.perform(gameAccess).andExpect(status().isConflict());
     String classPath = "/api/instructor/classes/" + cid;
-    archive(classPath, owner).andExpect(status().isNoContent());
     archive(classPath, owner).andExpect(status().isNoContent());
     assertNotNull(archiveTime("classrooms", cid));
     assertNull(archiveTime("assignments", openChallenge));

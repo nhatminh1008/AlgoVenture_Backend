@@ -112,6 +112,8 @@ class BubbleInteractionIntegrationTest {
     var issued=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",token)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
     UUID id=UUID.fromString(issued.path("clientAttemptId").asText());
     assertEquals(json.valueToTree(List.of(3,-1,2)),issued.path("input"));
+    assertEquals("easy", issued.path("difficulty").asText());
+    assertEquals(60, issued.path("timeLimitSeconds").asInt());
     var trace=new BubbleTrace(List.of(3,-1,2)); var events=new ArrayList<Map<String,Object>>();
     while(!trace.done()) events.add(move(trace,events.size()+1,trace.items().get(trace.pair()).getId(),trace.pair()+1));
     events.add(event(events.size()+1,"completed",1000));
@@ -181,6 +183,8 @@ class BubbleInteractionIntegrationTest {
     var issued=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").header("Authorization",owner))
       .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
     UUID id=UUID.fromString(issued.path("clientAttemptId").asText());
+    assertFalse(issued.has("difficulty"));
+    assertFalse(issued.has("timeLimitSeconds"));
     var body=json.writeValueAsString(Map.of("lessonId","bubble","stage",1,"clientAttemptId",id));
     var claim=post("/api/game/me/completions").contentType("application/json").content(body);
     mvc.perform(claim.header("Authorization",owner)).andExpect(status().isBadRequest());

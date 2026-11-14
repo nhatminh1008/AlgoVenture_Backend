@@ -4,9 +4,11 @@ import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.GameTokenResponse;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
-import edu.algoventure.exception.ApplicationException;
+import edu.algoventure.exception.AccountStatusException;
+
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
@@ -24,8 +26,10 @@ public class JwtTokenService {
     }
 
     public GameTokenResponse issueToken(AccountResponse account) {
-        requireLearner(account);
-        
+        UserStatus status = UserStatus.fromValue(account.status());
+        if (!status.allowsAuthentication()) throw new AccountStatusException(status);
+        UserRole role = UserRole.fromValue(account.role());
+
         Instant now = Instant.now();
         Instant expiresAt = now.plus(TOKEN_LIFETIME_HOURS, ChronoUnit.HOURS);
 
@@ -36,19 +40,14 @@ public class JwtTokenService {
                 .subject(account.email())
                 .claim("userId", account.id())
                 .claim(AUTH_VERSION_CLAIM, Long.toString(account.getAuthVersion()))
-                .claim("role", account.role())
+                .claim("role", role.value())
                 .claim("status", account.status())
                 .build();
 
         String token = encoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();
 
-        return new GameTokenResponse(account.id(), account.email(), account.name(), UserRole.LEARNER.name(),
+        return new GameTokenResponse(account.id(), account.email(), account.name(), role.name(),
                 token, "Bearer", TOKEN_LIFETIME_HOURS * 3600 * 1000L, expiresAt.toEpochMilli());
     }
 
-    public static void requireLearner(AccountResponse account) {
-        if (!UserRole.LEARNER.value().equals(account.role()) || !account.status().equals(UserStatus.ACTIVE.value())) {
-            throw ApplicationException.accessDenied("Tài khoản học viên không có quyền truy cập hoặc đã bị khóa.");
-        }
-    }
 }
