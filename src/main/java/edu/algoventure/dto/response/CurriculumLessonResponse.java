@@ -5,8 +5,9 @@ import lombok.Value;
 
 @Value
 public class CurriculumLessonResponse {
-  String id;
-  String name;
-  AlgorithmStatus status;
-  Object config;
+    String id;
+    String name;
+    AlgorithmStatus status;
+    String difficulty;
+    Object config;
 }

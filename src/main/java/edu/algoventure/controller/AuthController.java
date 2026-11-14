@@ -6,6 +6,7 @@ import edu.algoventure.dto.response.CsrfTokenResponse;
 import edu.algoventure.dto.response.HealthResponse;
 
 import edu.algoventure.dto.request.LoginRequest;
+import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
 
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.service.AuthService;
@@ -38,9 +39,20 @@ public class AuthController {
 
     @PostMapping("/auth/login")
     public ResponseEntity<AccountResponse> login(@Valid @RequestBody LoginRequest loginRequest,
-                                         HttpServletRequest request,
-                                         HttpServletResponse response) {
+                                                 HttpServletRequest request,
+                                                 HttpServletResponse response) {
         return ResponseEntity.ok(authService.login(loginRequest, request, response));
+    }
+
+    @GetMapping("/profile")
+    public ResponseEntity<AccountResponse> getProfile(Authentication authentication) {
+        return ResponseEntity.ok(authService.profile(authentication));
+    }
+
+    @PutMapping("/profile")
+    public ResponseEntity<AccountResponse> updateProfile(Authentication authentication,
+            @Valid @RequestBody UpdatePersonalProfileRequest profile) {
+        return ResponseEntity.ok(authService.updateProfile(authentication, profile));
     }
 
     @GetMapping("/auth/me")

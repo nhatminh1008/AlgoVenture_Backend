@@ -4,24 +4,32 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 
 public enum AlgorithmStatus implements WireValue {
-  DRAFT("Draft"),
-  PUBLISHED("Published"),
-  RETIRED("Retired");
+    DRAFT("Unpublished", "Draft"),
+    PUBLISHED("Publish", "Published"),
+    RETIRED("Retired", "Retired");
 
-  private final String value;
+    private final String value;
 
-  AlgorithmStatus(String value) {
-    this.value = value;
-  }
+    private final String storedValue;
 
-  @Override
-  @JsonValue
-  public String value() {
-    return value;
-  }
+    AlgorithmStatus(String value, String storedValue) {
+        this.value = value;
+        this.storedValue = storedValue;
+    }
 
-  @JsonCreator
-  public static AlgorithmStatus fromValue(String value) {
-    return WireValue.parse(AlgorithmStatus.class, value);
-  }
+    public String storedValue() {
+        return storedValue;
+    }
+
+    @Override
+    @JsonValue
+    public String value() {
+        return value;
+    }
+
+    @JsonCreator
+    public static AlgorithmStatus fromValue(String value) {
+        for (var status : values()) if (status.storedValue.equals(value)) return status;
+        return WireValue.parse(AlgorithmStatus.class, value);
+    }
 }

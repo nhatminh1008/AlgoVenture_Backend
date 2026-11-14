@@ -6,13 +6,13 @@ import jakarta.persistence.Converter;
 
 @Converter(autoApply = true)
 public class AlgorithmStatusConverter implements AttributeConverter<AlgorithmStatus, String> {
-  @Override
-  public String convertToDatabaseColumn(AlgorithmStatus value) {
-    return value == null ? null : value.value();
-  }
+    @Override
+    public String convertToDatabaseColumn(AlgorithmStatus value) {
+        return value == null ? null : value.storedValue();
+    }
 
-  @Override
-  public AlgorithmStatus convertToEntityAttribute(String value) {
-    return value == null ? null : AlgorithmStatus.fromValue(value);
-  }
+    @Override
+    public AlgorithmStatus convertToEntityAttribute(String value) {
+        return value == null ? null : AlgorithmStatus.fromValue(value);
+    }
 }

@@ -4,6 +4,7 @@ import lombok.Value;
 
 @Value
 public class SystemSettingsResponse {
-  String platformName;
-  boolean maintenance;
+    String platformName;
+    boolean maintenance;
+    java.util.Map<String, String> topicNames;
 }

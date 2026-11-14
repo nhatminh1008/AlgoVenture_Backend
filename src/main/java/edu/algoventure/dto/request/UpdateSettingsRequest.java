@@ -16,4 +16,5 @@ public class UpdateSettingsRequest {
     @Size(max = 100)
     private String platformName;
     private boolean maintenance;
+    private java.util.Map<String, @NotBlank @Size(max = 100) String> topicNames;
 }

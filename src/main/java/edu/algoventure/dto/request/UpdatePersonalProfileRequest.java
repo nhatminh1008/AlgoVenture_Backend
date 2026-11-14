@@ -5,7 +5,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Past;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+
 import java.time.LocalDate;
+
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -31,4 +33,6 @@ public class UpdatePersonalProfileRequest {
     private String phone;
     @Size(max = 255)
     private String address;
+    @Size(max = 24)
+    private String displayName;
 }

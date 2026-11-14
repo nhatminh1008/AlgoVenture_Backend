@@ -92,7 +92,7 @@ class SharedGameIntegrationTest {
     mvc.perform(get("/api/game/curriculum").header("Authorization", token))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.lessons[?(@.id == 'bubble')].status")
-            .value(org.hamcrest.Matchers.contains("Published")));
+            .value(org.hamcrest.Matchers.contains("Publish")));
 
     fixtures.update("UPDATE app_users SET status=? WHERE email=?", UserStatus.DEACTIVATED.code(), email);
     mvc.perform(post("/api/game/auth/login").contentType("application/json")
@@ -101,7 +101,8 @@ class SharedGameIntegrationTest {
         .andExpect(jsonPath("$.message").value("Mật khẩu không đúng."));
     mvc.perform(post("/api/game/auth/login").contentType("application/json").content(body(credentials)))
         .andExpect(status().isForbidden())
-        .andExpect(jsonPath("$.message").value("Tài khoản đã bị khóa."));
+        .andExpect(jsonPath("$.code").value("ACCOUNT_DEACTIVATED"))
+        .andExpect(jsonPath("$.message").value("Tài khoản của bạn đã bị vô hiệu hóa, vui lòng liên hệ Instructor."));
     mvc.perform(get("/api/game/me/state").header("Authorization", token))
         .andExpect(status().isForbidden());
   }
@@ -250,18 +251,52 @@ class SharedGameIntegrationTest {
     mvc.perform(post("/api/game/auth/login").contentType("application/json")
         .content(body(Map.of("email", email, "password", "Learner@12345"))))
         .andExpect(status().isForbidden())
-        .andExpect(jsonPath("$.message").value("Tài khoản đã bị khóa."));
+        .andExpect(jsonPath("$.code").value("ACCOUNT_DEACTIVATED"))
+        .andExpect(jsonPath("$.message").value("Tài khoản của bạn đã bị vô hiệu hóa, vui lòng liên hệ Instructor."));
   }
 
   @Test void validationAndRoleChangesAreEnforcedByServer() throws Exception {
     mvc.perform(post("/api/game/auth/register").contentType("application/json").content(body(Map.of("email","invalid","password","x","fullName","")))).andExpect(status().isBadRequest());
-    mvc.perform(post("/api/game/auth/login").contentType("application/json").content(body(Map.of("email","admin@algoventure.edu","password","Admin@Test123")))).andExpect(status().isForbidden());
     var auth=register("suspended.shared@example.test");
     fixtures.update("UPDATE app_users SET status=2 WHERE email=?","suspended.shared@example.test");
     mvc.perform(get("/api/game/me/state").header("Authorization",bearer(auth))).andExpect(status().isForbidden());
     fixtures.update("UPDATE app_users SET status=0,role=1 WHERE email=?","suspended.shared@example.test");
-    mvc.perform(get("/api/learner/classes").header("Authorization",bearer(auth))).andExpect(status().isForbidden());
+    mvc.perform(get("/api/learner/classes").header("Authorization",bearer(auth))).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/game/me/state").header("Authorization",bearer(auth))).andExpect(status().isUnauthorized());
   }
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(value = UserRole.class, names = {"ADMIN", "INSTRUCTOR"})
+  void activeStaffCanPlayWithTheirOwnAccount(UserRole role) throws Exception {
+    String email = role.value() + "@algoventure.edu";
+    String password = role == UserRole.ADMIN ? "Admin@Test123" : "Instructor@Test123";
+    var credentials = Map.of("email", email, "password", password);
+    String id = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
+    var login = json.readTree(mvc.perform(post("/api/game/auth/login").contentType("application/json")
+        .content(body(credentials))).andExpect(status().isOk())
+        .andExpect(jsonPath("$.role").value(role.name())).andExpect(jsonPath("$.userId").value(id))
+        .andReturn().getResponse().getContentAsString());
+    String token = bearer(login);
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.profile.name").isString());
+    mvc.perform(get("/api/game/curriculum").header("Authorization", token)).andExpect(status().isOk());
+
+    var challenge = searchChallenge(token, "linear");
+    submitSearch(token, searchCompletion(challenge, "linear")).andExpect(status().isOk())
+        .andExpect(jsonPath("$.completed.linear").value(true));
+    assertTrue(getState(token).path("completed").path("linear").asBoolean());
+    mvc.perform(get("/api/game/leaderboard").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.entries").isArray()).andExpect(jsonPath("$.player").doesNotExist());
+    mvc.perform(get("/api/learner/classes").header("Authorization", token)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/admin/users").header("Authorization", token)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/instructor/state").header("Authorization", token)).andExpect(status().isUnauthorized());
+
+    fixtures.update("UPDATE app_users SET status=? WHERE id=?", UserStatus.SUSPENDED.code(), id);
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("ACCOUNT_SUSPENDED"));
+    mvc.perform(post("/api/game/auth/login").contentType("application/json").content(body(credentials)))
+        .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("ACCOUNT_SUSPENDED"));
+  }
+
   @Test void constructionRequiresThreeOrderedStagesAndAwardsOneLessonScore() throws Exception {
     String token=bearer(register("construction.shared@example.test"));
     var first=linkedRoute(token, "linked-list", 1);
@@ -569,7 +604,7 @@ class SharedGameIntegrationTest {
     configureLesson(admin, lesson, "Draft", List.of());
     mvc.perform(get("/api/game/curriculum").header("Authorization", token)).andExpect(status().isOk())
         .andExpect(jsonPath("$.lessons[?(@.id == 'graph-basics')].status")
-            .value(org.hamcrest.Matchers.contains("Draft")));
+            .value(org.hamcrest.Matchers.contains("Unpublished")));
     assertFalse(lessonRule(getState(token), lesson).path("published").asBoolean());
     mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
         .param("lessonId", lesson).param("client", "web").param("level", "0")).andExpect(status().isNotFound());
