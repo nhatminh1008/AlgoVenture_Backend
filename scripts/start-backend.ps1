@@ -1,6 +1,7 @@
 param(
     [switch]$SkipBuild,
     [switch]$PrepareOnly,
+    [switch]$AutoSelectDatabasePort,
     [switch]$ExperimentalAi,
     [ValidateRange(1024,65535)][int]$DatabasePort = 55433,
     [string]$DatabaseRuntimeDirectory
@@ -11,6 +12,18 @@ $runtime = Get-DevRuntime $DatabaseRuntimeDirectory
 $jdk = Resolve-DevJdk
 $postgresBin = Resolve-DevPostgres $runtime
 $DatabasePort = Get-DevDatabasePort $runtime $DatabasePort $PSBoundParameters.ContainsKey('DatabasePort')
+if ($AutoSelectDatabasePort -and -not $PSBoundParameters.ContainsKey('DatabasePort') -and
+    -not (Test-Path -LiteralPath $runtime.MetadataFile) -and
+    -not (Test-Path -LiteralPath (Join-Path $runtime.DatabaseDirectory 'PG_VERSION'))) {
+    # IDE first Run may share this machine with another checkout. Never reuse its cluster.
+    $firstPort = $DatabasePort
+    while (Test-DevPortOpen $DatabasePort) {
+        $DatabasePort++
+        if ($DatabasePort -gt [Math]::Min(65535, $firstPort + 100)) {
+            throw 'No free local database port was found. Prepare a runtime with an explicit -DatabasePort.'
+        }
+    }
+}
 $backendPort = if ($env:PORT) { [int]$env:PORT } else { 8081 }
 if (-not $PrepareOnly -and (Test-DevPortOpen $backendPort)) {
     throw "Backend port $backendPort is occupied. Stop that backend or set PORT to a free port."
@@ -59,6 +72,11 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the isolated PostgreSQL cluster.' }
         } finally { Remove-Item -LiteralPath $passwordFile -ErrorAction SilentlyContinue }
     }
+    # Persist the selected port before starting PostgreSQL so an interrupted first Run
+    # can resume the same cluster even when IDE bootstrap selected a non-default port.
+    if (-not (Test-Path -LiteralPath $runtime.MetadataFile)) {
+        Write-NewDevFile $runtime.MetadataFile (@{ databasePort = $DatabasePort; databaseDirectory = $runtime.DatabaseDirectory; postgresBin = $postgresBin } | ConvertTo-Json)
+    }
     if (-not $clusterRunning) {
         $emptyInput = Join-Path $runtime.Directory 'pg-start-input.txt'
         if (-not (Test-Path -LiteralPath $emptyInput)) { Write-NewDevFile $emptyInput '' }
@@ -73,9 +91,6 @@ try {
         }
     }
     Initialize-DevDatabase $runtime $postgresBin $DatabasePort $secrets 'algoventure' $jdk
-    if (-not (Test-Path -LiteralPath $runtime.MetadataFile)) {
-        Write-NewDevFile $runtime.MetadataFile (@{ databasePort = $DatabasePort; databaseDirectory = $runtime.DatabaseDirectory; postgresBin = $postgresBin } | ConvertTo-Json)
-    }
     if (-not (Test-Path -LiteralPath $runtime.ConfigFile)) {
         $configuration = @(
             '# Generated for this portable development instance. Keep this file out of Git.'
@@ -85,7 +100,7 @@ try {
             'app.local-postgres.enabled=true'
             ('app.local-postgres.pg-ctl=' + (ConvertTo-DevProperty ((Join-Path $postgresBin 'pg_ctl.exe').Replace('\', '/'))))
             ('app.local-postgres.data-directory=' + (ConvertTo-DevProperty $runtime.DatabaseDirectory.Replace('\', '/')))
-            'app.seed.enabled=true'
+            'app.seed.enabled=${SEED_ENABLED:true}'
             ('app.seed.admin-password=' + (ConvertTo-DevProperty $secrets.adminPassword))
             ('app.seed.instructor-password=' + (ConvertTo-DevProperty $secrets.instructorPassword))
         ) -join [Environment]::NewLine

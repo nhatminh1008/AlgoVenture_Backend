@@ -2,38 +2,31 @@
 
 Backend Spring Boot độc lập cho Admin, Instructor, Learner và Game. Java 21, Maven, Spring MVC, Spring Security, Spring Data JPA/Hibernate, Flyway và PostgreSQL.
 
-## Máy mới: chuẩn bị trước lần Run đầu tiên
+## Máy mới: mở project và bấm Run
 
-Repo chứa mã nguồn và migration tạo database, không chứa database, mật khẩu, `.runtime`, `target` hoặc JDK của người phát triển. **Clone xong cần chuẩn bị database một lần trước khi bấm Run.** Không cần sao chép file cấu hình từ máy người khác, không cần clone AdminUI để chạy API.
+Trên Windows, **clone repo, mở project bằng JDK 21 rồi Run `AlgoVentureApplication`**. Lần chạy đầu tự tạo cấu hình local, database và mật khẩu riêng của máy, sau đó khởi động API trong cùng lần Run. Repo chứa mã nguồn và migration; dữ liệu, mật khẩu và `.runtime` được tạo tại máy đang chạy. Không cần sao chép cấu hình từ máy người khác hoặc clone AdminUI để chạy API.
 
 Yêu cầu:
 
-- **JDK 21 đầy đủ**, gồm `java` và `javac`. Đặt `JAVA_HOME` tới thư mục JDK 21 hoặc đưa `java`/`javac` vào `PATH`.
+- **JDK 21 đầy đủ**, gồm `java` và `javac`. Chọn JDK 21 trong IDE; nếu chạy từ terminal, đặt `JAVA_HOME` tới thư mục JDK 21 hoặc đưa `java`/`javac` vào `PATH`.
 - **PostgreSQL 18**. Với cách Windows bên dưới, cần bộ công cụ `initdb`, `pg_ctl`, `psql`, `createdb` từ bộ cài PostgreSQL; không cần dùng database mặc định của bộ cài.
 - Git và Internet trong lần tải dependency đầu tiên. Maven Wrapper đã có trong repo; không cần cài Maven riêng.
 
-### Cách 1 — Windows, tự chuẩn bị database local
+### Cách 1 — Windows, bấm Run trong IDE
 
-Mở PowerShell tại **thư mục gốc `AlgoVenture_Backend`** và chạy:
+1. Cài JDK 21 và PostgreSQL 18 với bộ công cụ ở trên, rồi clone repo. Backend sử dụng các công cụ đã cài trên máy; không tự cài JDK/PostgreSQL.
+2. Mở project trong một trong hai IDE:
+   - **IntelliJ IDEA:** Open `pom.xml` → Open as Project; chọn Project SDK và Maven Runner **JDK 21**, chờ Maven đồng bộ; Run `AlgoVentureApplication.main()`. Cấu hình `.run/AlgoVentureApplication.run.xml` đã đặt working directory ở thư mục repo.
+   - **VS Code:** cài Extension Pack for Java, chọn JDK 21, mở thư mục repo và chọn **Run AlgoVentureApplication** trong Run and Debug.
+3. Chờ thông báo Backend đã khởi động, rồi mở [API health](http://127.0.0.1:8081/api/health).
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -PrepareOnly
-```
+Lần Run đầu tìm PostgreSQL trên máy, tạo database `algoventure` trong cluster riêng `.runtime/postgres`, sinh mật khẩu và ghi `.runtime/application-local.properties`. Bootstrap dùng cổng PostgreSQL `55433`; nếu cổng đó bận khi tạo runtime mới, nó chọn cổng trống tiếp theo và lưu lại để các lần sau dùng đúng database. Flyway tạo bảng và seed tạo tài khoản Portal, rồi API chạy tại `127.0.0.1:8081`. Các lần Run sau giữ nguyên cấu hình/mật khẩu/dữ liệu và bật lại PostgreSQL local nếu đang dừng.
 
-Script tìm JDK/PostgreSQL trên máy, tạo database `algoventure` trong cluster riêng `.runtime/postgres` tại `127.0.0.1:55433`, sinh mật khẩu riêng và ghi `.runtime/application-local.properties`. Bước này không chạy Backend và không yêu cầu database test hay JAR có sẵn khi dùng bộ PostgreSQL đầy đủ.
+Nếu PostgreSQL ở vị trí tùy chỉnh, đặt `POSTGRES_BIN` tới thư mục `bin` của bộ cài trong **Environment variables của Run Configuration**, rồi Run lại. Backend dùng chính JDK của IDE cho bước chuẩn bị. Working directory phải là thư mục gốc `AlgoVenture_Backend`.
 
-Nếu cài công cụ ở vị trí tùy chỉnh, đặt hai biến sau bằng **đường dẫn thật trên máy của bạn**, rồi chạy lại lệnh chuẩn bị:
+Bootstrap tự động chỉ áp dụng cho source checkout trên Windows, với profile mặc định, `dev` hoặc `local`, khi chưa có cấu hình local/database riêng. Cấu hình datasource, config import/location do người chạy cung cấp được giữ nguyên. Muốn tự quản lý database, dùng Cách 2 hoặc tắt bootstrap bằng `app.dev-bootstrap.enabled=false` (biến môi trường `APP_DEV_BOOTSTRAP_ENABLED=false`).
 
-```powershell
-$env:JAVA_HOME = 'D:\Tools\jdk-21'
-$env:POSTGRES_BIN = 'D:\Tools\postgresql\bin'
-```
-
-Sau khi chuẩn bị xong, chọn một cách chạy:
-
-- **IntelliJ IDEA:** Open `pom.xml` → Open as Project; chọn Project SDK và Maven Runner **JDK 21**, chờ Maven đồng bộ; chạy `AlgoVentureApplication.main()`. Cấu hình `.run/AlgoVentureApplication.run.xml` đã đặt working directory ở thư mục repo.
-- **VS Code:** cài Extension Pack for Java, chọn JDK 21, mở thư mục repo và chọn **Run AlgoVentureApplication** trong Run and Debug.
-- **Terminal:** chạy lệnh dưới đây. Script build bằng Maven Wrapper rồi giữ Backend ở terminal hiện tại; dừng bằng `Ctrl+C`.
+**Chạy bằng terminal (tùy chọn):** mở PowerShell tại thư mục gốc repo và dùng lệnh dưới đây. Script tự chuẩn bị database, build bằng Maven Wrapper rồi giữ Backend ở terminal hiện tại; dừng bằng `Ctrl+C`.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1
@@ -51,7 +44,9 @@ Dừng Backend bằng nút Stop trong IDE hoặc `Ctrl+C` ở terminal. Khi mu�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop-dev-database.ps1
 ```
 
-Script chỉ dừng cluster của repo. Dữ liệu vẫn giữ trong `.runtime/postgres`. Nếu cổng 55433 bận bởi cluster khác, chọn cổng trống khi chuẩn bị, ví dụ `-DatabasePort 55434`; dùng cùng cổng khi chạy script. Khi dùng `-DatabaseRuntimeDirectory`, cấu hình nằm trong thư mục runtime được chọn; muốn chạy IDE với thư mục tùy chỉnh, đặt `SPRING_CONFIG_IMPORT=optional:file:/duong/dan/application-local.properties` trong Run Configuration. Script không ghi đè cấu hình local đã có.
+Script chỉ dừng cluster của repo. Dữ liệu vẫn giữ trong `.runtime/postgres`.
+
+**Chuẩn bị thủ công (tùy chọn):** lệnh `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -PrepareOnly` vẫn dùng được khi muốn chuẩn bị database mà chưa chạy API. Với script, có thể chọn cổng trống bằng `-DatabasePort 55434`; cổng đã chọn được lưu cho các lần chạy sau. Khi dùng `-DatabaseRuntimeDirectory`, cấu hình nằm trong thư mục runtime được chọn; muốn chạy IDE với thư mục tùy chỉnh, đặt `SPRING_CONFIG_IMPORT=optional:file:/duong/dan/application-local.properties` trong Run Configuration. Script không ghi đè cấu hình local đã có.
 
 ### Cách 2 — PostgreSQL có sẵn, dùng được trên Windows/macOS/Linux
 
@@ -104,8 +99,8 @@ Health phải trả HTTP 200. Database mới chỉ có nội dung/cấu hình kh
 | Lỗi | Cách xử lý |
 | --- | --- |
 | `JAVA_HOME`, `release version 21 not supported`, không có `javac` | Cài JDK 21 đầy đủ; kiểm tra JDK của terminal, Project SDK và Maven Runner trong IDE |
-| Không tìm thấy `initdb`/`pg_ctl`/`psql` | Cài công cụ PostgreSQL 18 hoặc đặt `POSTGRES_BIN` tới thư mục `bin` của bộ cài |
-| Không tìm thấy `DB_PASSWORD` / không kết nối được database | Hoàn tất Cách 1 hoặc Cách 2, chạy từ thư mục gốc repo; kiểm tra URL, port và mật khẩu của máy đang chạy |
+| Không tìm thấy `initdb`/`pg_ctl`/`psql` | Cài công cụ PostgreSQL 18 hoặc đặt `POSTGRES_BIN` tới thư mục `bin` của bộ cài trong Run Configuration rồi Run lại |
+| Không tìm thấy `DB_PASSWORD` / không kết nối được database | Trên Windows, chọn đúng JDK 21 và working directory ở thư mục gốc repo; xem log bootstrap. Nếu đã cung cấp datasource/profile/config riêng, kiểm tra cấu hình đó theo Cách 2 |
 | Port 8081 đang được sử dụng | Dừng Backend cũ; nếu đổi `PORT` thì đổi cả proxy AdminUI và URL Unity |
 | PostgreSQL port đang được sử dụng | Dùng cổng của database bạn cấu hình hoặc chọn `-DatabasePort` khác cho cluster mới; không dùng nhầm mật khẩu giữa các cluster |
 | Đăng nhập HTTP local rồi mất phiên | `COOKIE_SECURE=false` cho local HTTP; khi deploy HTTPS dùng `true`; giữ cùng hostname trong cả phiên |
@@ -167,11 +162,11 @@ Backend tự phát lại quy tắc để chấm thao tác; `clientOutcome` chỉ
 
 ## Cấu hình máy khác hoặc triển khai
 
-Làm theo một trong hai cách thiết lập ở đầu README. Khi triển khai, cung cấp `DB_URL`, `DB_USER`, `DB_PASSWORD` qua môi trường và dùng PostgreSQL do hạ tầng quản lý. Không commit `.runtime/application-local.properties`, `.runtime/dev-secrets.json`, dữ liệu PostgreSQL hoặc mật khẩu thật.
+Làm theo một trong hai cách thiết lập ở đầu README. Khi triển khai, đặt `APP_DEV_BOOTSTRAP_ENABLED=false`, cung cấp `DB_URL`, `DB_USER`, `DB_PASSWORD` qua môi trường và dùng PostgreSQL do hạ tầng quản lý. Không commit `.runtime/application-local.properties`, `.runtime/dev-secrets.json`, dữ liệu PostgreSQL hoặc mật khẩu thật.
 
 Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEED_ENABLED=true`, `SEED_ADMIN_PASSWORD` và `SEED_INSTRUCTOR_PASSWORD` (ít nhất 10 ký tự), rồi tắt seed sau lần chạy đầu tiên. Dữ liệu tài khoản cũ không bị đổi mật khẩu.
 
-Các script PowerShell chỉ là tiện ích phát triển Windows. Database riêng của script mặc định dùng cổng **55433**; PostgreSQL có sẵn thường dùng **5432**. URL đã cấu hình mới là nguồn xác định database, không suy ra từ tên thư mục hay database của người khác. Production cần HTTPS, `COOKIE_SECURE=true`, seed tắt sau bootstrap và reverse proxy `/api` cùng origin với frontend.
+Bootstrap tự động và các script PowerShell là tiện ích phát triển Windows. Database local mặc định bắt đầu tìm cổng ở **55433** khi bootstrap tự động; PostgreSQL có sẵn thường dùng **5432**. URL trong cấu hình local xác định database thực tế. Production cần HTTPS, `COOKIE_SECURE=true`, seed tắt sau bootstrap và reverse proxy `/api` cùng origin với frontend.
 
 ## Quên mật khẩu qua SMTP
 
@@ -207,7 +202,7 @@ Giữ các migration đã phát hành để cài database mới và nâng cấp 
 
 GitHub Actions dùng Maven Wrapper, JDK 21 và PostgreSQL 18 trên push/pull request, chạy `verify` rồi khởi động JAR để kiểm tra HTTP health từ checkout không có cấu hình cá nhân.
 
-Nếu đã chuẩn bị database bằng script Windows ở Cách 1:
+Nếu đã Run Backend hoặc chuẩn bị database bằng script Windows ở Cách 1:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-backend.ps1

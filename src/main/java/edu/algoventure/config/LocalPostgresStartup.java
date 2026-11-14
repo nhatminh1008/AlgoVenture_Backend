@@ -9,12 +9,13 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.boot.context.event.ApplicationEnvironmentPreparedEvent;
 import org.springframework.context.ApplicationListener;
 
-/** Optional local-only convenience: IDE Run also starts an already initialized PostgreSQL cluster. */
+/** Local-only convenience: IDE Run prepares a fresh checkout and starts its PostgreSQL cluster. */
 public final class LocalPostgresStartup
     implements ApplicationListener<ApplicationEnvironmentPreparedEvent> {
   @Override
   public void onApplicationEvent(ApplicationEnvironmentPreparedEvent event) {
     var env = event.getEnvironment();
+    new LocalDevelopmentBootstrap().prepare(env);
     if (!env.getProperty("app.local-postgres.enabled", Boolean.class, false)) return;
     String url = env.getRequiredProperty("spring.datasource.url");
     var match = java.util.regex.Pattern
