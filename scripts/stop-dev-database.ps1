@@ -1,15 +1,14 @@
 param([string]$DatabaseRuntimeDirectory)
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$runtimeDir = if ($DatabaseRuntimeDirectory) { [System.IO.Path]::GetFullPath($DatabaseRuntimeDirectory) } else { Join-Path $projectRoot '.runtime' }
-$databaseDir = Join-Path $runtimeDir 'postgres'
-$postgresBin = if ($env:POSTGRES_BIN) { $env:POSTGRES_BIN } else { 'C:\Program Files\PostgreSQL\18\bin' }
-if (-not $env:POSTGRES_BIN -and -not (Test-Path (Join-Path $postgresBin 'pg_ctl.exe'))) {
-    $portable = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'AlgoVenture\tools') -Directory -ErrorAction SilentlyContinue |
-        Where-Object { Test-Path (Join-Path $_.FullName 'bin\pg_ctl.exe') } |
-        Sort-Object Name -Descending | Select-Object -First 1
-    if ($portable) { $postgresBin = Join-Path $portable.FullName 'bin' }
+. (Join-Path $PSScriptRoot 'dev-runtime.ps1')
+$runtime = Get-DevRuntime $DatabaseRuntimeDirectory
+if (-not (Test-Path -LiteralPath (Join-Path $runtime.DatabaseDirectory 'PG_VERSION'))) {
+    throw "No prepared portable PostgreSQL cluster exists at $($runtime.DatabaseDirectory)."
 }
-if (-not (Test-Path (Join-Path $postgresBin 'pg_ctl.exe'))) { throw 'Set POSTGRES_BIN to the PostgreSQL bin directory.' }
-& (Join-Path $postgresBin 'pg_ctl.exe') -D $databaseDir -m fast -w stop
-if ($LASTEXITCODE -ne 0) { throw 'Failed to stop the development database.' }
+$postgresBin = Resolve-DevPostgres $runtime
+if (-not (Test-DevClusterRunning $runtime $postgresBin 0)) {
+    Write-Host 'The selected portable PostgreSQL cluster is already stopped.'
+    return
+}
+& (Join-Path $postgresBin 'pg_ctl.exe') -D $runtime.DatabaseDirectory -m fast -w stop
+if ($LASTEXITCODE -ne 0) { throw 'Failed to stop the selected portable PostgreSQL cluster.' }

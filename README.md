@@ -2,23 +2,116 @@
 
 Backend Spring Boot độc lập cho Admin, Instructor, Learner và Game. Java 21, Maven, Spring MVC, Spring Security, Spring Data JPA/Hibernate, Flyway và PostgreSQL.
 
-## Chạy bằng nút Run trong IDE — không cần terminal
+## Máy mới: chuẩn bị trước lần Run đầu tiên
 
-1. Mở **thư mục AlgoVenture_Backend** bằng IntelliJ IDEA (Open → chọn `pom.xml` → Open as Project).
-2. Chọn Project SDK **JDK 21** và chờ Maven tải dependencies.
-3. Mở `src/main/java/edu/algoventure/AlgoVentureApplication.java`.
-4. Bấm nút tam giác cạnh `main()` → **Run AlgoVentureApplication**. Có thể chọn cấu hình Run `AlgoVentureApplication` đã kèm trong `.run/`.
-5. Dừng bằng nút Stop trong IDE. Không chạy backend cũ cùng lúc ở cổng 8081.
+Repo chứa mã nguồn và migration tạo database, không chứa database, mật khẩu, `.runtime`, `target` hoặc JDK của người phát triển. **Clone xong cần chuẩn bị database một lần trước khi bấm Run.** Không cần sao chép file cấu hình từ máy người khác, không cần clone AdminUI để chạy API.
 
-VS Code cũng có cấu hình **Run AlgoVentureApplication** trong Run and Debug.
+Yêu cầu:
 
-File `.runtime/application-local.properties` giữ cấu hình database riêng của máy và được loại khỏi Git. Môi trường phát triển hiện tại dùng database portable **127.0.0.1:55433/algoventure**. Server PostgreSQL khác ở cổng 5432 không phải database của backend này. Source code không phụ thuộc thư mục AdminUI.
+- **JDK 21 đầy đủ**, gồm `java` và `javac`. Đặt `JAVA_HOME` tới thư mục JDK 21 hoặc đưa `java`/`javac` vào `PATH`.
+- **PostgreSQL 18**. Với cách Windows bên dưới, cần bộ công cụ `initdb`, `pg_ctl`, `psql`, `createdb` từ bộ cài PostgreSQL; không cần dùng database mặc định của bộ cài.
+- Git và Internet trong lần tải dependency đầu tiên. Maven Wrapper đã có trong repo; không cần cài Maven riêng.
 
-Cấu hình portable có thể tự khởi động PostgreSQL cùng backend bằng `app.local-postgres.enabled=true`, đường dẫn `pg-ctl` và thư mục dữ liệu đã khởi tạo. Khi deploy hoặc kết nối database bên ngoài, tắt tùy chọn này và quản lý PostgreSQL bằng dịch vụ hạ tầng.
+### Cách 1 — Windows, tự chuẩn bị database local
+
+Mở PowerShell tại **thư mục gốc `AlgoVenture_Backend`** và chạy:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -PrepareOnly
+```
+
+Script tìm JDK/PostgreSQL trên máy, tạo database `algoventure` trong cluster riêng `.runtime/postgres` tại `127.0.0.1:55433`, sinh mật khẩu riêng và ghi `.runtime/application-local.properties`. Bước này không chạy Backend và không yêu cầu database test hay JAR có sẵn khi dùng bộ PostgreSQL đầy đủ.
+
+Nếu cài công cụ ở vị trí tùy chỉnh, đặt hai biến sau bằng **đường dẫn thật trên máy của bạn**, rồi chạy lại lệnh chuẩn bị:
+
+```powershell
+$env:JAVA_HOME = 'D:\Tools\jdk-21'
+$env:POSTGRES_BIN = 'D:\Tools\postgresql\bin'
+```
+
+Sau khi chuẩn bị xong, chọn một cách chạy:
+
+- **IntelliJ IDEA:** Open `pom.xml` → Open as Project; chọn Project SDK và Maven Runner **JDK 21**, chờ Maven đồng bộ; chạy `AlgoVentureApplication.main()`. Cấu hình `.run/AlgoVentureApplication.run.xml` đã đặt working directory ở thư mục repo.
+- **VS Code:** cài Extension Pack for Java, chọn JDK 21, mở thư mục repo và chọn **Run AlgoVentureApplication** trong Run and Debug.
+- **Terminal:** chạy lệnh dưới đây. Script build bằng Maven Wrapper rồi giữ Backend ở terminal hiện tại; dừng bằng `Ctrl+C`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1
+```
+
+Không chạy IDE và terminal Backend cùng lúc trên cổng 8081. `-SkipBuild` chỉ dùng khi đã có JAR được build từ source hiện tại.
+
+Sau khi pull bản có migration được đổi tên, dừng Backend và chạy `.\mvnw.cmd clean` rồi **Build → Rebuild Project** trong IntelliJ trước khi Run. Script chạy terminal tự `clean package` để SQL cũ trong `target/classes` không còn nằm trong JAR mới.
+
+**Tài khoản portal ban đầu:** `admin@algoventure.edu` và `instructor@algoventure.edu`. Mật khẩu được sinh riêng trong `.runtime/dev-secrets.json`, tương ứng khóa `adminPassword` và `instructorPassword`; mở file trên máy của bạn để xem. `databasePassword` là mật khẩu PostgreSQL, không phải mật khẩu đăng nhập portal. Seed không đổi mật khẩu tài khoản đã tồn tại. Sau lần khởi tạo đầu, có thể đặt `app.seed.enabled=false` trong file cấu hình local.
+
+Dừng Backend bằng nút Stop trong IDE hoặc `Ctrl+C` ở terminal. Khi muốn dừng cả PostgreSQL local:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop-dev-database.ps1
+```
+
+Script chỉ dừng cluster của repo. Dữ liệu vẫn giữ trong `.runtime/postgres`. Nếu cổng 55433 bận bởi cluster khác, chọn cổng trống khi chuẩn bị, ví dụ `-DatabasePort 55434`; dùng cùng cổng khi chạy script. Khi dùng `-DatabaseRuntimeDirectory`, cấu hình nằm trong thư mục runtime được chọn; muốn chạy IDE với thư mục tùy chỉnh, đặt `SPRING_CONFIG_IMPORT=optional:file:/duong/dan/application-local.properties` trong Run Configuration. Script không ghi đè cấu hình local đã có.
+
+### Cách 2 — PostgreSQL có sẵn, dùng được trên Windows/macOS/Linux
+
+1. Cài JDK 21, khởi động PostgreSQL 18 và kết nối bằng tài khoản quản trị PostgreSQL qua `psql` hoặc pgAdmin. Tạo role và database riêng; thay mật khẩu ví dụ bằng mật khẩu bạn chọn:
+
+```sql
+CREATE ROLE algoventure LOGIN PASSWORD 'choose-your-own-database-password';
+CREATE DATABASE algoventure OWNER algoventure;
+```
+
+2. Từ thư mục repo, tạo `.runtime` và sao chép file mẫu:
+
+```powershell
+# Windows PowerShell
+New-Item -ItemType Directory -Force .runtime
+Copy-Item config/application-local.example.properties .runtime/application-local.properties
+```
+
+```sh
+# macOS / Linux
+mkdir -p .runtime
+cp config/application-local.example.properties .runtime/application-local.properties
+```
+
+3. Sửa `.runtime/application-local.properties`: URL/cổng database, username, mật khẩu vừa tạo và hai mật khẩu seed Admin/Instructor (ít nhất 10 ký tự). Thay toàn bộ giá trị `CHANGE_ME_...`; giữ `app.local-postgres.enabled=false` vì PostgreSQL do bạn quản lý. Không copy đè file nếu đã có cấu hình cần giữ.
+4. Chạy `AlgoVentureApplication.main()` trong IDE với JDK 21, hoặc dùng Maven Wrapper từ thư mục repo:
+
+```powershell
+# Windows
+.\mvnw.cmd spring-boot:run
+```
+
+```sh
+# macOS / Linux
+./mvnw spring-boot:run
+```
+
+Flyway tự tạo các bảng; không cần import SQL dump. File `.env.example` chỉ là danh sách biến tham khảo: **Spring Boot không tự đọc `.env`**. Có thể cấu hình bằng biến môi trường `DB_URL`, `DB_USER`, `DB_PASSWORD` và `SEED_*` thay cho file local. Biến môi trường của terminal chỉ có hiệu lực với tiến trình chạy từ terminal đó; IDE cần cấu hình môi trường riêng.
+
+### Kiểm tra sau khi chạy
 
 - Health: http://127.0.0.1:8081/api/health
 - Swagger: http://127.0.0.1:8081/swagger-ui/index.html
 - OpenAPI: http://127.0.0.1:8081/v3/api-docs
+
+Health phải trả HTTP 200. Database mới chỉ có nội dung/cấu hình khởi tạo và tài khoản seed nếu đã bật; không tự có lớp học hoặc tiến độ của máy khác. SMTP/AI là tùy chọn: xem các mục bên dưới để bật gửi email hoặc đề xuất AI. Đăng ký email/đặt lại bằng OTP cần cấu hình SMTP và khóa OTP; khởi động API thành công không đồng nghĩa đã bật các tính năng đó.
+
+### Lỗi thiết lập thường gặp
+
+| Lỗi | Cách xử lý |
+| --- | --- |
+| `JAVA_HOME`, `release version 21 not supported`, không có `javac` | Cài JDK 21 đầy đủ; kiểm tra JDK của terminal, Project SDK và Maven Runner trong IDE |
+| Không tìm thấy `initdb`/`pg_ctl`/`psql` | Cài công cụ PostgreSQL 18 hoặc đặt `POSTGRES_BIN` tới thư mục `bin` của bộ cài |
+| Không tìm thấy `DB_PASSWORD` / không kết nối được database | Hoàn tất Cách 1 hoặc Cách 2, chạy từ thư mục gốc repo; kiểm tra URL, port và mật khẩu của máy đang chạy |
+| Port 8081 đang được sử dụng | Dừng Backend cũ; nếu đổi `PORT` thì đổi cả proxy AdminUI và URL Unity |
+| PostgreSQL port đang được sử dụng | Dùng cổng của database bạn cấu hình hoặc chọn `-DatabasePort` khác cho cluster mới; không dùng nhầm mật khẩu giữa các cluster |
+| Đăng nhập HTTP local rồi mất phiên | `COOKIE_SECURE=false` cho local HTTP; khi deploy HTTPS dùng `true`; giữ cùng hostname trong cả phiên |
+| `TEST_DB_URL` khi chạy `test`/`verify` | Chuẩn bị database test riêng theo mục Kiểm thử; `package` mặc định cũng chạy test |
+| Flyway checksum/version không khớp | Pull đủ source/migration cùng phiên bản; giữ database và backup để đối chiếu, không sửa checksum hoặc xóa lịch sử tùy ý |
+| `Found more than one migration with version 24` sau khi pull bản V28 | Dừng Backend, chạy Maven `clean` và rebuild; kiểm tra đã pull đủ bản sửa V28. File SQL cũ có thể còn trong `target/classes` của lần build trước |
 
 ## Cấu trúc MVC
 
@@ -74,11 +167,11 @@ Backend tự phát lại quy tắc để chấm thao tác; `clientOutcome` chỉ
 
 ## Cấu hình máy khác hoặc triển khai
 
-Dùng PostgreSQL riêng và cung cấp `DB_URL`, `DB_USER`, `DB_PASSWORD` trong Environment variables của cấu hình Run trong IDE. Tham khảo `.env.example`; Spring không tự đọc `.env`. Không commit file `.runtime/application-local.properties` hoặc mật khẩu thật. Có thể tạo file local này thủ công thay cho biến môi trường.
+Làm theo một trong hai cách thiết lập ở đầu README. Khi triển khai, cung cấp `DB_URL`, `DB_USER`, `DB_PASSWORD` qua môi trường và dùng PostgreSQL do hạ tầng quản lý. Không commit `.runtime/application-local.properties`, `.runtime/dev-secrets.json`, dữ liệu PostgreSQL hoặc mật khẩu thật.
 
 Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEED_ENABLED=true`, `SEED_ADMIN_PASSWORD` và `SEED_INSTRUCTOR_PASSWORD` (ít nhất 10 ký tự), rồi tắt seed sau lần chạy đầu tiên. Dữ liệu tài khoản cũ không bị đổi mật khẩu.
 
-Các script PowerShell trong `scripts/` là tiện ích tùy chọn để khởi tạo database portable. Database portable mới mặc định dùng cổng **55433**. `-PrepareOnly` chuẩn bị DB và file cấu hình để chạy main từ IDE. Nếu dùng `-DatabaseRuntimeDirectory`, truyền đúng thư mục runtime và `-DatabasePort` của cluster tương ứng.
+Các script PowerShell chỉ là tiện ích phát triển Windows. Database riêng của script mặc định dùng cổng **55433**; PostgreSQL có sẵn thường dùng **5432**. URL đã cấu hình mới là nguồn xác định database, không suy ra từ tên thư mục hay database của người khác. Production cần HTTPS, `COOKIE_SECURE=true`, seed tắt sau bootstrap và reverse proxy `/api` cùng origin với frontend.
 
 ## Quên mật khẩu qua SMTP
 
@@ -112,14 +205,32 @@ Giữ các migration đã phát hành để cài database mới và nâng cấp 
 
 ## Kiểm thử
 
-GitHub Actions chạy `mvn verify` với JDK 21 và PostgreSQL 18 trên push và pull request. Flyway khởi tạo schema trên database test của từng job.
+GitHub Actions dùng Maven Wrapper, JDK 21 và PostgreSQL 18 trên push/pull request, chạy `verify` rồi khởi động JAR để kiểm tra HTTP health từ checkout không có cấu hình cá nhân.
 
-Để chạy local, đặt `TEST_DB_URL`, `TEST_DB_USER` và `TEST_DB_PASSWORD` trỏ tới database PostgreSQL test riêng.
-
-Các lệnh tương đương (tùy chọn):
+Nếu đã chuẩn bị database bằng script Windows ở Cách 1:
 
 ```powershell
-.\mvnw.cmd test
-.\mvnw.cmd -DskipTests package
-.\mvnw.cmd spring-boot:run
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-backend.ps1
 ```
+
+Script dùng database riêng `algoventure_test`, không chạy bộ test lên `algoventure`. Nếu đã chọn runtime/cổng khác, truyền cùng `-DatabaseRuntimeDirectory` và `-DatabasePort`. Các cluster đã dừng cần được chuẩn bị/khởi động lại bằng `start-backend.ps1 -PrepareOnly` trước.
+
+Với PostgreSQL do bạn quản lý, tạo database **riêng dành cho test** (ví dụ `algoventure_test`, owner `algoventure`), rồi đặt biến trước khi chạy:
+
+```powershell
+# Windows PowerShell — điền đúng thông tin database test của bạn
+$env:TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/algoventure_test'
+$env:TEST_DB_USER = 'algoventure'
+$env:TEST_DB_PASSWORD = 'your-test-database-password'
+.\mvnw.cmd clean verify
+```
+
+```sh
+# macOS / Linux
+export TEST_DB_URL='jdbc:postgresql://127.0.0.1:5432/algoventure_test'
+export TEST_DB_USER='algoventure'
+export TEST_DB_PASSWORD='your-test-database-password'
+./mvnw clean verify
+```
+
+Test profile không dùng cấu hình PostgreSQL portable của IDE. Nếu muốn build JAR để chạy API mà chưa chuẩn bị database test, dùng `.\mvnw.cmd -DskipTests clean package` (Windows) hoặc `./mvnw -DskipTests clean package` (macOS/Linux); sau đó `java -jar target/algoventure-api-0.1.0.jar`. Bỏ qua test khi đóng gói không thay thế bước `verify` trước khi gửi thay đổi lên GitHub.

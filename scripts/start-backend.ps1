@@ -6,123 +6,113 @@ param(
     [string]$DatabaseRuntimeDirectory
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'dev-runtime.ps1')
+$runtime = Get-DevRuntime $DatabaseRuntimeDirectory
+$jdk = Resolve-DevJdk
+$postgresBin = Resolve-DevPostgres $runtime
+$DatabasePort = Get-DevDatabasePort $runtime $DatabasePort $PSBoundParameters.ContainsKey('DatabasePort')
 $backendPort = if ($env:PORT) { [int]$env:PORT } else { 8081 }
-$listener = Get-NetTCPConnection -LocalPort $backendPort -State Listen -ErrorAction SilentlyContinue
-if ($listener -and -not $PrepareOnly) { throw "Port $backendPort is already in use. Stop the existing backend, or set `$env:PORT to another port." }
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$runtimeDir = if ($DatabaseRuntimeDirectory) { [System.IO.Path]::GetFullPath($DatabaseRuntimeDirectory) } else { Join-Path $projectRoot '.runtime' }
-New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
-
-# Tools are scoped to this project workflow; no system PATH changes.
-$toolsDir = Join-Path $env:LOCALAPPDATA 'AlgoVenture\tools'
-if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {
-    $jdk = Get-ChildItem -LiteralPath $toolsDir -Directory -Filter 'jdk-*' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $jdk) {
-        $jdk = Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.jdks') -Directory -ErrorAction SilentlyContinue |
-            Where-Object { Test-Path (Join-Path $_.FullName 'bin\javac.exe') } |
-            Where-Object { (Get-Content -LiteralPath (Join-Path $_.FullName 'release') -ErrorAction SilentlyContinue) -match '^JAVA_VERSION="21\.' } |
-            Sort-Object Name -Descending | Select-Object -First 1
+if (-not $PrepareOnly -and (Test-DevPortOpen $backendPort)) {
+    throw "Backend port $backendPort is occupied. Stop that backend or set PORT to a free port."
+}
+$backendJar = Join-Path $runtime.ProjectRoot 'target\algoventure-api-0.1.0.jar'
+if ($PrepareOnly -and -not (Test-Path -LiteralPath (Join-Path $postgresBin 'psql.exe')) -and -not (Test-Path -LiteralPath $backendJar)) {
+    throw '-PrepareOnly needs PostgreSQL psql.exe, or an existing backend jar for the JDBC fallback. Install PostgreSQL command-line tools or first run .\mvnw.cmd -DskipTests package.'
+}
+if (-not $PrepareOnly -and $SkipBuild -and -not (Test-Path -LiteralPath $backendJar)) {
+    throw '-SkipBuild requires an existing target\algoventure-api-0.1.0.jar. Omit -SkipBuild for the first run.'
+}
+$clusterRunning = $false
+if (Test-Path -LiteralPath (Join-Path $runtime.DatabaseDirectory 'PG_VERSION')) {
+    $clusterRunning = Test-DevClusterRunning $runtime $postgresBin $DatabasePort
+}
+if (-not $clusterRunning -and (Test-DevPortOpen $DatabasePort)) {
+    throw "Database port $DatabasePort is occupied by a different process. Choose a free -DatabasePort and a separate -DatabaseRuntimeDirectory."
+}
+New-Item -ItemType Directory -Force -Path $runtime.Directory | Out-Null
+$savedEnvironment = Save-DevEnvironment @('JAVA_HOME', 'MAVEN_OPTS', 'SPRING_DATASOURCE_URL', 'SPRING_DATASOURCE_USERNAME',
+    'SPRING_DATASOURCE_PASSWORD', 'APP_LOCAL_POSTGRES_ENABLED', 'APP_SEED_ENABLED', 'APP_SEED_ADMIN_PASSWORD',
+    'APP_SEED_INSTRUCTOR_PASSWORD', 'AI_SERVICE_URL', 'SERVER_PORT')
+try {
+    $env:JAVA_HOME = $jdk
+    # Keep the JDK selector's Windows TCP fallback scoped to this runtime.
+    $socketDirectory = Join-Path $runtime.Directory 'tcp-loopback-only\unavailable'
+    $env:MAVEN_OPTS = ($env:MAVEN_OPTS + ' -Djdk.net.unixdomain.tmpdir=.runtime/tcp-loopback-only/unavailable').Trim()
+    if (-not $PrepareOnly -and -not $SkipBuild) {
+        Push-Location $runtime.ProjectRoot
+        try {
+            & '.\mvnw.cmd' -B -ntp '-DskipTests' clean package
+            if ($LASTEXITCODE -ne 0) { throw 'Backend packaging failed. No test database is needed for this bootstrap build.' }
+        } finally { Pop-Location }
     }
-    if (-not $jdk) { throw 'Install JDK 21 and set JAVA_HOME, or place a Temurin JDK under %LOCALAPPDATA%\AlgoVenture\tools.' }
-    $env:JAVA_HOME = $jdk.FullName
-}
-$postgresBin = if ($env:POSTGRES_BIN) { $env:POSTGRES_BIN } else { 'C:\Program Files\PostgreSQL\18\bin' }
-if (-not $env:POSTGRES_BIN -and -not (Test-Path (Join-Path $postgresBin 'initdb.exe'))) {
-    $portable = Get-ChildItem -LiteralPath $toolsDir -Directory -ErrorAction SilentlyContinue |
-        Where-Object { Test-Path (Join-Path $_.FullName 'bin\initdb.exe') } |
-        Sort-Object Name -Descending | Select-Object -First 1
-    if ($portable) { $postgresBin = Join-Path $portable.FullName 'bin' }
-}
-if (-not (Test-Path (Join-Path $postgresBin 'initdb.exe'))) { throw 'Set POSTGRES_BIN to the PostgreSQL bin directory.' }
-if (-not $SkipBuild) {
-    Push-Location $projectRoot
+    $secrets = Get-DevSecrets $runtime -Create
+    if (-not (Test-Path -LiteralPath (Join-Path $runtime.DatabaseDirectory 'PG_VERSION'))) {
+        if (Test-Path -LiteralPath $runtime.DatabaseDirectory) {
+            if (@(Get-ChildItem -LiteralPath $runtime.DatabaseDirectory -Force).Count -gt 0) {
+                throw 'The postgres directory is nonempty but is not an initialized cluster. Inspect it or choose another runtime directory; nothing was deleted.'
+            }
+        }
+        $passwordFile = Join-Path $runtime.Directory ('initdb-password-' + [guid]::NewGuid().ToString('N') + '.txt')
+        Write-NewDevFile $passwordFile ([string]$secrets.databasePassword)
+        try {
+            & (Join-Path $postgresBin 'initdb.exe') -D $runtime.DatabaseDirectory -U algoventure -A scram-sha-256 --encoding=UTF8 --locale=C "--pwfile=$passwordFile"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the isolated PostgreSQL cluster.' }
+        } finally { Remove-Item -LiteralPath $passwordFile -ErrorAction SilentlyContinue }
+    }
+    if (-not $clusterRunning) {
+        $emptyInput = Join-Path $runtime.Directory 'pg-start-input.txt'
+        if (-not (Test-Path -LiteralPath $emptyInput)) { Write-NewDevFile $emptyInput '' }
+        $start = Start-Process -FilePath (Join-Path $postgresBin 'pg_ctl.exe') -WindowStyle Hidden -PassThru `
+            -ArgumentList @('-D', ('"{0}"' -f $runtime.DatabaseDirectory), '-l', ('"{0}"' -f (Join-Path $runtime.Directory 'postgres.log')),
+                '-o', ('"-h 127.0.0.1 -p {0}"' -f $DatabasePort), '-w', 'start') `
+            -RedirectStandardOutput (Join-Path $runtime.Directory 'pg-start.log') `
+            -RedirectStandardError (Join-Path $runtime.Directory 'pg-start-error.log') `
+            -RedirectStandardInput $emptyInput
+        if (-not $start.WaitForExit(30000) -or -not (Test-DevClusterRunning $runtime $postgresBin $DatabasePort)) {
+            throw "PostgreSQL did not start. See logs in $($runtime.Directory)."
+        }
+    }
+    Initialize-DevDatabase $runtime $postgresBin $DatabasePort $secrets 'algoventure' $jdk
+    if (-not (Test-Path -LiteralPath $runtime.MetadataFile)) {
+        Write-NewDevFile $runtime.MetadataFile (@{ databasePort = $DatabasePort; databaseDirectory = $runtime.DatabaseDirectory; postgresBin = $postgresBin } | ConvertTo-Json)
+    }
+    if (-not (Test-Path -LiteralPath $runtime.ConfigFile)) {
+        $configuration = @(
+            '# Generated for this portable development instance. Keep this file out of Git.'
+            "spring.datasource.url=jdbc:postgresql://127.0.0.1:$DatabasePort/algoventure"
+            'spring.datasource.username=algoventure'
+            ('spring.datasource.password=' + (ConvertTo-DevProperty $secrets.databasePassword))
+            'app.local-postgres.enabled=true'
+            ('app.local-postgres.pg-ctl=' + (ConvertTo-DevProperty ((Join-Path $postgresBin 'pg_ctl.exe').Replace('\', '/'))))
+            ('app.local-postgres.data-directory=' + (ConvertTo-DevProperty $runtime.DatabaseDirectory.Replace('\', '/')))
+            'app.seed.enabled=true'
+            ('app.seed.admin-password=' + (ConvertTo-DevProperty $secrets.adminPassword))
+            ('app.seed.instructor-password=' + (ConvertTo-DevProperty $secrets.instructorPassword))
+        ) -join [Environment]::NewLine
+        Write-NewDevFile $runtime.ConfigFile $configuration
+    } else { Write-Host "Existing local configuration retained: $($runtime.ConfigFile)" }
+    Write-Host "Portable database ready on 127.0.0.1:$DatabasePort. Configuration: $($runtime.ConfigFile)"
+    Write-Host "Initial seed credentials are stored in $($runtime.SecretsFile). Existing accounts keep their current passwords."
+    if ($PrepareOnly) {
+        if ($DatabaseRuntimeDirectory) { Write-Host 'For IDE Run with a custom runtime, import the configuration path printed above explicitly.' }
+        else { Write-Host 'Run AlgoVentureApplication.main() in your IDE, or run this script without -PrepareOnly.' }
+        return
+    }
+    $env:SPRING_DATASOURCE_URL = "jdbc:postgresql://127.0.0.1:$DatabasePort/algoventure"
+    $env:SPRING_DATASOURCE_USERNAME = 'algoventure'
+    $env:SPRING_DATASOURCE_PASSWORD = [string]$secrets.databasePassword
+    $env:APP_LOCAL_POSTGRES_ENABLED = 'false'
+    # Generated configuration enables the first seed. Later local edits and explicit
+    # Spring environment overrides remain authoritative; existing accounts are never reset.
+    if (-not $env:APP_SEED_ENABLED -and $env:SEED_ENABLED) { $env:APP_SEED_ENABLED = $env:SEED_ENABLED }
+    if (-not $env:APP_SEED_ADMIN_PASSWORD -and $env:SEED_ADMIN_PASSWORD) { $env:APP_SEED_ADMIN_PASSWORD = $env:SEED_ADMIN_PASSWORD }
+    if (-not $env:APP_SEED_INSTRUCTOR_PASSWORD -and $env:SEED_INSTRUCTOR_PASSWORD) { $env:APP_SEED_INSTRUCTOR_PASSWORD = $env:SEED_INSTRUCTOR_PASSWORD }
+    $env:SERVER_PORT = [string]$backendPort
+    if ($ExperimentalAi) { $env:AI_SERVICE_URL = 'http://127.0.0.1:8000' }
+    Push-Location $runtime.ProjectRoot
     try {
-        & '.\mvnw.cmd' -B -ntp package
-        if ($LASTEXITCODE -ne 0) { throw 'Backend build failed.' }
+        $localConfig = 'optional:file:' + $runtime.ConfigFile.Replace('\', '/')
+        & (Join-Path $jdk 'bin\java.exe') "-Djdk.net.unixdomain.tmpdir=$socketDirectory" -jar $backendJar "--spring.config.additional-location=$localConfig"
+        if ($LASTEXITCODE -ne 0) { throw 'Backend stopped with an error; see the output above.' }
     } finally { Pop-Location }
-}
-$backendJar = Join-Path $projectRoot 'target\algoventure-api-0.1.0.jar'
-if (-not (Test-Path -LiteralPath $backendJar)) { throw 'Build the backend before using -SkipBuild.' }
-$secretsFile = Join-Path $runtimeDir 'dev-secrets.json'
-if (-not (Test-Path -LiteralPath $secretsFile)) {
-    @{ databasePassword = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')) } | ConvertTo-Json | Set-Content -LiteralPath $secretsFile -Encoding utf8
-}
-$localSecrets = Get-Content -LiteralPath $secretsFile -Raw | ConvertFrom-Json
-$databaseDir = Join-Path $runtimeDir 'postgres'
-if (-not (Test-Path (Join-Path $databaseDir 'PG_VERSION'))) {
-    $passwordFile = Join-Path $runtimeDir 'initdb-password.txt'
-    $localSecrets.databasePassword | Set-Content -LiteralPath $passwordFile -Encoding ascii
-    & (Join-Path $postgresBin 'initdb.exe') -D $databaseDir -U algoventure -A scram-sha-256 --encoding=UTF8 --locale=C "--pwfile=$passwordFile"
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to initialize the isolated development database.' }
-    Remove-Item -LiteralPath $passwordFile
-}
-& (Join-Path $postgresBin 'pg_ctl.exe') status -D $databaseDir *> $null
-if ($LASTEXITCODE -ne 0) {
-    # pg_ctl launches a persistent server. Do not let that child inherit the
-    # PowerShell pipeline: inherited handles can keep the native command blocked
-    # after "server started", preventing the Java backend from ever launching.
-    $pgStart = Start-Process -FilePath (Join-Path $postgresBin 'pg_ctl.exe') -WindowStyle Hidden -PassThru `
-        -ArgumentList @('-D', ('"{0}"' -f $databaseDir), '-l', ('"{0}"' -f (Join-Path $runtimeDir 'postgres.log')), '-o', ('"-h 127.0.0.1 -p {0}"' -f $DatabasePort), '-w', 'start') `
-        -RedirectStandardOutput (Join-Path $runtimeDir 'pg-start.log') `
-        -RedirectStandardError (Join-Path $runtimeDir 'pg-start-error.log')
-    if (-not $pgStart.WaitForExit(30000)) { throw 'PostgreSQL startup timed out; see .runtime/postgres.log.' }
-    # Some Windows PostgreSQL builds return a non-zero pg_ctl exit code even
-    # after reporting "server started". The listening socket is authoritative.
-    $databaseListener = Get-NetTCPConnection -LocalPort $DatabasePort -State Listen -ErrorAction SilentlyContinue
-    if (-not $databaseListener) { throw 'Failed to start development PostgreSQL; see .runtime/postgres.log and .runtime/pg-start-error.log.' }
-}
-$env:PGPASSWORD = $localSecrets.databasePassword
-try {
-  if (-not (Test-Path (Join-Path $postgresBin 'psql.exe')) -or -not (Test-Path (Join-Path $postgresBin 'createdb.exe'))) {
-    # Minimal portable distributions still have a real PostgreSQL server. Use
-    # the application's bundled JDBC driver for database creation in that case.
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $jar = [System.IO.Compression.ZipFile]::OpenRead($backendJar)
-    try {
-        $entry = $jar.Entries | Where-Object { $_.FullName -like 'BOOT-INF/lib/postgresql-*.jar' } | Select-Object -First 1
-        if (-not $entry) { throw 'PostgreSQL JDBC driver is missing from the backend build.' }
-        $driverJar = Join-Path $runtimeDir 'postgresql-driver.jar'
-        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $driverJar, $true)
-    } finally { $jar.Dispose() }
-    $env:DB_PASSWORD = $localSecrets.databasePassword
-    $env:DEV_DB_PORT = [string]$DatabasePort
-    & (Join-Path $env:JAVA_HOME 'bin\java.exe') -cp $driverJar (Join-Path $PSScriptRoot 'EnsureDevDatabase.java')
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare the development database.' }
-  } else {
-    $databaseExists = & (Join-Path $postgresBin 'psql.exe') -h 127.0.0.1 -p $DatabasePort -U algoventure -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='algoventure'"
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot connect to development PostgreSQL.' }
-    if ($databaseExists -ne '1') {
-        & (Join-Path $postgresBin 'createdb.exe') -h 127.0.0.1 -p $DatabasePort -U algoventure algoventure
-        if ($LASTEXITCODE -ne 0) { throw 'Failed to create development database.' }
-    }
-  }
-} finally { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
-$env:DB_URL = "jdbc:postgresql://127.0.0.1:$DatabasePort/algoventure"
-$env:DB_USER = 'algoventure'
-$env:DB_PASSWORD = $localSecrets.databasePassword
-$env:SEED_ENABLED = 'true'
-if ($ExperimentalAi) { $env:AI_SERVICE_URL = 'http://127.0.0.1:8000' }
-if (-not $env:SEED_ADMIN_PASSWORD) { $env:SEED_ADMIN_PASSWORD = 'Admin@12345' }
-if (-not $env:SEED_INSTRUCTOR_PASSWORD) { $env:SEED_INSTRUCTOR_PASSWORD = 'Instructor@12345' }
-$localConfigDirectory = Join-Path $projectRoot '.runtime'
-New-Item -ItemType Directory -Force -Path $localConfigDirectory | Out-Null
-@"
-spring.datasource.url=`${DB_URL:jdbc:postgresql://127.0.0.1:$DatabasePort/algoventure}
-spring.datasource.username=`${DB_USER:algoventure}
-spring.datasource.password=`${DB_PASSWORD:$($localSecrets.databasePassword)}
-app.local-postgres.enabled=true
-app.local-postgres.pg-ctl=$($postgresBin.Replace('\','/'))/pg_ctl.exe
-app.local-postgres.data-directory=$($databaseDir.Replace('\','/'))
-app.seed.enabled=`${SEED_ENABLED:true}
-app.seed.admin-password=`${SEED_ADMIN_PASSWORD:$($env:SEED_ADMIN_PASSWORD)}
-app.seed.instructor-password=`${SEED_INSTRUCTOR_PASSWORD:$($env:SEED_INSTRUCTOR_PASSWORD)}
-"@.Replace('\$', '$') | Set-Content -LiteralPath (Join-Path $localConfigDirectory 'application-local.properties') -Encoding utf8
-if ($PrepareOnly) { Write-Host 'Database ready. Run AlgoVentureApplication.main() in your IDE.'; return }
-Push-Location $projectRoot
-try {
-    # This Windows host rejects AF_UNIX connect. A nonexistent socket directory
-    # makes the JDK selector use its built-in TCP loopback fallback instead.
-    $socketDir = Join-Path $toolsDir 'tcp-loopback-only\unavailable'
-    & (Join-Path $env:JAVA_HOME 'bin\java.exe') "-Djdk.net.unixdomain.tmpdir=$socketDir" -jar 'target\algoventure-api-0.1.0.jar'
-    if ($LASTEXITCODE -ne 0) { throw 'Backend process stopped with an error.' }
-} finally { Pop-Location }
+} finally { Restore-DevEnvironment $savedEnvironment }
