@@ -29,6 +29,33 @@ public final class SortTrace {
     return won && !trace.remaining();
   }
 
+  /** Replays only supplied decisions; reaching the next decision is a valid unfinished prefix. */
+  public static boolean validatePrefix(String lesson, List<Integer> input, List<GameplayActionRequest> actions) {
+    if (!supports(lesson) || input == null || input.size() < 2 || input.size() > 64
+        || input.stream().anyMatch(java.util.Objects::isNull) || actions == null
+        || actions.stream().anyMatch(a -> a == null || a.index() == null || a.index() < 0
+            || a.target() != null && a.target() < 0)) return false;
+    var trace = new Trace(actions, true);
+    try {
+      boolean won = switch (lesson) {
+        case "selection" -> selection(input, trace);
+        case "insertion" -> insertion(input, trace);
+        case "merge" -> merge(input, trace);
+        case "quick" -> quick(input, trace);
+        default -> false;
+      };
+      return won && !trace.remaining();
+    } catch (IncompletePrefix expected) {
+      return true;
+    } catch (IndexOutOfBoundsException | IllegalArgumentException malformed) {
+      return false;
+    }
+  }
+
+  private static final class IncompletePrefix extends RuntimeException {
+    IncompletePrefix() { super(null, null, false, false); }
+  }
+
   private static ArrayList<Integer> ids(int size) {
     return new ArrayList<>(IntStream.range(0, size).boxed().toList());
   }
@@ -135,6 +162,29 @@ public final class SortTrace {
     return groups.getFirst().output.size() == input.size();
   }
 
+  /** Checks the physical slot omitted from the older completion proof's group-only action. */
+  public static boolean validateMergeSlot(List<Integer> input, List<GameplayActionRequest> prefix,
+      String action, int itemId, int targetGroup, int slot) {
+    if (input == null || prefix == null || slot < 0) return false;
+    var candidate = new ArrayList<>(prefix);
+    candidate.add(new GameplayActionRequest(action, itemId, targetGroup));
+    if (!validatePrefix("merge", input, candidate)) return false;
+    var groups = new ArrayList<Group>();
+    build(groups, 0, input.size(), 0);
+    int[] owners = new int[input.size()];
+    for (var previous : prefix) {
+      int id = previous.index();
+      var target = groups.get(previous.target());
+      if ("merge".equals(previous.action())) {
+        groups.get(owners[id]).taken++;
+        target.output.add(id);
+      }
+      owners[id] = target.id;
+    }
+    var target = groups.get(targetGroup);
+    return slot < target.count && slot == ("split".equals(action) ? itemId - target.start : target.output.size());
+  }
+
   private static boolean validMergeAction(GameplayActionRequest action, String kind, int size, int groups) {
     return action != null && kind.equals(action.action()) && action.index() < size
         && action.target() != null && action.target() < groups;
@@ -172,10 +222,16 @@ public final class SortTrace {
   private static final class Trace {
     private final List<GameplayActionRequest> actions;
     private int cursor;
+    private final boolean prefix;
 
-    Trace(List<GameplayActionRequest> actions) { this.actions = actions; }
+    Trace(List<GameplayActionRequest> actions) { this(actions, false); }
+    Trace(List<GameplayActionRequest> actions, boolean prefix) { this.actions = actions; this.prefix = prefix; }
     boolean remaining() { return cursor < actions.size(); }
-    GameplayActionRequest next() { return remaining() ? actions.get(cursor++) : null; }
+    GameplayActionRequest next() {
+      if (remaining()) return actions.get(cursor++);
+      if (prefix) throw new IncompletePrefix();
+      return null;
+    }
     int take(String kind) {
       var action = next();
       return action != null && kind.equals(action.action()) && action.target() == null ? action.index() : -1;

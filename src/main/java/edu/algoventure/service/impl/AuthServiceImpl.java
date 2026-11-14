@@ -2,7 +2,7 @@ package edu.algoventure.service.impl;
 
 import edu.algoventure.dto.request.LoginRequest;
 import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
-import edu.algoventure.repository.LearnerProfileRepository;
+import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.service.LearnerProfileService;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.exception.ApplicationException;
@@ -33,7 +33,7 @@ import org.springframework.stereotype.Service;
 public class AuthServiceImpl implements AuthService {
     private final AccountService users;
 
-    private final LearnerProfileRepository profiles;
+    private final AccountRepository accounts;
     private final LearnerProfileService learnerProfiles;
     private final AuditService audit;
 
@@ -67,7 +67,7 @@ public class AuthServiceImpl implements AuthService {
     @Transactional(readOnly = true)
     public AccountResponse profile(Authentication auth) {
         var account = me(auth);
-        profiles.findById(account.id()).ifPresent(profile -> account.setDisplayName(profile.getDisplayName()));
+        accounts.findGameDisplayName(account.id()).ifPresent(account::setDisplayName);
         return account;
     }
 
@@ -86,17 +86,17 @@ public class AuthServiceImpl implements AuthService {
         if (!Objects.equals(before.getAddress(), after.getAddress())) changed.add("address");
         if (UserRole.LEARNER.value().equals(before.role())) {
             learnerProfiles.ensureProfile(before.id(), after.name());
-            profiles.findById(before.id()).ifPresent(profile -> {
-                if (form.getDisplayName() != null) {
-                    String name = form.getDisplayName().trim();
-                    if (name.length() < 2) throw ApplicationException.validationFailed("Tên hiển thị cần ít nhất 2 ký tự.");
-                    if (!name.equals(profile.getDisplayName())) {
-                        changed.add("displayName");
-                        profile.update(name, profile.getAvatar(), profile.getAvatarImage());
-                    }
+            String displayName = accounts.findGameDisplayName(before.id()).orElseThrow();
+            if (form.getDisplayName() != null) {
+                String name = form.getDisplayName().trim();
+                if (name.length() < 2) throw ApplicationException.validationFailed("Tên hiển thị cần ít nhất 2 ký tự.");
+                if (!name.equals(displayName)) {
+                    changed.add("displayName");
+                    accounts.updateGameDisplayName(before.id(), name);
+                    displayName = name;
                 }
-                after.setDisplayName(profile.getDisplayName());
-            });
+            }
+            after.setDisplayName(displayName);
         }
         if (!changed.isEmpty()) audit.logAccountChange(before.id(), before.role() + ".profile.update", before.id(), changed);
         return after;

@@ -17,13 +17,12 @@ import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
-import edu.algoventure.model.BubbleChallenge;
-import edu.algoventure.model.LearnerProfile;
+import edu.algoventure.model.GameChallenge;
 import edu.algoventure.repository.AlgorithmRepository;
-import edu.algoventure.repository.BubbleChallengeRepository;
+import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.GameFeatures;
-import edu.algoventure.repository.LearnerProfileRepository;
-import edu.algoventure.repository.LessonCompletionRepository;
+import edu.algoventure.repository.AccountRepository;
+import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameService;
 import edu.algoventure.service.GameStateService;
@@ -69,9 +68,9 @@ public class GameServiceImpl implements GameService {
     private final GameStateService gameState;
 
     private final AlgorithmRepository algorithms;
-    private final LearnerProfileRepository profiles;
-    private final LessonCompletionRepository lessonCompletions;
-    private final BubbleChallengeRepository challenges;
+    private final AccountRepository accounts;
+    private final CompletionRecordRepository lessonCompletions;
+    private final GameChallengeRepository challenges;
     private final GameFeatures features;
 
     public String user(Authentication auth) {
@@ -107,7 +106,8 @@ public class GameServiceImpl implements GameService {
 
     public GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v) {
         String uid = user(auth);
-        profiles.findById(uid).orElseThrow(ResourceNotFoundException::new).update(v.getName().trim(), v.getAvatar().value(), v.getAvatarImage());
+        if (accounts.updateGameProfile(uid, v.getName().trim(), v.getAvatar().value(), v.getAvatarImage()) != 1)
+            throw new ResourceNotFoundException();
         return gameState.state(uid);
     }
 
@@ -141,7 +141,7 @@ public class GameServiceImpl implements GameService {
                 if (input.get(i) > input.get(j)) inversions++;
         if (custom == null && inversions < 8) Collections.reverse(input);
         String id = s.id();
-        challenges.save(new BubbleChallenge(id, uid, s.encode(input), assignmentId, difficulty.value()));
+        challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(input)));
         return new BubbleChallengeResponse(id, input, assignmentId == null ? null : difficulty.value(),
                 assignmentId == null ? null : timeLimitSeconds);
     }
@@ -167,14 +167,14 @@ public class GameServiceImpl implements GameService {
             throw ApplicationException.validationFailed("Thời gian xếp hạng không hợp lệ.");
         String uid = user(auth);
         Instant since = period.equals("weekly") ? LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant() : Instant.EPOCH;
-        var active = profiles.findActiveProfiles(UserRole.LEARNER, UserStatus.ACTIVE);
+        var active = accounts.findActiveGameProfiles(UserRole.LEARNER.code(), UserStatus.ACTIVE.code());
         var userIds = active.stream().map(profile -> profile.getUserId()).toList();
         var scores = lessonCompletions.findLeaderboardCompletions(userIds).stream()
                 .filter(completion -> !completion.getCompletedAt().isBefore(since))
-                .collect(Collectors.groupingBy(LessonCompletionRepository.LeaderboardCompletion::getUserId, Collectors.counting()));
+                .collect(Collectors.groupingBy(CompletionRecordRepository.LeaderboardCompletion::getUserId, Collectors.counting()));
         var ordered = active.stream()
-                .sorted(Comparator.<LearnerProfile>comparingLong(profile -> scores.getOrDefault(profile.getUserId(), 0L))
-                        .reversed().thenComparing(LearnerProfile::getUserId)).toList();
+                .sorted(Comparator.<AccountRepository.GameProfile>comparingLong(profile -> scores.getOrDefault(profile.getUserId(), 0L))
+                        .reversed().thenComparing(AccountRepository.GameProfile::getUserId)).toList();
         var entries = IntStream.range(0, ordered.size()).mapToObj(index -> {
             var profile = ordered.get(index);
             String id = profile.getUserId();

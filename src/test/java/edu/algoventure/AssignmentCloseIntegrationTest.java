@@ -102,7 +102,7 @@ class AssignmentCloseIntegrationTest {
       assertEquals(1, instructorBefore.path("completedLessons").asInt());
       assertEquals(timestamp, completionTime(data, id));
       assertEquals(timestamp, jdbc.queryForObject(
-          "SELECT CAST(completed_at AS text) FROM assignment_progress WHERE assignment_id=? AND user_id=?",
+          "SELECT CAST(progress_completed_at AS text) FROM completion_records WHERE assignment_id IS NOT NULL AND progress_recorded AND assignment_id=? AND user_id=?",
           String.class, id, data.uid));
       var appended = gameplay(id, List.of(((List<?>) start.get("events")).getFirst(), gameplayEvent(2, "completed")));
       upload(data, logId, appended).andExpect(status().isConflict());
@@ -275,8 +275,7 @@ class AssignmentCloseIntegrationTest {
     @Override
     public void close() {
       transaction.executeWithoutResult(ignored -> {
-        for (String table : List.of("quiz_attempts", "assignment_completions", "lesson_completion_receipts",
-            "practice_events", "lesson_completions", "learning_attempts", "learner_sessions", "learner_profiles")) {
+        for (String table : List.of("quiz_attempts", "completion_records", "accepted_attempts", "learning_attempts", "game_challenges")) {
           jdbc.update("DELETE FROM " + table + " WHERE user_id=?", uid);
         }
         jdbc.update("DELETE FROM enrollments WHERE user_id=?", uid);
@@ -377,11 +376,17 @@ class AssignmentCloseIntegrationTest {
   }
 
   private int count(String table, String key, String value) {
-    return jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE " + key + "=?", Integer.class, value);
+    String source = switch (table) {
+      case "assignment_completions" -> "completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND ";
+      case "assignment_progress" -> "completion_records WHERE assignment_id IS NOT NULL AND progress_recorded AND ";
+      case "practice_events" -> "accepted_attempts WHERE practice_event_id IS NOT NULL AND ";
+      default -> table + " WHERE ";
+    };
+    return jdbc.queryForObject("SELECT COUNT(*) FROM " + source + key + "=?", Integer.class, value);
   }
 
   private String completionTime(Scenario data, String id) {
-    return jdbc.queryForObject("SELECT CAST(completed_at AS text) FROM assignment_completions WHERE assignment_id=? AND user_id=?",
+    return jdbc.queryForObject("SELECT CAST(completed_at AS text) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",
         String.class, id, data.uid);
   }
 }

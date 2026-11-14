@@ -12,9 +12,9 @@ Backend Spring Boot độc lập cho Admin, Instructor, Learner và Game. Java 2
 
 VS Code cũng có cấu hình **Run AlgoVentureApplication** trong Run and Debug.
 
-Trên máy hiện tại, file `.runtime/application-local.properties` trỏ tới PostgreSQL ở **127.0.0.1:5432/algoventure**. Tài khoản, lớp và lịch sử dùng database hiện có. File cấu hình local chứa thông tin kết nối và được loại khỏi Git. Source code không phụ thuộc thư mục AdminUI.
+File `.runtime/application-local.properties` giữ cấu hình database riêng của máy và được loại khỏi Git. Môi trường phát triển hiện tại dùng database portable **127.0.0.1:55433/algoventure**. Server PostgreSQL khác ở cổng 5432 không phải database của backend này. Source code không phụ thuộc thư mục AdminUI.
 
-Cấu hình local hiện dùng dịch vụ PostgreSQL trên Windows. Dịch vụ cần chạy trước khi bấm Run Application. Với PostgreSQL portable đã khởi tạo trên loopback, có thể bật `app.local-postgres.enabled=true` và chỉ định đúng `pg-ctl` cùng thư mục dữ liệu. Khi deploy hoặc kết nối database bên ngoài, quản lý PostgreSQL bằng dịch vụ hạ tầng.
+Cấu hình portable có thể tự khởi động PostgreSQL cùng backend bằng `app.local-postgres.enabled=true`, đường dẫn `pg-ctl` và thư mục dữ liệu đã khởi tạo. Khi deploy hoặc kết nối database bên ngoài, tắt tùy chọn này và quản lý PostgreSQL bằng dịch vụ hạ tầng.
 
 - Health: http://127.0.0.1:8081/api/health
 - Swagger: http://127.0.0.1:8081/swagger-ui/index.html
@@ -44,7 +44,15 @@ Luồng xử lý đi từ Controller qua Service và Spring Data JPA đến Post
 
 `model/converter` chứa các JPA `AttributeConverter`. Chẳng hạn, Hibernate ghi `UserStatus.DEACTIVATED` thành `SMALLINT 3` và đọc `3` về cùng enum. Jackson vẫn trả `"Deactive"` theo hợp đồng API. Các converter dùng mã lưu trữ cố định nên thứ tự khai báo enum có thể thay đổi an toàn.
 
-Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặc `AccountStatusException`. `GlobalExceptionHandler` chuyển lỗi nghiệp vụ thành HTTP status và `ApiErrorResponse` tại biên REST. Game xác thực bằng JWT và tạo hồ sơ learner ở lần gọi API game đầu tiên.
+Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặc `AccountStatusException`. `GlobalExceptionHandler` chuyển lỗi nghiệp vụ thành HTTP status và `ApiErrorResponse` tại biên REST. Game xác thực bằng JWT và khởi tạo các trường hồ sơ game trong `app_users` ở lần gọi API game đầu tiên.
+
+## Database V24
+
+Schema hiện hành của mã nguồn có **22 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê đầy đủ các bảng, ánh xạ dữ liệu trước/sau V24 và điều kiện truy vấn để giữ đúng phạm vi hoàn thành.
+
+V24 gộp hồ sơ game vào `app_users`, đề Bubble vào `game_challenges`, biên nhận/lịch sử thực hành vào `accepted_attempts`, và kết quả hoàn thành vào `completion_records`. `assignment_lessons` trở thành nguồn duy nhất của danh sách/cấu hình bài giao; API `lessonIds`/`lessonConfigs` giữ nguyên. Log của cả 34 bài vẫn ở `learning_attempts` và `learning_interactions`; phản hồi AI ở `adaptive_recommendations`.
+
+Tên tài khoản và tên game vẫn tách riêng; ID game, ảnh, lịch sử và các thời điểm gốc được giữ. Auth/danh sách tài khoản không tải ảnh avatar. Những bảng tương thích cũ chỉ được bỏ sau khi V24 kiểm tra dữ liệu tương đương hoặc rỗng. Sao lưu và chạy thử trên database phục hồi riêng trước khi nâng database đang sử dụng; không chạy backend cũ với schema V24.
 
 ## Kết nối Admin UI và Game
 
@@ -55,6 +63,12 @@ Backend vẫn lắng nghe `127.0.0.1:8081`. Proxy `/api` trong Admin UI và Game
 - Swagger mô tả cả hai payload của `PUT /api/game/me/learning-attempts/{attemptId}`. Bubble Sort dùng URL gốc, gameplay dùng `?format=gameplay-v1`.
 
 AI service là dịch vụ tùy chọn bên ngoài, không được chuyển vào dự án Java này. Cấu hình `AI_SERVICE_URL` nếu sử dụng; khi không cấu hình, API trả trạng thái mô hình chưa sẵn sàng như trước.
+
+Nhật ký của 33 bài ngoài Bubble dùng `gameplay-v1`: `inputSnapshot` lưu trạng thái đầu, `serverChallengeId` liên kết đề server khi có, còn `events` giữ thao tác, đúng/sai phía client, hoàn tác, chuyển màn và vòng đời lượt chơi. Mỗi lần PUT gửi toàn bộ chuỗi tích lũy; backend chỉ nối phần mới và từ chối sửa sự kiện đã nhận. Log nằm trong `learning_attempts` và `learning_interactions`, không cần thêm bảng.
+
+Backend tự phát lại quy tắc để chấm thao tác; `clientOutcome` chỉ là phản hồi của game. `serverVerified` xác nhận việc chấm, còn `inputVerified` và `inputProvenance` phân biệt đề server với trạng thái do client cung cấp. Chỉ lần trả lời đầu tiên tại một trạng thái được dùng làm observation. Log chưa đủ trạng thái vẫn được lưu nhưng không được coi là nhãn huấn luyện hợp lệ. Ghi log không tự cấp hoàn thành bài học.
+
+`GET /api/game/me/learning-attempts/{attemptId}/observations` trả đầu vào học máy, không chạy mô hình. Các API practice nhận thêm `lessonId` (mặc định `bubble`); 33 bài còn lại dùng contract `game-state-v1` / `next_action`. Candidate `review_state` là trạng thái đã chơi để đánh giá lại, chưa phải bài luyện mới có thể khởi chạy. Dịch vụ AI cần model và vocabulary phù hợp từng contract; thu được log không đồng nghĩa model đã được huấn luyện hoặc kiểm định. Model giả lập chỉ được chấp nhận trong môi trường kiểm thử có `app.ai.allow-test-artifacts=true`; mặc định backend chặn kết quả này.
 
 ## Cấu hình máy khác hoặc triển khai
 

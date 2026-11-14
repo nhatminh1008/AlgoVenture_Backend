@@ -22,8 +22,9 @@ public class AdaptiveController {
 
     @GetMapping("/exercises")
     public ResponseEntity<PracticeExercisesResponse> getEligibleExercises(Authentication authentication,
-                                                   @RequestParam(required = false) UUID assignmentId) {
-        return ResponseEntity.ok(adaptiveService.exercises(authentication, assignmentId));
+                                                   @RequestParam(required = false) UUID assignmentId,
+                                                   @RequestParam(defaultValue = "bubble") String lessonId) {
+        return ResponseEntity.ok(adaptiveService.exercises(authentication, assignmentId, lessonId));
     }
 
     @PostMapping("/recommendations")

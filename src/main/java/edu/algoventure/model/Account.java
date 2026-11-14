@@ -21,7 +21,7 @@ import org.hibernate.annotations.DynamicUpdate;
  * Hibernate mapping for the existing app_users table.
  *
  * <p>This is intentionally not exposed from controllers. The public API continues to use
- * {@code model.Account}, so persistence concerns cannot accidentally change its JSON contract.
+ * account response DTOs, so persistence concerns cannot accidentally change their JSON contract.
  */
 @Entity
 @Table(name = "app_users")
@@ -64,6 +64,20 @@ public class Account {
 
   @Column(name = "address", length = 255)
   private String address;
+
+  // A null game ID means the user has never initialized a game profile. Profile writes use
+  // guarded repository updates so ordinary account edits cannot overwrite these fields.
+  @Column(name = "game_id", unique = true, insertable = false, updatable = false)
+  private Long gameId;
+
+  @Column(name = "display_name", length = 24, insertable = false, updatable = false)
+  private String displayName;
+
+  @Column(name = "avatar", length = 10, insertable = false, updatable = false)
+  private String avatar;
+
+  // avatar_image deliberately has no entity property: authentication and account lists
+  // must not fetch the potentially large image. Game profile projections fetch it explicitly.
 
   public Account(
       String id,

@@ -804,7 +804,6 @@ class PortalIntegrationTest {
       mvc.perform(get("/api/game/me/state").header("Authorization", gameLoginToken(credentials))).andExpect(status().isOk());
     } finally {
       transaction.executeWithoutResult(ignored -> {
-        jdbc.update("DELETE FROM learner_profiles WHERE user_id=?", id);
         jdbc.update("DELETE FROM audit_events WHERE actor_id=?", id);
         jdbc.update("DELETE FROM app_users WHERE id=?", id);
       });
@@ -948,7 +947,7 @@ class PortalIntegrationTest {
             "fullName", "Feature learner")))).andExpect(status().isCreated()).andReturn());
     String token = "Bearer " + registration.path("token").asText();
     String uid = registration.path("userId").asText();
-    fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,?,1)", store.id(), uid, "linear");
+    fixtures.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) VALUES (?,?,?,1,CURRENT_TIMESTAMP,true,false)", store.id(), uid, "linear");
     String toggle = "/api/admin/features/leaderboard";
     String board = "/api/game/leaderboard";
     mvc.perform(put(toggle).session(admin).with(csrf()).contentType("application/json").content("{\"enabled\":false}"))

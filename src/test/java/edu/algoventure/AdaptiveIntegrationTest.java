@@ -105,13 +105,13 @@ class AdaptiveIntegrationTest {
         fixtures.update("UPDATE algorithms SET status='Published',config=? WHERE id='bubble'", store.encode(config));
         mvc.perform(get("/api/game/me/practice/exercises").header("Authorization", token)).andExpect(jsonPath("$.exercises.length()").value(0));
         String userId = users.byEmail("practice.catalog@example.test").id();
-        fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,?,?)", store.id(), userId, "selection", 1);
+        fixtures.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) VALUES (?,?,?,?,CURRENT_TIMESTAMP,true,false)", store.id(), userId, "selection", 1);
         mvc.perform(get("/api/game/me/practice/exercises").header("Authorization", token)).andExpect(jsonPath("$.exercises.length()").value(3));
 
         config.put("prerequisites", List.of("linked-list"));
         fixtures.update("UPDATE algorithms SET config=? WHERE id='bubble'", store.encode(config));
         for (int stage : List.of(1, 2, 3)) {
-            fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,?,?)",
+            fixtures.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) VALUES (?,?,?,?,CURRENT_TIMESTAMP,true,false)",
                     store.id(), userId, "linked-list", stage);
             mvc.perform(get("/api/game/me/practice/exercises").header("Authorization", token))
                     .andExpect(jsonPath("$.exercises.length()").value(stage == 3 ? 3 : 0));

@@ -1,5 +1,7 @@
 # Backend chung cho Admin, Instructor và Learner
 
+> **Bản lưu trước V24.** Tài liệu dưới đây mô tả các giai đoạn tích hợp cũ, gồm opaque token, ID và bảng đã được thay thế. Hướng dẫn hiện hành nằm ở [README.md](README.md); schema V24 có 22 bảng nghiệp vụ và được mô tả tại [DATABASE.md](DATABASE.md). Không dùng phần bên dưới làm hợp đồng xác thực hoặc schema hiện tại.
+
 Backend duy nhất: `AlgoVenture_AdminUI/backend`, cổng **8081**, PostgreSQL local **55432**. Web game `AlgoVenture_Game` chạy **5173**; Admin/Instructor chạy **5174**. Cả hai Vite proxy `/api` về 8081. Không cần backend game 8080.
 
 ## Tài khoản

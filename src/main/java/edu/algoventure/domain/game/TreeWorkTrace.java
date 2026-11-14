@@ -77,6 +77,84 @@ public final class TreeWorkTrace {
   public static boolean verifies(String lesson, List<Round> rounds, List<GameplayActionRequest> actions) {
     if (actions == null) return false;
     var trace = new Trace(actions);
+    return replay(lesson, rounds, trace);
+  }
+
+  public static boolean validatePrefix(String lesson, List<Round> rounds, List<GameplayActionRequest> actions) {
+    if (!supports(lesson) || rounds == null || rounds.isEmpty() || rounds.size() > 3 || actions == null
+        || rounds.stream().anyMatch(r -> r == null || r.nodes() == null || r.tasks() == null
+            || r.nodes().isEmpty() || r.nodes().size() > 127)
+        || actions.stream().anyMatch(a -> a == null || a.index() == null || a.index() < 0
+            || a.index() > 126 || a.target() != null && a.target() < 0)) return false;
+    try {
+      return replay(lesson, rounds, new Trace(actions, true));
+    } catch (IncompletePrefix expected) {
+      return true;
+    } catch (IndexOutOfBoundsException | NullPointerException invalid) {
+      return false;
+    }
+  }
+
+  public static boolean validateRoundPrefix(String lesson, int roundIndex, Round round, List<GameplayActionRequest> actions) {
+    return replayRound(lesson, roundIndex, round, actions, true);
+  }
+
+  public static boolean verifiesRound(String lesson, int roundIndex, Round round, List<GameplayActionRequest> actions) {
+    return replayRound(lesson, roundIndex, round, actions, false);
+  }
+
+  private static boolean replayRound(String lesson, int roundIndex, Round round, List<GameplayActionRequest> actions, boolean prefix) {
+    if (!supports(lesson) || roundIndex < 0 || roundIndex > 2 || round == null || round.nodes() == null
+        || round.nodes().isEmpty() || round.tasks() == null || actions == null
+        || actions.stream().anyMatch(a -> a == null || a.index() == null || a.index() < 0
+            || a.index() > 126 || a.target() != null && a.target() < 0)) return false;
+    if ("tree-basics".equals(lesson) && roundIndex != 1)
+      return replayBasicsGestures(roundIndex, round, actions, prefix);
+    var trace = new Trace(actions, prefix);
+    try {
+      if (!actions.isEmpty() && "round".equals(actions.getFirst().action())
+          && !trace.take("round", roundIndex, null)) return false;
+      boolean complete = "tree-basics".equals(lesson) ? verifyBasics(round, roundIndex, trace)
+          : verifyBst(lesson, round, trace);
+      return complete && !trace.remaining();
+    } catch (IncompletePrefix unfinished) {
+      return prefix;
+    } catch (NullPointerException | IndexOutOfBoundsException invalid) {
+      return false;
+    }
+  }
+
+  private static boolean replayBasicsGestures(int roundIndex, Round round, List<GameplayActionRequest> actions, boolean prefix) {
+    var board = new HashMap<Integer, Integer>();
+    var available = new HashSet<>(round.nodes().values());
+    for (int step = 0; step < actions.size(); step++) {
+      var a = actions.get(step);
+      if (step == 0 && "round".equals(a.action())) {
+        if (a.index() != roundIndex || a.target() != null) return false;
+        continue;
+      }
+      if (board.size() == round.nodes().size()) return false;
+      if ("remove".equals(a.action())) {
+        if (a.target() != null || !board.containsKey(a.index())) return false;
+        detach(board, a.index());
+      } else if ("node".equals(a.action())) {
+        if (a.target() == null || !available.contains(a.target()) || board.containsValue(a.target())) return false;
+        int slot = 0;
+        while (board.containsKey(slot)) slot = a.target() < board.get(slot) ? left(slot) : right(slot);
+        if (a.index() != slot) return false;
+        board.put(slot, a.target());
+      } else return false;
+    }
+    return prefix || board.size() == round.nodes().size();
+  }
+
+  private static void detach(Map<Integer, Integer> board, int slot) {
+    if (board.remove(slot) == null) return;
+    detach(board, left(slot));
+    detach(board, right(slot));
+  }
+
+  private static boolean replay(String lesson, List<Round> rounds, Trace trace) {
     for (int round = 0; round < rounds.size(); round++) {
       if (!trace.take("round", round, null)) return false;
       var plan = rounds.get(round);
@@ -115,6 +193,7 @@ public final class TreeWorkTrace {
       var action = trace.next();
       if (action == null || !"node".equals(action.action()) || !values.remove(action.target())
           || board.putIfAbsent(action.index(), action.target()) != null) return false;
+      if (trace.prefix && !validPartialTree(board)) return false;
     }
     var visited = new HashSet<Integer>();
     return validTree(board, 0, 0, 100, visited) && visited.size() == board.size();
@@ -124,6 +203,20 @@ public final class TreeWorkTrace {
     Integer value = board.get(slot);
     return value == null || value > min && value < max && visited.add(slot)
         && validTree(board, left(slot), min, value, visited) && validTree(board, right(slot), value, max, visited);
+  }
+
+  private static boolean validPartialTree(Map<Integer, Integer> board) {
+    for (var entry : board.entrySet()) {
+      int child = entry.getKey();
+      while (child > 0) {
+        int parent = (child - 1) / 2;
+        Integer ancestor = board.get(parent);
+        if (ancestor != null && (child == left(parent) ? entry.getValue() >= ancestor : entry.getValue() <= ancestor))
+          return false;
+        child = parent;
+      }
+    }
+    return true;
   }
 
   private static boolean verifyBst(String lesson, Round plan, Trace trace) {
@@ -185,14 +278,24 @@ public final class TreeWorkTrace {
   private static final class Trace {
     private final List<GameplayActionRequest> actions;
     private int cursor;
+    private final boolean prefix;
 
-    Trace(List<GameplayActionRequest> actions) { this.actions = actions; }
+    Trace(List<GameplayActionRequest> actions) { this(actions, false); }
+    Trace(List<GameplayActionRequest> actions, boolean prefix) { this.actions = actions; this.prefix = prefix; }
     boolean remaining() { return cursor < actions.size(); }
-    GameplayActionRequest next() { return remaining() ? actions.get(cursor++) : null; }
+    GameplayActionRequest next() {
+      if (remaining()) return actions.get(cursor++);
+      if (prefix) throw new IncompletePrefix();
+      return null;
+    }
     boolean take(String kind, int index, Integer target) {
       var action = next();
       return action != null && kind.equals(action.action()) && action.index() == index
           && java.util.Objects.equals(action.target(), target);
     }
+  }
+
+  private static final class IncompletePrefix extends RuntimeException {
+    IncompletePrefix() { super(null, null, false, false); }
   }
 }

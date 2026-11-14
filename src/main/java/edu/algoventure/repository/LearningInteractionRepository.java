@@ -18,4 +18,11 @@ public interface LearningInteractionRepository extends JpaRepository<LearningInt
       order by attempt.receivedAt desc, attempt.clientAttemptId desc, event.sequenceNo desc
       """)
   List<String> findRecentBubbleEvaluations(String userId, Pageable page);
+
+  @Query("""
+      select event.evaluation from LearningInteraction event join event.attempt attempt
+      where event.userId = :userId and event.kind in ('move', 'action') and attempt.lessonId = :lessonId
+      order by attempt.receivedAt desc, attempt.clientAttemptId desc, event.sequenceNo desc
+      """)
+  List<String> findRecentEvaluations(String userId, String lessonId, Pageable page);
 }

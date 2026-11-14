@@ -1,5 +1,8 @@
 package edu.algoventure.dto.request;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
+
 import edu.algoventure.enums.PracticeSource;
 
 import edu.algoventure.enums.GameDifficulty;
@@ -45,6 +48,10 @@ public class UploadGameplayAttemptRequest {
     @Size(max = 80)
     private String exerciseId;
     private UUID recommendationId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private UUID serverChallengeId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private JsonNode inputSnapshot;
     @NotNull
     private GameDifficulty difficulty;
     @Min(1)
@@ -53,6 +60,6 @@ public class UploadGameplayAttemptRequest {
     @NotNull
     private Instant startedAt;
     @NotNull
-    @Size(max = 2000)
+    @Size(max = 10000)
     private List<@NotNull @Valid GameplayEventRequest> events;
 }

@@ -16,12 +16,12 @@ import edu.algoventure.enums.QuizStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Assignment;
-import edu.algoventure.model.AssignmentCompletion;
+import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.Enrollment;
 import edu.algoventure.model.Quiz;
 import edu.algoventure.model.QuizAttempt;
 import edu.algoventure.repository.AccountRepository;
-import edu.algoventure.repository.AssignmentCompletionRepository;
+import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.ClassroomRepository;
 import edu.algoventure.repository.EnrollmentRepository;
@@ -52,7 +52,7 @@ public class LearnerServiceImpl implements LearnerService {
 
   private final AccountRepository accounts;
   private final AssignmentRepository assignments;
-  private final AssignmentCompletionRepository completions;
+  private final CompletionRecordRepository completions;
   private final QuizRepository quizzes;
   private final QuizAttemptRepository attempts;
 
@@ -165,7 +165,7 @@ public class LearnerServiceImpl implements LearnerService {
         : assignments.findAllByClassIdAndStatusAndArchivedAtIsNullOrderByTitle(cid, AssignmentStatus.ACTIVE);
     var byAssignment = completions.findAllByAssignmentIdInAndUserId(
         active.stream().map(Assignment::getId).toList(), uid).stream()
-        .collect(Collectors.groupingBy(AssignmentCompletion::getAssignmentId));
+        .collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));
     for (Assignment assignment : active) {
       result.add(challengeItem(s.assignment(assignment),
           completedLessons(byAssignment.getOrDefault(assignment.getId(), List.of())), archivedAt));
@@ -194,8 +194,8 @@ public class LearnerServiceImpl implements LearnerService {
     return classroom.getArchivedAt() == null ? null : classroom.getArchivedAt().toInstant().toString();
   }
 
-  private List<String> completedLessons(List<AssignmentCompletion> entries) {
-    return entries.stream().map(AssignmentCompletion::getLessonId).filter(s.catalog()::isCurrent).toList();
+  private List<String> completedLessons(List<CompletionRecord> entries) {
+    return entries.stream().map(CompletionRecord::getLessonId).filter(s.catalog()::isCurrent).toList();
   }
 
   public QuizSubmissionResponse submit(Authentication a, String id, SubmitQuizRequest v) {

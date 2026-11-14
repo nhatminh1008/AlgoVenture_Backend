@@ -1,0 +1,89 @@
+# Database hiện hành — Flyway V24
+
+Tài liệu mô tả schema của mã nguồn sau khi áp dụng [V24__consolidate_game_persistence.sql](src/main/resources/db/migration/V24__consolidate_game_persistence.sql). Schema có **22 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway; tài liệu này không thay cho kiểm tra database đã triển khai.
+
+Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentLessonId` là kiểu khóa Java, không phải bảng riêng. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học. Không có bảng `lessons` hoặc `topics` riêng.
+
+## 22 bảng nghiệp vụ
+
+| Nhóm | Bảng | Dữ liệu |
+| --- | --- | --- |
+| Tài khoản | `app_users` | Tài khoản, vai trò, trạng thái, thông tin cá nhân và hồ sơ game tùy chọn |
+| Tài khoản | `password_reset_tokens` | Hash token đặt lại mật khẩu, thời hạn và trạng thái sử dụng |
+| Lớp học | `classrooms` | Lớp, giảng viên, mã mời và trạng thái lưu trữ |
+| Lớp học | `enrollments` | Thành viên của lớp |
+| Bài giao | `assignments` | Bộ bài thực hành, hạn nộp và trạng thái |
+| Bài giao | `assignment_lessons` | Bài được giao, thứ tự và cấu hình riêng |
+| Tài liệu/quiz | `materials` | Metadata và nội dung tệp |
+| Tài liệu/quiz | `quizzes` | Đề quiz và câu hỏi JSON |
+| Tài liệu/quiz | `quiz_materials` | Liên kết quiz–tài liệu |
+| Tài liệu/quiz | `quiz_attempts` | Bài nộp quiz, kết quả chấm và điểm |
+| Nội dung/cấu hình | `algorithms` | Bài học và cấu hình thuật toán |
+| Nội dung/cấu hình | `feature_toggles` | Cờ bật/tắt tính năng |
+| Nội dung/cấu hình | `system_settings` | Cấu hình nền tảng |
+| Audit | `audit_events` | Nhật ký thao tác tài khoản/quản trị |
+| Gameplay | `game_challenges` | Đề server đã cấp cho Bubble và các bài khác |
+| Gameplay | `learning_attempts` | Metadata, trạng thái và số sự kiện của lượt chơi |
+| Gameplay | `learning_interactions` | Sự kiện gốc theo thứ tự và kết quả server đánh giá |
+| Hoàn thành | `accepted_attempts` | Biên nhận chống ghi trùng và lịch sử thực hành đã được chấp nhận |
+| Hoàn thành | `completion_records` | Hoàn thành trên bản đồ và kết quả/tiến độ bài giao |
+| Tiến độ | `lesson_progress` | Dữ liệu tổng hợp tiến độ bài học |
+| Tiến độ | `learner_activity_days` | Ngày hoạt động phục vụ hồ sơ/streak |
+| AI | `adaptive_recommendations` | Ngữ cảnh, phản hồi và trạng thái lần yêu cầu AI |
+
+## Dữ liệu trước V24 được chuyển đi đâu?
+
+| Nguồn trước V24 | Nơi lưu sau V24 | Quy tắc bảo toàn |
+| --- | --- | --- |
+| `learner_profiles` | Các cột profile trong `app_users` | Giữ `game_id`, tên hiển thị, avatar, nguyên văn ảnh và trạng thái sequence |
+| `bubble_challenges` | `game_challenges`, `lesson_id='bubble'` | Giữ ID, chủ sở hữu, assignment, difficulty và JSON mảng đầu vào; thời điểm cấp không biết vẫn là `NULL` |
+| `lesson_completion_receipts` + `practice_events` | `accepted_attempts` | Khóa `(user_id, client_attempt_id)`; giữ riêng dấu biên nhận, ID lịch sử, thời điểm và nguồn gốc |
+| `lesson_completions` | `completion_records` với `assignment_id IS NULL` | Giữ ID, lesson, stage và thời điểm được công nhận |
+| `assignment_completions` + `assignment_progress` | `completion_records` với `assignment_id IS NOT NULL` | Giữ độc lập dấu công nhận, dấu tiến độ và hai thời điểm gốc |
+| `assignments.lesson_ids` + `assignments.lesson_configs` | `assignment_lessons` | Giữ thứ tự, cấu hình và phân biệt chưa cấu hình với cấu hình rỗng `{}` bằng `configured` |
+| `game_attempts` + `game_events` | `learning_attempts` + `learning_interactions` đã có | Chỉ bỏ bản tương thích khi từng dòng và liên kết đề đã được đối chiếu; không mất log khác biệt |
+| `learner_sessions` + `game_classroom_accounts` | Bỏ bảng tương thích không còn sử dụng | V24 yêu cầu hai bảng rỗng; dữ liệu chưa xử lý làm migration dừng |
+
+`assignments` và `quizzes` tiếp tục tách riêng vì giao bài thuật toán và chấm quiz có cấu trúc, quy tắc khác nhau. API vẫn trả `lessonIds` và `lessonConfigs`; entity dựng các trường này từ `assignment_lessons`, không duy trì thêm bản JSON trong bảng `assignments`.
+
+## Hồ sơ và xác thực
+
+`app_users.id` là ID chuỗi UUID của tài khoản và là `userId` trong API đăng nhập. `game_id` là mã số game `BIGINT` duy nhất, không thay cho ID tài khoản. Các cột `game_id`, `display_name`, `avatar`, `avatar_image` cùng chưa được khởi tạo khi tài khoản chưa có hồ sơ game; đăng ký/đăng nhập không tự cấp mã game. Lần truy cập game đầu tiên khởi tạo hồ sơ dưới khóa tài khoản. Không có giá trị mặc định `nextval` trên cột `game_id`.
+
+Tên tài khoản `name` và tên game `display_name` giữ ý nghĩa độc lập. Ảnh `avatar_image` không được ánh xạ vào entity `Account`; truy vấn profile lấy ảnh một cách tường minh. Đăng nhập và danh sách tài khoản vì thế không tải chuỗi ảnh. Leaderboard chỉ xét learner đang hoạt động và đã có `game_id`.
+
+Portal dùng cookie phiên và CSRF. Game/Learner dùng JWT; logout xóa token ở client, không ghi bảng phiên. Backend kiểm tra trạng thái tài khoản và `auth_version`. Đổi mật khẩu hoặc thay đổi tài khoản theo quy tắc thu hồi sẽ làm token cũ mất hiệu lực.
+
+## Đọc kết quả đúng phạm vi
+
+Gộp bảng không gộp ý nghĩa nghiệp vụ. Khi viết SQL hoặc exporter, cần giữ các điều kiện sau:
+
+| Mục đích | Điều kiện |
+| --- | --- |
+| Hoàn thành bản đồ/leaderboard | `completion_records.assignment_id IS NULL AND award_recorded` |
+| Kết quả được công nhận của bài giao | `completion_records.assignment_id IS NOT NULL AND award_recorded` |
+| Tiến độ bài giao đã lưu | `completion_records.assignment_id IS NOT NULL AND progress_recorded`; đọc `progress_status`, `progress_completed_at` |
+| Kiểm tra lần nộp đã được chấp nhận | `accepted_attempts.receipt_recorded` |
+| Lịch sử thực hành | `accepted_attempts.practice_event_id IS NOT NULL`; sắp `completed_at DESC, practice_event_id DESC` |
+
+Bản ghi lịch sử thực hành cũ không có biên nhận mang `provenance='legacy_practice'`; nó không tự trở thành bằng chứng hoàn thành mới. Tương tự, dòng tiến độ assignment không có `award_recorded` không tự được tính như kết quả công nhận. Điểm linked lesson vẫn cần đủ ba chặng hợp lệ; số lần thử lại không làm tăng điểm.
+
+Partial unique indexes bảo vệ riêng khóa hoàn thành bản đồ `(user_id, lesson_id, stage)` và bài giao `(assignment_id, user_id, lesson_id)`. Partial index lịch sử chỉ chứa các `accepted_attempts` có `practice_event_id`, khớp truy vấn 50 kết quả gần nhất của hồ sơ. Các kiểm tra nguồn gốc/thời điểm trong V24 ngăn dòng hợp nhất có trạng thái mâu thuẫn.
+
+## Log 34 bài và dữ liệu AI
+
+Với tài khoản đã đăng nhập, Bubble giữ contract log hiện có; 33 bài còn lại dùng `gameplay-v1`. Cả hai lưu trong `learning_attempts` và `learning_interactions`. Sự kiện bao gồm thao tác đã thử, lỗi, hoàn tác và vòng đời lượt chơi; snapshot và liên kết đề giúp backend phát lại quy tắc. Các bảng này độc lập với bảng công nhận hoàn thành: nhận log chưa đồng nghĩa cấp điểm hoặc hoàn thành bài.
+
+Backend tạo observation từ đánh giá của server, giữ phân biệt nguồn đề server và snapshot client đã được kiểm tra. Chỉ phản hồi đầu tiên hợp lệ tại trạng thái được chọn làm dữ liệu học; nhãn `clientOutcome` không thay thế việc chấm của backend. Yêu cầu AI đi qua HTTP tới AI service; ngữ cảnh và phản hồi nằm trong `adaptive_recommendations`. Model/vocabulary vẫn phải phù hợp contract. Có log đầy đủ không chứng minh model đã sẵn sàng hoặc đã được kiểm định.
+
+AdminUI và Unity gọi REST API, không đọc các bảng này trực tiếp. Exporter phục vụ AI đọc log/đánh giá đã lưu; việc hợp nhất các bảng hoàn thành không chuyển dữ liệu huấn luyện sang `completion_records`.
+
+## Nâng cấp và kiểm chứng
+
+Giữ nguyên migration V1–V23 đã phát hành. V24 khóa các bảng nguồn, kiểm tra xung đột, sao chép/đối chiếu dữ liệu rồi mới bỏ bảng/cột cũ trong transaction PostgreSQL. Nếu có nguồn mâu thuẫn, migration dừng thay vì tự chọn một bản ghi.
+
+Trước khi nâng database đang sử dụng, tạo backup có thể phục hồi, dừng ứng dụng ghi dữ liệu, chạy thử migration trên bản phục hồi riêng và so sánh dữ liệu/API. Chạy mã backend V24 cùng schema V24. Khôi phục về phiên bản trước cần bản backup và mã backend tương ứng; không có down-migration tự động.
+
+Các regression test gồm `ConsolidationMigrationTest` (bảo toàn và từ chối dữ liệu mâu thuẫn), `AccountGameProfileIntegrationTest` (profile và SQL không tải ảnh khi auth), `ConsolidatedCompletionIntegrationTest`, `NormalizedAssignmentIntegrationTest`, cùng các test lịch sử Flyway từ schema cũ. Test dùng PostgreSQL riêng, không trỏ vào database đang sử dụng.
+
+Các báo cáo ERD/kiến trúc có ngày trước V24 là ảnh chụp hoặc đề xuất lịch sử. Không dùng số bảng, tên bảng hoặc đoạn SQL trong những báo cáo đó làm mô tả schema hiện hành.

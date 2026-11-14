@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -77,8 +78,10 @@ class LegacyFlywayIntegrationTest {
             ASSIGNMENT, LEARNER);
         // Simulate a normalized row left behind when an assignment changed after V16.
         db.update("INSERT INTO assignment_lessons(assignment_id,lesson_id,sort_order) VALUES ('legacy-bst','bst',1)");
-        return Map.of("all-time", game.leaderboard(learner, "all-time").getPlayer().getScore(),
-            "weekly", game.leaderboard(learner, "weekly").getPlayer().getScore());
+        // The current JPA mappings intentionally no longer target a V19 schema.
+        // Compute the old leaderboard directly from its original evidence.
+        return Map.of("all-time", oldScore(OffsetDateTime.parse("1970-01-01T00:00:00Z")),
+            "weekly", oldScore(monday));
       });
       assertEquals(Map.of("all-time", 600L, "weekly", 100L), oldScore);
 
@@ -94,21 +97,8 @@ class LegacyFlywayIntegrationTest {
         assertProgress("linked-traversal", 3, "in_progress", null);
         assertProgress("linked-search", 0, "in_progress", null);
         assertProgress("bubble", 1, "completed", OffsetDateTime.parse("2025-01-05T16:04:00Z"));
-        var state = game.state(learner);
-        assertEquals(List.of(1, 2, 3), state.getLinkedLevels().get("linked-list"));
-        assertEquals(List.of(1, 3), state.getLinkedLevels().get("linked-traversal"));
-        assertFalse(state.getCompleted().containsKey("linked-traversal"));
-        assertTrue(state.getCompleted().get("tree-dfs"));
-        assertTrue(state.getCompleted().get("tree-bfs"));
-        String finished = monday.toInstant().toString();
-        assertTrue(state.getLessonProgress().contains(
-            new LessonProgressResponse("linked-list", 3, "completed", finished, finished)));
-        assertEquals(List.of("2025-01-05", "2025-01-06"), state.getProfile().getPracticeDays());
-        assertEquals(List.of(
-            new PracticeHistoryEntryResponse("linked-list", "2025-01-05T17:01:00Z"),
-            new PracticeHistoryEntryResponse("tree-traversal", "2025-01-05T17:00:00Z"),
-            new PracticeHistoryEntryResponse("linked-list", "2025-01-05T16:05:00Z")), state.getProfile().getHistory());
-        oldScore.forEach((period, score) -> assertEquals(score.longValue(), game.leaderboard(learner, period).getPlayer().getScore()));
+        assertEquals(oldScore.get("all-time").longValue(), oldScore(OffsetDateTime.parse("1970-01-01T00:00:00Z")));
+        assertEquals(oldScore.get("weekly").longValue(), oldScore(monday));
 
         assertEquals(CURRENT_LESSONS, assignedLessons());
         assertEquals("Closed", db.queryForObject("SELECT status FROM assignments WHERE id='legacy-bst'", String.class));
@@ -141,6 +131,42 @@ class LegacyFlywayIntegrationTest {
               ON challenge.id=attempt.challenge_id AND challenge.user_id=attempt.user_id
             WHERE attempt.user_id=? AND attempt.client_attempt_id='bubble-run' AND challenge.assignment_id=?
             """, String.class, LEARNER, ASSIGNMENT));
+        return null;
+      });
+
+      // An intentionally stale normalized row cannot be silently erased by consolidation.
+      assertThrows(FlywayException.class, () -> flyway(schema, "24").migrate());
+      inSchema(schema, () -> {
+        assertEquals(before, history());
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM assignment_lessons WHERE assignment_id='legacy-bst' AND lesson_id='bst'", Integer.class));
+        assertNull(db.queryForObject("SELECT to_regclass(?)::text", String.class, schema + ".completion_records"));
+        // Explicitly reconcile this test-created conflict, leaving all completion evidence intact.
+        db.update("DELETE FROM assignment_lessons WHERE assignment_id='legacy-bst' AND lesson_id='bst'");
+        return null;
+      });
+      assertEquals(1, flyway(schema, "24").migrate().migrationsExecuted);
+      flyway(schema, "24").validate();
+      inSchema(schema, () -> {
+        assertEquals(before, consolidatedHistory());
+        assertEquals(22, db.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? "
+            + "AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history'", Integer.class, schema));
+        assertEquals(CURRENT_LESSONS, assignedLessons());
+        assertEquals(5, db.queryForObject("SELECT stage FROM completion_records WHERE id='partial-5'", Integer.class));
+        var state = game.state(learner);
+        assertEquals(List.of(1, 2, 3), state.getLinkedLevels().get("linked-list"));
+        assertEquals(List.of(1, 3), state.getLinkedLevels().get("linked-traversal"));
+        assertFalse(state.getCompleted().containsKey("linked-traversal"));
+        assertTrue(state.getCompleted().get("tree-dfs"));
+        assertTrue(state.getCompleted().get("tree-bfs"));
+        String finished = monday.toInstant().toString();
+        assertTrue(state.getLessonProgress().contains(
+            new LessonProgressResponse("linked-list", 3, "completed", finished, finished)));
+        assertEquals(List.of("2025-01-05", "2025-01-06"), state.getProfile().getPracticeDays());
+        assertEquals(List.of(
+            new PracticeHistoryEntryResponse("linked-list", "2025-01-05T17:01:00Z"),
+            new PracticeHistoryEntryResponse("tree-traversal", "2025-01-05T17:00:00Z"),
+            new PracticeHistoryEntryResponse("linked-list", "2025-01-05T16:05:00Z")), state.getProfile().getHistory());
+        oldScore.forEach((period, score) -> assertEquals(score.longValue(), game.leaderboard(learner, period).getPlayer().getScore()));
         return null;
       });
     } finally {
@@ -193,6 +219,36 @@ class LegacyFlywayIntegrationTest {
         db.queryForList("SELECT * FROM bubble_challenges ORDER BY id"),
         db.queryForList("""
             SELECT * FROM assignment_completions WHERE lesson_id IN ('stack','queue','tree-traversal','bst','bubble')
+            ORDER BY assignment_id,user_id,lesson_id
+            """));
+  }
+
+  private long oldScore(OffsetDateTime since) {
+    return db.queryForObject("""
+        SELECT COUNT(*) * 100 FROM (
+          SELECT lesson_id,
+                 CASE WHEN lesson_id LIKE 'linked-%' THEN MAX(completed_at) ELSE MIN(completed_at) END AS completed_at
+          FROM lesson_completions
+          WHERE user_id=? AND (lesson_id NOT LIKE 'linked-%' OR stage IN (1,2,3))
+          GROUP BY lesson_id
+          HAVING lesson_id NOT LIKE 'linked-%' OR COUNT(DISTINCT stage)=3
+        ) earned WHERE completed_at>=?
+        """, Long.class, LEARNER, since);
+  }
+
+  private List<List<Map<String,Object>>> consolidatedHistory() {
+    return List.of(
+        db.queryForList("SELECT id,user_id,lesson_id,stage,completed_at FROM completion_records WHERE assignment_id IS NULL AND award_recorded ORDER BY user_id,lesson_id,stage"),
+        db.queryForList("SELECT practice_event_id AS id,user_id,client_attempt_id AS client_id,lesson_id,stage,completed_at FROM accepted_attempts WHERE practice_event_id IS NOT NULL ORDER BY user_id,client_attempt_id"),
+        db.queryForList("SELECT * FROM quiz_attempts ORDER BY id"),
+        db.queryForList("SELECT * FROM enrollments ORDER BY id"),
+        db.queryForList("SELECT * FROM learning_attempts ORDER BY user_id,client_attempt_id"),
+        db.queryForList("SELECT * FROM learning_interactions ORDER BY user_id,client_attempt_id,sequence_no"),
+        db.queryForList("SELECT id,user_id,input_json,assignment_id,difficulty FROM game_challenges WHERE lesson_id='bubble' ORDER BY id"),
+        db.queryForList("""
+            SELECT assignment_id,user_id,lesson_id,completed_at FROM completion_records
+            WHERE assignment_id IS NOT NULL AND award_recorded
+              AND lesson_id IN ('stack','queue','tree-traversal','bst','bubble')
             ORDER BY assignment_id,user_id,lesson_id
             """));
   }

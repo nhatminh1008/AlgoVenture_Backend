@@ -12,13 +12,13 @@ import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Account;
 import edu.algoventure.model.Assignment;
-import edu.algoventure.model.AssignmentCompletion;
+import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.Classroom;
 import edu.algoventure.model.Enrollment;
 import edu.algoventure.model.Quiz;
 import edu.algoventure.model.QuizMaterial;
 import edu.algoventure.repository.AccountRepository;
-import edu.algoventure.repository.AssignmentCompletionRepository;
+import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.ClassroomRepository;
 import edu.algoventure.repository.EnrollmentRepository;
@@ -50,14 +50,14 @@ public class PortalServiceImpl implements PortalService {
   private final EnrollmentRepository enrollments;
   private final AccountRepository accounts;
   private final QuizAttemptRepository quizAttempts;
-  private final AssignmentCompletionRepository assignmentCompletions;
+  private final CompletionRecordRepository assignmentCompletions;
   private final ObjectMapper json;
   private final CatalogService catalog;
 
   public PortalServiceImpl(ClassroomRepository classrooms, AssignmentRepository assignments,
       QuizRepository quizzes, QuizMaterialRepository quizMaterials, EnrollmentRepository enrollments,
       AccountRepository accounts, QuizAttemptRepository quizAttempts,
-      AssignmentCompletionRepository assignmentCompletions, ObjectMapper json, CatalogService catalog) {
+      CompletionRecordRepository assignmentCompletions, ObjectMapper json, CatalogService catalog) {
     this.classrooms = classrooms;
     this.assignments = assignments;
     this.quizzes = quizzes;
@@ -180,7 +180,7 @@ public class PortalServiceImpl implements PortalService {
             Collectors.mapping(QuizAttemptRepository.BestScore::getScore, Collectors.toList())));
     var gradedIds = gradedByClass.values().stream().flatMap(List::stream).map(Assignment::getId).toList();
     var completions = assignmentCompletions.findAllByAssignmentIdInAndUserIdIn(gradedIds, userIds).stream()
-        .collect(Collectors.groupingBy(AssignmentCompletion::getUserId));
+        .collect(Collectors.groupingBy(CompletionRecord::getUserId));
     var students = enrolled.stream().sorted(Comparator.comparing(row -> accountById.get(row.getUserId()).getName()))
         .map(row -> {
           var account = accountById.get(row.getUserId());
@@ -209,15 +209,15 @@ public class PortalServiceImpl implements PortalService {
   }
 
   private StudentProgressResponse studentResponse(String enrollmentId, String classId, String name, String email,
-      List<Integer> scores, List<Assignment> assigned, List<AssignmentCompletion> completions) {
-    var completedByAssignment = completions.stream().collect(Collectors.groupingBy(AssignmentCompletion::getAssignmentId));
+      List<Integer> scores, List<Assignment> assigned, List<CompletionRecord> completions) {
+    var completedByAssignment = completions.stream().collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));
     int required = 0;
     int finished = 0;
     for (Assignment assignment : assigned) {
       List<?> lessonIds = (List<?>) decode(assignment.getLessonIds());
       required += lessonIds.size();
       finished += completedByAssignment.getOrDefault(assignment.getId(), List.of()).stream()
-          .map(AssignmentCompletion::getLessonId).filter(lessonIds::contains).count();
+          .map(CompletionRecord::getLessonId).filter(lessonIds::contains).count();
     }
     var average = scores.stream().mapToInt(Integer::intValue).average();
     return new StudentProgressResponse(enrollmentId, classId, name, email,

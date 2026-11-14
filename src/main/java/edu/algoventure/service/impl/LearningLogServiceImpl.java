@@ -21,7 +21,7 @@ import edu.algoventure.model.LearningAttemptId;
 import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AdaptiveRecommendationRepository;
-import edu.algoventure.repository.BubbleChallengeRepository;
+import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.repository.LearningInteractionRepository;
 import edu.algoventure.service.AccountService;
@@ -54,7 +54,8 @@ public class LearningLogServiceImpl implements LearningLogService {
 
     private final AccountRepository accounts;
     private final AdaptiveRecommendationRepository recommendations;
-    private final BubbleChallengeRepository challenges;
+    private final GameChallengeRepository gameChallenges;
+    private final GameplayObservationEvaluator gameplayEvaluator;
     private final LearningAttemptRepository attempts;
     private final LearningInteractionRepository interactions;
 
@@ -67,7 +68,9 @@ public class LearningLogServiceImpl implements LearningLogService {
         String uid = owner(auth), aid = id.toString();
         // Serialize creation/append for this account, including simultaneous retry requests.
         accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
-        var issued = challenges.findById(aid);
+        var issued = gameChallenges.findById(aid);
+        if (issued.isPresent() && !"bubble".equals(issued.get().getLessonId()))
+            throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng cho game khác.");
         if (issued.isPresent()) {
             var challenge = issued.get();
             if (!uid.equals(challenge.getUserId())) throw new ResourceNotFoundException();
@@ -125,6 +128,10 @@ public class LearningLogServiceImpl implements LearningLogService {
                 int comparisons = trace.comparisons();
                 boolean correct = trace.move(e.getItemId(), e.getTargetIndex());
                 evaluation.putAll(s.map("kcId", KC, "correct", correct, "opportunity", opportunity, "firstResponse", first, "before", before, "after", trace.snapshot(), "automaticComparisons", trace.comparisons() - comparisons - (correct ? 1 : 0)));
+                evaluation.putAll(s.map("lessonId", "bubble", "questionId", PracticeCatalogService.questionId(before),
+                        "encodingVersion", "bubble-board-v1", "predictionTarget", "first_swap_opportunity",
+                        "serverVerified", true, "inputVerified", issued.isPresent(),
+                        "inputProvenance", issued.isPresent() ? "server_challenge" : "validated_client_snapshot"));
                 first = false;
                 if (correct) {
                     opportunity++;
@@ -183,13 +190,16 @@ public class LearningLogServiceImpl implements LearningLogService {
 
         String uid = owner(auth), aid = id.toString();
         accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
-        if (challenges.existsById(aid))
+        if (gameChallenges.existsByIdAndLessonId(aid, "bubble"))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng cho Bubble Sort.");
         var previous = attempts.findById(new LearningAttemptId(uid, aid));
         var metadataValues = s.map("schemaVersion", upload.getSchemaVersion(), "engineVersion", upload.getEngineVersion(), "lessonId", upload.getLessonId(), "mode", upload.getMode(), "source", upload.getSource(), "assignmentId", upload.getAssignmentId(), "difficulty", upload.getDifficulty(), "stage", upload.getStage(), "startedAt", upload.getStartedAt());
         if (upload.getActivity() != null) metadataValues.put("activity", upload.getActivity());
         if (upload.getExerciseId() != null) metadataValues.put("exerciseId", upload.getExerciseId());
         if (upload.getRecommendationId() != null) metadataValues.put("recommendationId", upload.getRecommendationId());
+        validateSnapshot(upload.getInputSnapshot());
+        if (upload.getInputSnapshot() != null) metadataValues.put("inputSnapshot", upload.getInputSnapshot());
+        if (upload.getServerChallengeId() != null) metadataValues.put("serverChallengeId", upload.getServerChallengeId());
         String metadata = s.encode(metadataValues);
         if (previous.isPresent() && !previous.get().getMetadata().equals(metadata))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng với cấu hình khác.");
@@ -210,7 +220,22 @@ public class LearningLogServiceImpl implements LearningLogService {
         if (upload.getAssignmentId() != null) {
             s.learnerAssignment(uid, upload.getAssignmentId().toString(), upload.getLessonId(), addsEvents);
         }
+        var issued = gameChallenges.findById(upload.getServerChallengeId() == null ? aid : upload.getServerChallengeId().toString());
+        if (upload.getServerChallengeId() != null && issued.isEmpty()) throw new ResourceNotFoundException();
+        JsonNode initialState = upload.getInputSnapshot();
+        if (issued.isPresent()) {
+            var challenge = issued.get();
+            if (!uid.equals(challenge.getUserId())) throw new ResourceNotFoundException();
+            if (!upload.getLessonId().equals(challenge.getLessonId())
+                    || !upload.getDifficulty().value().equals(challenge.getDifficulty())
+                    || !Objects.equals(Objects.toString(upload.getAssignmentId(), null), challenge.getAssignmentId()))
+                throw ApplicationException.validationFailed("Nhật ký không khớp đề máy chủ đã cấp.");
+            initialState = s.decode(challenge.getInputJson(), JsonNode.class);
+        }
+        var evaluator = gameplayEvaluator.start(upload.getLessonId(), upload.getStage(), initialState, issued.isPresent());
+        evaluator.checkReportedInput(upload.getInputSnapshot());
         var encoded = new ArrayList<String>();
+        var evaluations = new ArrayList<String>();
         var ids = new HashSet<UUID>();
         AttemptStatus status = AttemptStatus.IN_PROGRESS;
         int elapsed = 0;
@@ -220,8 +245,12 @@ public class LearningLogServiceImpl implements LearningLogService {
             if (event.getSequence() != index + 1 || !ids.add(event.getEventId()) || event.getElapsedMs() < elapsed || status != AttemptStatus.IN_PROGRESS)
                 throw ApplicationException.validationFailed("Chuỗi sự kiện không liên tục, bị trùng hoặc đã kết thúc.");
             elapsed = event.getElapsedMs();
-            if ("action".equals(event.getKind()) != (event.getAction() != null) || (event.getDetails() != null && (event.getAction() == null || event.getDetails().values().stream().anyMatch(value -> !value.isValueNode() || (value.isTextual() && value.textValue().length() > 240)))))
+            if ("action".equals(event.getKind()) != (event.getAction() != null) || (event.getDetails() != null && event.getDetails().values().stream().anyMatch(value -> value == null || !value.isValueNode() || (value.isTextual() && value.textValue().length() > 240))))
                 throw ApplicationException.validationFailed("Dữ liệu thao tác không hợp lệ.");
+            validateSnapshot(event.getInputSnapshot());
+            if (event.getInputSnapshot() != null && !Set.of("started", "stage").contains(event.getKind())
+                    || "started".equals(event.getKind()) && index != 0)
+                throw ApplicationException.validationFailed("Trạng thái đầu vào chỉ được gửi ở sự kiện bắt đầu hoặc chuyển màn.");
             switch (event.getKind()) {
                 case "pause", "resume" -> {
                     boolean nextPaused = event.getKind().equals("pause");
@@ -237,14 +266,20 @@ public class LearningLogServiceImpl implements LearningLogService {
             if (index < old.size() && !old.get(index).equals(raw))
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");
             encoded.add(raw);
+            evaluations.add(s.encode(evaluator.evaluate(event)));
         }
         var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
         for (int i = old.size(); i < encoded.size(); i++) {
             var event = upload.getEvents().get(i);
-            interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), "{}", Instant.now()));
+            interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), Instant.now()));
         }
         if (addsEvents) attempt.acknowledge(status, encoded.size());
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus());
+    }
+
+    private void validateSnapshot(JsonNode snapshot) {
+        if (snapshot != null && (!snapshot.isObject() || s.encode(snapshot).length() > 32768))
+            throw ApplicationException.validationFailed("Trạng thái đầu vào phải là đối tượng JSON giới hạn 32 KB.");
     }
 
     @Transactional(readOnly = true)
@@ -265,7 +300,30 @@ public class LearningLogServiceImpl implements LearningLogService {
         var attempt = read(owner(auth), id);
         var metadata = attempt.getMetadata();
         if ("gameplay-v1".equals(metadata.path("engineVersion").asText())) {
-            return new LearningObservationsResponse(1, id, metadata, "not_available", null, null, null, null, null, null, List.of(), null);
+            var observations = new ArrayList<LearningObservationResponse>();
+            var reasons = new TreeSet<String>();
+            int decisions = 0, correct = 0;
+            for (var row : attempt.getEvents()) {
+                var event = row.getEvent();
+                var evaluation = row.getEvaluation();
+                if (!"action".equals(event.path("kind").asText())) continue;
+                if (!evaluation.path("serverVerified").asBoolean()) {
+                    reasons.add(evaluation.path("reason").asText("legacy_ungraded_event"));
+                    continue;
+                }
+                decisions++;
+                if (evaluation.path("correct").asBoolean()) correct++;
+                if (evaluation.path("firstResponse").asBoolean()) observations.add(observation(row, evaluation.path("kcId").asText()));
+            }
+            String lesson = metadata.path("lessonId").asText();
+            var limitations = new ArrayList<String>(List.of("Correctness is independently replayed; clientOutcome is never evidence of correctness.",
+                    "Client-created initial boards retain validated_client_snapshot provenance and are not server-issued challenges.",
+                    "Only first responses are model observations; retries, controls and ungraded events remain in raw logs.",
+                    "This endpoint returns replayed observations without model inference or mastery; model readiness is checked by the adaptive recommendation endpoint."));
+            if (!reasons.isEmpty()) limitations.add("Excluded event reasons: " + String.join(", ", reasons));
+            return new LearningObservationsResponse(1, id, metadata, decisions == 0 ? "not_available" : "not_requested", null,
+                    new KnowledgeComponentResponse(GameplayObservationEvaluator.kcId(lesson), "Next valid action in " + lesson),
+                    null, decisions, correct, decisions - observations.size(), observations, limitations);
         }
 
         var observations = new ArrayList<LearningObservationResponse>();
@@ -279,9 +337,19 @@ public class LearningLogServiceImpl implements LearningLogService {
             boolean correctMove = evaluation.path("correct").asBoolean();
             if (correctMove) correct++;
             if (evaluation.path("firstResponse").asBoolean()) {
-                observations.add(new LearningObservationResponse(event.path("eventId").asText(), event.path("sequence").asInt(), event.path("occurredAt").asText(), row.getReceivedAt(), event.path("elapsedMs").asInt(), KC, correctMove ? 1 : 0, evaluation.path("opportunity").asInt()));
+                observations.add(observation(row, KC));
             }
         }
         return new LearningObservationsResponse(1, id, metadata, "checkpoint_not_configured", null, new KnowledgeComponentResponse(KC, "Thực hiện phép đổi chỗ kế tiếp hợp lệ trong Bubble Sort"), new ObservationSupportResponse(true, true, true, false), decisions, correct, decisions - observations.size(), observations, List.of("Only first responses per swap opportunity are model observations; retries stay in raw logs.", "Automatic keeps, pass changes and completion are not learner answers.", "This task does not measure an explicit keep/no-swap decision or unassisted mastery.", "Semantic KC IDs require a verified mapping/training pipeline before simpleKT inference."));
+    }
+
+    private LearningObservationResponse observation(LearningEventResponse row, String kc) {
+        var event = row.getEvent();
+        var evaluation = row.getEvaluation();
+        return new LearningObservationResponse(event.path("eventId").asText(), event.path("sequence").asInt(), event.path("occurredAt").asText(), row.getReceivedAt(),
+                event.path("elapsedMs").asInt(), kc, evaluation.path("correct").asBoolean() ? 1 : 0, evaluation.path("opportunity").asInt(),
+                evaluation.path("questionId").asText(null), evaluation.path("encodingVersion").asText(null), evaluation.path("predictionTarget").asText(null),
+                evaluation.has("serverVerified") ? evaluation.path("serverVerified").asBoolean() : null,
+                evaluation.has("inputVerified") ? evaluation.path("inputVerified").asBoolean() : null, evaluation.path("inputProvenance").asText(null));
     }
 }

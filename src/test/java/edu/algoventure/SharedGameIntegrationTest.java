@@ -45,10 +45,11 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@Import(PersistenceFixture.class)
+@Import({PersistenceFixture.class, HistoricalSchemaFixture.class})
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class SharedGameIntegrationTest {
   @Autowired PersistenceFixture fixtures;
+  @Autowired HistoricalSchemaFixture historical;
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired PortalService store;
   @Autowired JdbcTemplate jdbc;
   @Autowired TransactionTemplate transaction;
@@ -124,36 +125,38 @@ class SharedGameIntegrationTest {
     fail("Bubble lesson rules are missing");
   }
 
-  @Test void retiringCombinedModulesUpgradesExistingAssignmentsWithoutInventingProgress() throws Exception {
-    String token=bearer(register("retired.operations@example.test"));
-    String uid=fixtures.scalar("SELECT id FROM app_users WHERE email='retired.operations@example.test'",String.class);
-    String teacher=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
-    var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("Legacy operations","","data-structures",ClassroomLevel.BASIC));
-    String cid=classroom.getId(),aid=store.id();
-    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),cid,uid);
-    for(String id:List.of("stack","queue")) fixtures.update("INSERT INTO algorithms(id,topic_id,name,difficulty,status,config) VALUES (?,'data-structures',?,'Easy','Published',?)",id,id,body(Map.of("prerequisites",List.of())));
-    fixtures.update("INSERT INTO assignments(id,class_id,title,description,status,due,lesson_ids,lesson_configs) VALUES (?,?,?,'','Active',?,?,?)",aid,cid,"Legacy",java.time.LocalDate.now().plusDays(7),body(List.of("stack","stack-pop","queue")),body(Map.of()));
-    fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,'stack',1)",store.id(),uid);
-    fixtures.update("INSERT INTO assignment_completions(assignment_id,user_id,lesson_id) VALUES (?,?,'stack')",aid,uid);
-    var migration = new db.migration.V9__Retire_combined_stack_queue();
-    fixtures.migrate(migration);
-    fixtures.migrate(migration);
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void retiringCombinedModulesUpgradesExistingAssignmentsWithoutInventingProgress() throws Exception {
+    String email="retired.operations@example.test",uid=store.id(),teacher=store.id(),cid=store.id(),aid=store.id();
     var expected=List.of("stack-push","stack-pop","stack-peek","queue-enqueue","queue-dequeue","queue-peek");
-    assertEquals(expected,store.decode(fixtures.scalar("SELECT lesson_ids FROM assignments WHERE id=?",String.class,aid)));
-    assertEquals(2,fixtures.scalar("SELECT COUNT(*) FROM algorithms WHERE status='Retired'",Integer.class));
-    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM lesson_completions WHERE user_id=? AND lesson_id='stack'",Integer.class,uid));
-    assertEquals(0,store.student("enrollment",uid,cid,"Learner","test").getCompletedLessons());
-    var state=getState(token);
-    assertFalse(state.path("completed").has("stack"));
-    assertFalse(state.path("completed").has("stack-push"));
-    for(var rule:state.path("lessonRules")) assertFalse(Set.of("stack","queue").contains(rule.path("id").asText()));
-    for(String id:List.of("stack","queue")) {
-      mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(Map.of("clientAttemptId",UUID.randomUUID(),"lessonId",id,"stage",1)))).andExpect(status().isNotFound());
-      assertThrows(ApplicationException.class,()->assignments.save(teacher,null,new SaveAssignmentRequest(cid,"Invalid","",AssignmentStatus.DRAFT,null,List.of(id))));
-    }
-    var result=json.readTree(mvc.perform(get("/api/learner/assignments/"+aid).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-    assertEquals(json.valueToTree(expected),result.path("lessonIds"));
-    assertEquals(0,result.path("completedLessonIds").size());
+    historical.upgrade(8, () -> {
+      historical.seedClassroom(uid,email,teacher,cid);
+      for(String id:List.of("stack","queue")) fixtures.update("INSERT INTO algorithms(id,topic_id,name,difficulty,status,config) VALUES (?,'data-structures',?,'Easy','Published',?)",id,id,body(Map.of("prerequisites",List.of())));
+      fixtures.update("INSERT INTO assignments(id,class_id,title,description,status,due,lesson_ids,lesson_configs) VALUES (?,?,?,'','Active',?,?,?)",aid,cid,"Legacy",LocalDate.now().plusDays(7),body(List.of("stack","stack-pop","queue")),body(Map.of()));
+      fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,'stack',1)",store.id(),uid);
+      fixtures.update("INSERT INTO assignment_completions(assignment_id,user_id,lesson_id) VALUES (?,?,'stack')",aid,uid);
+      // Keep the historical migration's explicit idempotency regression coverage.
+      fixtures.migrate(new db.migration.V9__Retire_combined_stack_queue());
+      fixtures.migrate(new db.migration.V9__Retire_combined_stack_queue());
+    }, () -> {
+      String token=legacyToken(email);
+      assertEquals(expected,jdbc.queryForList("SELECT lesson_id FROM assignment_lessons WHERE assignment_id=? ORDER BY sort_order",String.class,aid));
+      assertEquals(2,fixtures.scalar("SELECT COUNT(*) FROM algorithms WHERE status='Retired'",Integer.class));
+      assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NULL AND award_recorded AND user_id=? AND lesson_id='stack'",Integer.class,uid));
+      assertEquals(0,store.student("enrollment",uid,cid,"Learner","test").getCompletedLessons());
+      var state=getState(token);
+      assertFalse(state.path("completed").has("stack"));
+      assertFalse(state.path("completed").has("stack-push"));
+      for(var rule:state.path("lessonRules")) assertFalse(Set.of("stack","queue").contains(rule.path("id").asText()));
+      for(String id:List.of("stack","queue")) {
+        mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(Map.of("clientAttemptId",UUID.randomUUID(),"lessonId",id,"stage",1)))).andExpect(status().isNotFound());
+        assertThrows(ApplicationException.class,()->assignments.save(teacher,null,new SaveAssignmentRequest(cid,"Invalid","",AssignmentStatus.DRAFT,null,List.of(id))));
+      }
+      var result=json.readTree(mvc.perform(get("/api/learner/assignments/"+aid).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+      assertEquals(json.valueToTree(expected),result.path("lessonIds"));
+      assertEquals(0,result.path("completedLessonIds").size());
+    });
   }
 
   @Test void splitStackAndQueueLessonsPersistAndCountTowardInstructorAssignments() throws Exception {
@@ -175,50 +178,58 @@ class SharedGameIntegrationTest {
           .andExpect(status().isOk());
       assertTrue(getState(token).path("completed").path(id).asBoolean(),id);
     }
-    assertEquals(6,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
-    assertEquals(6,fixtures.scalar("SELECT COUNT(*) FROM practice_events WHERE user_id=?",Integer.class,uid));
+    assertEquals(6,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
+    assertEquals(6,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?",Integer.class,uid));
     assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM algorithms WHERE id IN ('stack','queue')",Integer.class));
     mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(600));
   }
 
-  @Test void migratedAssignmentsRequireCurrentOperationsAndRespectDeadlinesWithoutExtraRewards() throws Exception {
-    String email="legacy.operations@example.test",token=bearer(register(email));
-    String uid=fixtures.scalar("SELECT id FROM app_users WHERE email=?",String.class,email);
-    String teacher=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
-    var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("Legacy operations","","data-structures",ClassroomLevel.BASIC));
-    String cid=classroom.getId();
-    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),cid,uid);
-    var due=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(7);
-    for(String legacy:List.of("stack","queue")) {
-      mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json")
-          .content(body(Map.of("clientAttemptId",UUID.randomUUID(),"lessonId",legacy,"stage",1))))
-          .andExpect(status().isNotFound());
-      // Simulate persisted content from before V9; current APIs reject retired IDs.
-      var assignment=Map.of("id",store.id());
-      var expired=Map.of("id",store.id());
-      for(var item:List.of(assignment,expired))
-        fixtures.update("INSERT INTO assignments(id,class_id,title,description,status,due,lesson_ids,lesson_configs) VALUES (?,?,?,'','Active',?,?,?)",
-            item.get("id"),cid,"Legacy "+legacy,item==expired?due.minusDays(8):due,body(List.of(legacy)),"{}");
-      fixtures.migrate(new db.migration.V9__Retire_combined_stack_queue());
-      var required=CatalogService.currentLessons(legacy);
-      for(int index=0;index<required.size();index++) {
-        var completion = collectionCompletion(token, required.get(index));
-        for(int retry=0;retry<2;retry++) mvc.perform(post("/api/game/me/completions").header("Authorization",token)
-            .contentType("application/json").content(body(completion))).andExpect(status().isOk());
-        assertEquals(index+1,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",Integer.class,assignment.get("id"),uid));
-        assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",Integer.class,expired.get("id"),uid));
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void migratedAssignmentsRequireCurrentOperationsAndRespectDeadlinesWithoutExtraRewards() throws Exception {
+    String email="legacy.operations@example.test",uid=store.id(),teacher=store.id(),cid=store.id();
+    var active = Map.of("stack",store.id(),"queue",store.id());
+    var expired = Map.of("stack",store.id(),"queue",store.id());
+    var due=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(7);
+    historical.upgrade(8, () -> {
+      historical.seedClassroom(uid,email,teacher,cid);
+      for(String legacy:List.of("stack","queue")) {
+        fixtures.update("INSERT INTO algorithms(id,topic_id,name,difficulty,status,config) VALUES (?,'data-structures',?,'Easy','Published','{}')",legacy,legacy);
+        for(var item:List.of(active,expired))
+          fixtures.update("INSERT INTO assignments(id,class_id,title,description,status,due,lesson_ids,lesson_configs) VALUES (?,?,?,'','Active',?,?,?)",
+              item.get(legacy),cid,"Legacy "+legacy,item==expired?due.minusDays(8):due,body(List.of(legacy)),"{}");
       }
-      assertFalse(getState(token).path("completed").has(legacy));
-    }
-    assertEquals(6,fixtures.scalar("SELECT COUNT(*) FROM practice_events WHERE user_id=?",Integer.class,uid));
-    mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time"))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(600));
-    var students = store.state(teacher).getStudents();
-    var learner=students.stream().filter(value->value.getEmail().equals(email)).findFirst().orElseThrow();
-    assertEquals(6,learner.getCompletedLessons());
-    assertEquals(12,learner.getAssignedLessons());
-    assertEquals(50L,learner.getProgressPercent());
+    }, () -> {
+      String token=legacyToken(email);
+      for(String legacy:List.of("stack","queue")) {
+        mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json")
+            .content(body(Map.of("clientAttemptId",UUID.randomUUID(),"lessonId",legacy,"stage",1))))
+            .andExpect(status().isNotFound());
+        var required=CatalogService.currentLessons(legacy);
+        for(int index=0;index<required.size();index++) {
+          var completion = collectionCompletion(token, required.get(index));
+          for(int retry=0;retry<2;retry++) mvc.perform(post("/api/game/me/completions").header("Authorization",token)
+              .contentType("application/json").content(body(completion))).andExpect(status().isOk());
+          assertEquals(index+1,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",Integer.class,active.get(legacy),uid));
+          assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",Integer.class,expired.get(legacy),uid));
+        }
+        assertFalse(getState(token).path("completed").has(legacy));
+      }
+      assertEquals(6,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?",Integer.class,uid));
+      mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time"))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(600));
+      var learner=store.state(teacher).getStudents().stream().filter(value->value.getEmail().equals(email)).findFirst().orElseThrow();
+      assertEquals(6,learner.getCompletedLessons());
+      assertEquals(12,learner.getAssignedLessons());
+      assertEquals(50L,learner.getProgressPercent());
+    });
+  }
+
+  private String legacyToken(String email) throws Exception {
+    return bearer(json.readTree(mvc.perform(post("/api/game/auth/login").contentType("application/json")
+        .content(body(Map.of("email",email,"password",HistoricalSchemaFixture.PASSWORD))))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()));
   }
 
   @Test void publicRegistrationUsesSharedAccountsAndRevocableHashedSessions() throws Exception {
@@ -227,7 +238,7 @@ class SharedGameIntegrationTest {
     assertEquals(auth.path("userId").asText(), UUID.fromString(auth.path("userId").asText()).toString());
     assertEquals("learner.shared@example.test",auth.path("email").asText());
     assertEquals(UserRole.LEARNER.code(), fixtures.scalar("SELECT role FROM app_users WHERE email=?",Integer.class,"learner.shared@example.test"));
-    // With JWT auth, tokens are stateless — no server-side session rows in learner_sessions.
+    // JWT tokens are stateless; there are no server-side session rows.
     assertNotEquals(auth.path("token").asText(),"");
     mvc.perform(post("/api/game/auth/register").contentType("application/json")
         .content(body(Map.of("email", "learner.shared@example.test", "password", "Learner@12345", "fullName", "Duplicate"))))
@@ -345,20 +356,20 @@ class SharedGameIntegrationTest {
     for(var stage:List.of(traversalFirst,traversalSecond)) {
       mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(stage)))
         .andExpect(status().isOk()).andExpect(jsonPath("$.completed['linked-traversal']").doesNotExist());
-      assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
+      assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
     }
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json")
         .content(body(linkedRoute(token, "linked-search", 1))))
       .andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(traversalThird)))
       .andExpect(status().isOk()).andExpect(jsonPath("$.completed['linked-traversal']").value(true));
-    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
-    var assignedAt = fixtures.scalar("SELECT completed_at FROM assignment_completions WHERE assignment_id=? AND user_id=?",
+    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
+    var assignedAt = fixtures.scalar("SELECT completed_at FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",
         OffsetDateTime.class, assignment.getId(), uid);
     submitLinked(token, linkedRoute(token, "linked-traversal", 3)).andExpect(status().isOk());
-    assertEquals(assignedAt, fixtures.scalar("SELECT completed_at FROM assignment_completions WHERE assignment_id=? AND user_id=?",
+    assertEquals(assignedAt, fixtures.scalar("SELECT completed_at FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",
         OffsetDateTime.class, assignment.getId(), uid));
-    assertEquals(assignedAt, fixtures.scalar("SELECT completed_at FROM assignment_progress WHERE assignment_id=? AND user_id=?",
+    assertEquals(assignedAt, fixtures.scalar("SELECT progress_completed_at FROM completion_records WHERE assignment_id IS NOT NULL AND progress_recorded AND assignment_id=? AND user_id=?",
         OffsetDateTime.class, assignment.getId(), uid));
     var search = linkedRoute(token, "linked-search", 1);
     var incomplete = new java.util.HashMap<>(search);
@@ -378,7 +389,7 @@ class SharedGameIntegrationTest {
     var legacy = OffsetDateTime.parse("2023-07-01T10:00:00Z");
     var invalid = legacy.plusYears(30);
     for (int stage : List.of(2, 3, 4)) {
-      fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage,completed_at) VALUES (?,?,?,?,?)",
+      fixtures.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) VALUES (?,?,?,?,?,true,false)",
           store.id(), uid, lesson, stage, stage == 4 ? invalid : legacy.plusDays(stage));
     }
     fixtures.update("""
@@ -460,19 +471,16 @@ class SharedGameIntegrationTest {
         assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
       }
 
-      assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM lesson_completions WHERE user_id=? AND lesson_id=?",
+      assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NULL AND award_recorded AND user_id=? AND lesson_id=?",
           Integer.class, uid, lesson));
-      assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM practice_events WHERE user_id=? AND lesson_id=? AND stage=3",
+      assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=? AND lesson_id=? AND stage=3",
           Integer.class, uid, lesson));
       mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
           .andExpect(jsonPath("$.player.score").value(100));
     } finally {
       transaction.executeWithoutResult(status -> {
-        jdbc.update("DELETE FROM lesson_completion_receipts WHERE user_id=?", uid);
-        jdbc.update("DELETE FROM practice_events WHERE user_id=?", uid);
-        jdbc.update("DELETE FROM lesson_completions WHERE user_id=?", uid);
-        jdbc.update("DELETE FROM learner_sessions WHERE user_id=?", uid);
-        jdbc.update("DELETE FROM learner_profiles WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM completion_records WHERE user_id=?", uid);
         jdbc.update("DELETE FROM audit_events WHERE actor_id=?", uid);
         jdbc.update("DELETE FROM app_users WHERE id=?", uid);
       });
@@ -480,7 +488,7 @@ class SharedGameIntegrationTest {
   }
 
   private Instant linkedStageAt(String uid, String lesson, int stage) {
-    return fixtures.scalar("SELECT completed_at FROM lesson_completions WHERE user_id=? AND lesson_id=? AND stage=?",
+    return fixtures.scalar("SELECT completed_at FROM completion_records WHERE assignment_id IS NULL AND award_recorded AND user_id=? AND lesson_id=? AND stage=?",
         OffsetDateTime.class, uid, lesson, stage).toInstant();
   }
 
@@ -524,7 +532,7 @@ class SharedGameIntegrationTest {
     for (String lesson : current) {
       int stages = lesson.startsWith("linked-") ? 3 : 1;
       for (int stage = 1; stage <= stages; stage++) {
-        fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,?,?)",
+        fixtures.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) VALUES (?,?,?,?,CURRENT_TIMESTAMP,true,false)",
             store.id(), userId, lesson, stage);
       }
     }
@@ -611,7 +619,7 @@ class SharedGameIntegrationTest {
     var pending = graphClaim(issuedBeforeDraft, lesson, validRoads);
     submitSearch(token, pending).andExpect(status().isNotFound());
     assertTrue(getState(token).path("lessonProgress").isEmpty());
-    assertEquals(0, fixtures.scalar("SELECT count(*) FROM lesson_completion_receipts WHERE user_id=?",
+    assertEquals(0, fixtures.scalar("SELECT count(*) FROM accepted_attempts WHERE receipt_recorded AND user_id=?",
         Integer.class, user.path("userId").asText()));
 
     configureLesson(admin, lesson, "Published", List.of());
@@ -689,7 +697,7 @@ class SharedGameIntegrationTest {
   }
 
   private void insertCompletionAt(String uid, String lesson, int stage, OffsetDateTime at) {
-    fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage,completed_at) VALUES (?,?,?,?,?)",
+    fixtures.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) VALUES (?,?,?,?,?,true,false)",
         store.id(), uid, lesson, stage, at);
   }
 

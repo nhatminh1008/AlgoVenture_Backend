@@ -1,0 +1,166 @@
+package edu.algoventure.domain.game;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.dto.request.GameplayActionRequest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/** Replays matrix gestures against a bounded board, independently of client-reported outcomes. */
+public final class MatrixTrace {
+  private static final Set<String> LESSONS = Set.of("matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs");
+  private MatrixTrace() {}
+
+  public static boolean supports(String lesson) { return LESSONS.contains(lesson); }
+
+  public static boolean validatePrefix(String lesson, JsonNode input, List<GameplayActionRequest> actions) {
+    return evaluate(lesson, input, actions).valid();
+  }
+
+  public static boolean verifies(String lesson, JsonNode input, List<GameplayActionRequest> actions) {
+    var result = evaluate(lesson, input, actions);
+    return result.valid() && result.complete();
+  }
+
+  private record Result(boolean valid, boolean complete) {}
+  private static final Result INVALID = new Result(false, false);
+
+  private static Result evaluate(String lesson, JsonNode input, List<GameplayActionRequest> actions) {
+    if (!supports(lesson) || input == null || !input.isObject() || actions == null || actions.size() > 32) return INVALID;
+    try {
+      int rows = integer(input.get("rows")), columns = integer(input.get("columns"));
+      if (rows < 1 || rows > 4 || columns < 1 || columns > 4) return INVALID;
+      int count = rows * columns;
+      String phase = input.path("phase").asText();
+      if (actions.stream().anyMatch(a -> a == null || a.index() == null || a.index() < 0
+          || a.target() != null && a.target() < 0)) return INVALID;
+      if ("matrix-transpose".equals(lesson) && !"place".equals(phase)
+          || !"matrix".equals(lesson) && !"matrix-transpose".equals(lesson) && !"traverse".equals(phase)) return INVALID;
+      if ("locate".equals(phase)) {
+        var targets = indices(input.get("targets"), count);
+        if (targets.size() != 3 || new HashSet<>(targets).size() != 3) return INVALID;
+        return ordered(actions, targets);
+      }
+      if ("place".equals(phase)) {
+        List<Integer> holes;
+        if ("matrix-transpose".equals(lesson)) {
+          holes = new ArrayList<>();
+          // Output rows/columns are the transposed dimensions.
+          for (int card = 0; card < count; card++) holes.add(card % rows * columns + card / rows);
+          if (input.has("holes") && !indices(input.get("holes"), count).equals(holes)) return INVALID;
+        } else {
+          holes = indices(input.get("holes"), count);
+          if (holes.size() != 3) return INVALID;
+        }
+        if (new HashSet<>(holes).size() != holes.size() || actions.size() > holes.size()) return INVALID;
+        var placed = new HashSet<Integer>();
+        for (var a : actions) {
+          if (!"place".equals(a.action()) || a.index() >= holes.size() || a.target() == null
+              || !holes.get(a.index()).equals(a.target()) || !placed.add(a.index())) return INVALID;
+        }
+        return new Result(true, placed.size() == holes.size());
+      }
+      if (!"traverse".equals(phase)) return INVALID;
+      if ("matrix-bfs".equals(lesson) || "matrix-dfs".equals(lesson)) {
+        var wallsNode = input.get("walls");
+        if (wallsNode == null || !wallsNode.isArray() || wallsNode.size() != count) return INVALID;
+        boolean[] walls = new boolean[count];
+        for (int i = 0; i < count; i++) {
+          if (!wallsNode.get(i).isBoolean()) return INVALID;
+          walls[i] = wallsNode.get(i).booleanValue();
+        }
+        if (walls[0] || walls[count - 1]) return INVALID;
+        return walk(actions, rows, columns, walls, "matrix-dfs".equals(lesson));
+      }
+      var order = new ArrayList<Integer>();
+      if ("matrix-spiral".equals(lesson)) {
+        int top = 0, bottom = rows - 1, left = 0, right = columns - 1;
+        while (top <= bottom && left <= right) {
+          for (int c = left; c <= right; c++) order.add(top * columns + c);
+          top++;
+          for (int r = top; r <= bottom; r++) order.add(r * columns + right);
+          right--;
+          if (top <= bottom) {
+            for (int c = right; c >= left; c--) order.add(bottom * columns + c);
+            bottom--;
+          }
+          if (left <= right) {
+            for (int r = bottom; r >= top; r--) order.add(r * columns + left);
+            left++;
+          }
+        }
+      } else for (int cell = 0; cell < count; cell++) order.add(cell);
+      return ordered(actions, order);
+    } catch (IllegalArgumentException | IndexOutOfBoundsException invalid) {
+      return INVALID;
+    }
+  }
+
+  private static int integer(JsonNode value) {
+    if (value == null || !value.isIntegralNumber() || !value.canConvertToInt()) throw new IllegalArgumentException();
+    return value.intValue();
+  }
+
+  private static List<Integer> indices(JsonNode node, int count) {
+    if (node == null || !node.isArray() || node.size() > count) throw new IllegalArgumentException();
+    var result = new ArrayList<Integer>();
+    for (var item : node) {
+      int index = integer(item);
+      if (index < 0 || index >= count) throw new IllegalArgumentException();
+      result.add(index);
+    }
+    return result;
+  }
+
+  private static Result ordered(List<GameplayActionRequest> actions, List<Integer> expected) {
+    if (actions.size() > expected.size()) return INVALID;
+    for (int i = 0; i < actions.size(); i++) {
+      var a = actions.get(i);
+      if (!"select".equals(a.action()) || a.target() != null || !expected.get(i).equals(a.index())) return INVALID;
+    }
+    return new Result(true, actions.size() == expected.size());
+  }
+
+  private static Result walk(List<GameplayActionRequest> actions, int rows, int columns, boolean[] walls, boolean dfs) {
+    int goal = rows * columns - 1;
+    var pending = new ArrayList<Integer>();
+    pending.add(0);
+    boolean[] seen = new boolean[walls.length], done = new boolean[walls.length];
+    int[] parents = new int[walls.length];
+    Arrays.fill(parents, -1);
+    seen[0] = true;
+    for (var a : actions) {
+      int at = a.index();
+      if (!"select".equals(a.action()) || a.target() != null || at >= walls.length || done[goal]
+          || done[at] || walls[at] || pending.isEmpty()) return INVALID;
+      if (dfs) {
+        if (!pending.contains(at) || parents[at] != parents[pending.getLast()]) return INVALID;
+      } else if (at != pending.getFirst()) return INVALID;
+      pending.remove(Integer.valueOf(at));
+      done[at] = true;
+      if (at == goal) continue;
+      var neighbors = neighbors(at, rows, columns, walls);
+      if (dfs) neighbors = neighbors.reversed();
+      for (int next : neighbors) {
+        if (dfs ? done[next] : seen[next]) continue;
+        if (dfs) pending.remove(Integer.valueOf(next));
+        pending.add(next);
+        parents[next] = at;
+        seen[next] = true;
+      }
+    }
+    return new Result(true, done[goal]);
+  }
+
+  private static List<Integer> neighbors(int at, int rows, int columns, boolean[] walls) {
+    var result = new ArrayList<Integer>();
+    int row = at / columns, column = at % columns;
+    if (row > 0 && !walls[at - columns]) result.add(at - columns);
+    if (column + 1 < columns && !walls[at + 1]) result.add(at + 1);
+    if (row + 1 < rows && !walls[at + columns]) result.add(at + columns);
+    if (column > 0 && !walls[at - 1]) result.add(at - 1);
+    return result;
+  }
+}

@@ -35,18 +35,96 @@ public final class LinkedStructureTrace {
     };
   }
 
+  public static boolean validatePrefix(String lesson, int stage, List<GameplayActionRequest> actions) {
+    if (!supports(lesson) || stage < 1 || stage > 3 || actions == null
+        || actions.stream().anyMatch(a -> a == null || a.index() == null || a.index() < 0
+            || a.target() != null && a.target() < 0)) return false;
+    try {
+      return switch (lesson) {
+        case "linked-list" -> construction(stage, actions, false);
+        case "linked-insertion" -> edit(stage, false, actions, false);
+        case "linked-deletion" -> edit(stage, true, actions, false);
+        case "linked-reversal" -> reversal(stage, actions, false);
+        default -> false;
+      };
+    } catch (IndexOutOfBoundsException | NullPointerException invalid) {
+      return false;
+    }
+  }
+
+  /** Gesture replay for Unity reversal; the completion endpoint separately verifies its final proof. */
+  public static boolean validateReversalTelemetryPrefix(int stage, List<GameplayActionRequest> actions) {
+    return reversalTelemetry(stage, actions, false);
+  }
+
+  public static boolean verifiesReversalTelemetry(int stage, List<GameplayActionRequest> actions) {
+    return reversalTelemetry(stage, actions, true);
+  }
+
+  private static boolean reversalTelemetry(int stage, List<GameplayActionRequest> actions, boolean requireComplete) {
+    if (stage < 1 || stage > 3 || actions == null) return false;
+    var values = REVERSAL.subList(0, stage + 2);
+    var links = new HashMap<Integer, Integer>();
+    for (int i = 0; i < values.size(); i++) links.put(values.get(i), successor(values, i));
+    int cursor = 0, head = values.getFirst();
+    boolean complete = false;
+    for (var a : actions) {
+      if (a == null || a.index() == null || a.target() == null || complete) return false;
+      int target = a.target();
+      if ("pointer".equals(a.action())) {
+        if (a.index() < 0 || a.index() > 2 || !values.contains(target)) return false;
+        cursor = values.indexOf(target) - (a.index() - 1);
+        continue;
+      }
+      if (!"link".equals(a.action()) || !links.containsKey(a.index()) || target != 0 && !links.containsKey(target)
+          || cursor < 0 || cursor >= values.size()) return false;
+      int previous = cursor > 0 ? values.get(cursor - 1) : 0;
+      if (target != previous) return false;
+      links.put(a.index(), target);
+      complete = true;
+      for (int i = 0; i < values.size(); i++) {
+        if (links.get(values.get(i)) != (i == 0 ? 0 : values.get(i - 1))) complete = false;
+      }
+      if (complete) head = values.getLast();
+      var reachable = new HashSet<Integer>();
+      follow(links, head, reachable);
+      for (int offset = -1; offset <= 1; offset++) {
+        int position = cursor + offset;
+        if (position >= 0 && position < values.size()) follow(links, values.get(position), reachable);
+      }
+      if (!reachable.containsAll(values)) return false;
+      for (int start : values) {
+        var path = new HashSet<Integer>();
+        for (int at = start; at != 0; at = links.get(at)) if (!path.add(at)) return false;
+      }
+    }
+    return !requireComplete || complete;
+  }
+
+  private static void follow(Map<Integer, Integer> links, int start, Set<Integer> seen) {
+    for (int at = start; at != 0 && seen.add(at); at = links.get(at)) { }
+  }
+
   private static boolean construction(int stage, List<GameplayActionRequest> actions) {
+    return construction(stage, actions, true);
+  }
+
+  private static boolean construction(int stage, List<GameplayActionRequest> actions, boolean requireComplete) {
     var seen = new HashSet<Integer>();
     if (stage == 1) {
-      return actions.size() == 6 && actions.stream().allMatch(action -> "discover".equals(action.action())
+      return actions.size() <= 6 && (!requireComplete || actions.size() == 6) && actions.stream().allMatch(action -> "discover".equals(action.action())
           && action.index() < 6 && action.target() == null && seen.add(action.index()));
     }
-    return actions.size() == 5 && actions.stream().allMatch(action -> "label".equals(action.action())
+    return actions.size() <= 5 && (!requireComplete || actions.size() == 5) && actions.stream().allMatch(action -> "label".equals(action.action())
         && action.index() >= 1 && action.index() <= 5 && seen.add(action.index()) && action.target() != null
         && action.target() < (action.index() <= 2 ? stage + 3 : 1));
   }
 
   private static boolean edit(int stage, boolean deletion, List<GameplayActionRequest> actions) {
+    return edit(stage, deletion, actions, true);
+  }
+
+  private static boolean edit(int stage, boolean deletion, List<GameplayActionRequest> actions, boolean requireComplete) {
     var slots = new ArrayList<>(ORIGINAL);
     var links = new HashMap<Integer, Integer>();
     links.put(HEAD, ORIGINAL.getFirst());
@@ -89,23 +167,29 @@ public final class LinkedStructureTrace {
         default -> { return false; }
       }
     }
-    return (deletion ? slots.equals(ORIGINAL.subList(stage, ORIGINAL.size()))
+    return !requireComplete || (deletion ? slots.equals(ORIGINAL.subList(stage, ORIGINAL.size()))
         : slots.size() == ORIGINAL.size() + stage && slots.containsAll(additions))
         && chainMatches(slots, links);
   }
 
   private static boolean reversal(int stage, List<GameplayActionRequest> actions) {
+    return reversal(stage, actions, true);
+  }
+
+  private static boolean reversal(int stage, List<GameplayActionRequest> actions, boolean requireComplete) {
     var expected = REVERSAL.subList(0, stage + 2).reversed();
-    if (actions.size() != expected.size() + 1) return false;
+    if (actions.size() > expected.size() + 1 || requireComplete && actions.size() != expected.size() + 1) return false;
     var links = new HashMap<Integer, Integer>();
     for (var action : actions) {
       if ("head".equals(action.action()) && action.target() == null) {
+        if (!expected.getFirst().equals(action.index())) return false;
         if (links.putIfAbsent(HEAD, action.index()) != null) return false;
       } else if ("link".equals(action.action()) && expected.contains(action.index()) && action.target() != null) {
+        if (action.target() != successor(expected, expected.indexOf(action.index()))) return false;
         if (links.putIfAbsent(action.index(), action.target()) != null) return false;
       } else return false;
     }
-    return chainMatches(expected, links);
+    return !requireComplete || chainMatches(expected, links);
   }
 
   private static boolean chainMatches(List<Integer> slots, Map<Integer, Integer> links) {
