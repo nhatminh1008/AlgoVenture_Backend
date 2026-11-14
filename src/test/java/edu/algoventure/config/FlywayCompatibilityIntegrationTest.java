@@ -89,6 +89,81 @@ class FlywayCompatibilityIntegrationTest {
     return Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").load();
   }
 
+  @Test
+  void upgradesLegacyPasswordResetV11WithoutLosingAccountsOrTokens() {
+    String schema = newSchema();
+    try {
+      installLegacyPasswordResetV11(schema);
+      var upgrade = flyway(schema);
+      strategy.migrate(upgrade);
+      upgrade.validate();
+
+      assertEquals(431708847, checksum(schema, "11"));
+      assertEquals("V11__add_deactive_user_status.sql", db.queryForObject(
+          "SELECT script FROM " + schema + ".custom_history WHERE version='11'", String.class));
+      assertEquals(750047140, db.queryForObject(
+          "SELECT checksum FROM " + schema + ".legacy_v11_flyway_history WHERE version='11'", Integer.class));
+      assertEquals("V11__password_reset_tokens.sql", db.queryForObject(
+          "SELECT script FROM " + schema + ".legacy_v11_flyway_history WHERE version='11'", String.class));
+      assertEquals("retained-hash", db.queryForObject(
+          "SELECT password_hash FROM " + schema + ".app_users WHERE id='existing-admin'", String.class));
+      assertEquals("old-token-hash", db.queryForObject("SELECT token_hash FROM " + schema
+          + ".legacy_password_reset_tokens_v11 WHERE id='legacy-reset'", String.class));
+      assertEquals(0, db.queryForObject("SELECT count(*) FROM " + schema + ".password_reset_tokens", Integer.class));
+      db.update("INSERT INTO " + schema
+          + ".password_reset_tokens(id,user_id,token_hash,account_version,created_at,expires_at) "
+          + "VALUES (?, 'existing-admin', 'current-token-hash', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '1 hour')",
+          UUID.randomUUID());
+      strategy.migrate(upgrade);
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+      assertEquals(1, db.queryForObject("SELECT count(*) FROM " + schema + ".password_reset_tokens", Integer.class));
+      assertEquals(1, db.queryForObject("SELECT count(*) FROM " + schema + ".legacy_v11_flyway_history", Integer.class));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"checksum", "script", "schema", "status"})
+  void rejectsUnexpectedLegacyV11AndRollsBackPartialChanges(String invalid) {
+    String schema = newSchema();
+    try {
+      installLegacyPasswordResetV11(schema);
+      switch (invalid) {
+        case "checksum" -> db.update("UPDATE " + schema + ".custom_history SET checksum=42 WHERE version='11'");
+        case "script" -> db.update("UPDATE " + schema + ".custom_history SET script='V11__other.sql' WHERE version='11'");
+        case "schema" -> db.execute("ALTER TABLE " + schema + ".password_reset_tokens ADD COLUMN unexpected INTEGER");
+        case "status" -> {
+          db.execute("ALTER TABLE " + schema + ".app_users DROP CONSTRAINT app_users_status_check");
+          db.update("UPDATE " + schema + ".app_users SET status='Unknown' WHERE id='existing-admin'");
+        }
+        default -> throw new IllegalArgumentException(invalid);
+      }
+      assertThrows(RuntimeException.class, () -> strategy.migrate(flyway(schema)));
+      assertEquals("checksum".equals(invalid) ? 42 : 750047140, checksum(schema, "11"));
+      assertEquals("old-token-hash", db.queryForObject(
+          "SELECT token_hash FROM " + schema + ".password_reset_tokens WHERE id='legacy-reset'", String.class));
+      assertEquals(0, db.queryForObject("""
+          SELECT count(*) FROM information_schema.tables WHERE table_schema=?
+            AND table_name IN ('legacy_v11_flyway_history','legacy_password_reset_tokens_v11')
+          """, Integer.class, schema));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  private void installLegacyPasswordResetV11(String schema) {
+    Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("10").load().migrate();
+    // Reproduce the old branch's real SQL, while its V1-V10 history is already installed.
+    Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history")
+        .locations("classpath:fixtures/legacy-password-reset-v11").ignoreMigrationPatterns("*:missing").load().migrate();
+    assertEquals(750047140, checksum(schema, "11"));
+    db.update("INSERT INTO " + schema + ".app_users(id,email,name,password_hash,role,status) "
+        + "VALUES ('existing-admin','existing@example.test','Existing admin','retained-hash','admin','Active')");
+    db.update("INSERT INTO " + schema + ".password_reset_tokens(id,user_id,token_hash,expires_at) "
+        + "VALUES ('legacy-reset','existing-admin','old-token-hash', CURRENT_TIMESTAMP + INTERVAL '1 hour')");
+  }
+
   private int checksum(String schema, String version) {
     return db.queryForObject("SELECT checksum FROM " + schema + ".custom_history WHERE version=?", Integer.class, version);
   }

@@ -6,15 +6,15 @@ Backend Spring Boot độc lập cho Admin, Instructor, Learner và Game. Java 2
 
 1. Mở **thư mục AlgoVenture_Backend** bằng IntelliJ IDEA (Open → chọn `pom.xml` → Open as Project).
 2. Chọn Project SDK **JDK 21** và chờ Maven tải dependencies.
-3. Mở `src/main/java/edu/algoventure/AlgoVentureApplication.java`.
-4. Bấm nút tam giác cạnh `main()` → **Run AlgoVentureApplication**. Có thể chọn cấu hình Run `AlgoVentureApplication` đã kèm trong `.run/`.
-5. Dừng bằng nút Stop trong IDE. Không chạy backend cũ cùng lúc ở cổng 8081.
+3. Vào **Run → Edit Configurations**, chọn `AlgoVentureApplication`; nếu chưa có, bấm **+ → Application**, đặt main class `edu.algoventure.AlgoVentureApplication`, module `algoventure-api` và Working directory `$PROJECT_DIR$`.
+4. Bỏ chọn **Store as project file** để lưu cấu hình riêng trong IntelliJ. Trong **Environment variables**, đặt `DB_URL=jdbc:postgresql://127.0.0.1:55433/algoventure`, `DB_USER=algoventure` và `DB_PASSWORD` bằng mật khẩu PostgreSQL của tài khoản này.
+5. Bấm **Apply → Run**. Dừng bằng nút Stop trong IDE. Không chạy backend cũ cùng lúc ở cổng 8081.
 
 VS Code cũng có cấu hình **Run AlgoVentureApplication** trong Run and Debug.
 
-Trên máy hiện tại, file `.runtime/application-local.properties` trỏ tới PostgreSQL ở **127.0.0.1:5432/algoventure**. Tài khoản, lớp và lịch sử dùng database hiện có. File cấu hình local chứa thông tin kết nối và được loại khỏi Git. Source code không phụ thuộc thư mục AdminUI.
+Trên máy hiện tại, cấu hình Run dùng biến môi trường để kết nối database AlgoVenture cũ ở **127.0.0.1:55433/algoventure**; không cần tạo file `.env` hoặc `.runtime/application-local.properties`. Dịch vụ PostgreSQL ở cổng 5432 là một cluster khác. Cấu hình riêng của IntelliJ nằm trong `.idea/workspace.xml`, được loại khỏi Git. Tài khoản, lớp và lịch sử dùng database hiện có. Source code không phụ thuộc thư mục AdminUI.
 
-Cấu hình local hiện dùng dịch vụ PostgreSQL trên Windows. Dịch vụ cần chạy trước khi bấm Run Application. Với PostgreSQL portable đã khởi tạo trên loopback, có thể bật `app.local-postgres.enabled=true` và chỉ định đúng `pg-ctl` cùng thư mục dữ liệu. Khi deploy hoặc kết nối database bên ngoài, quản lý PostgreSQL bằng dịch vụ hạ tầng.
+Cấu hình Run trên máy hiện tại bật `APP_LOCAL_POSTGRES_ENABLED=true`, `APP_LOCAL_POSTGRES_PG_CTL` trỏ tới `pg_ctl.exe` và `APP_LOCAL_POSTGRES_DATA_DIRECTORY` trỏ tới cluster AlgoVenture đã khởi tạo. Khi bấm Run, backend tự bật cluster này nếu cổng chưa lắng nghe; không khởi tạo lại database. Khi deploy hoặc kết nối database bên ngoài, quản lý PostgreSQL bằng dịch vụ hạ tầng.
 
 - Health: http://127.0.0.1:8081/api/health
 - Swagger: http://127.0.0.1:8081/swagger-ui/index.html
@@ -74,9 +74,11 @@ Các script PowerShell trong `scripts/` là tiện ích tùy chọn để khởi
 
 Flyway V21 tạo bảng lưu hash token. Token mặc định hết hạn sau 30 phút và dùng một lần. Mỗi tài khoản đang hoạt động có tối đa 5 lượt phát hành trong 30 phút. Link mới thay thế link cũ. Đổi mật khẩu thành công thu hồi phiên portal và JWT cũ. Gửi email chạy sau khi DB commit trong hàng đợi của backend. Nếu gửi lỗi, người dùng có thể yêu cầu link mới trong giới hạn lượt.
 
-## Tương thích migration V1
+## Tương thích migration cũ
 
 Khi khởi động, Backend nhận diện checksum V1 `-194258262` từ commit `8f0f539` và tự đồng bộ dòng lịch sử đó với checksum chuẩn `1969684267`. Hai bản V1 chỉ khác ràng buộc trạng thái ban đầu, được V11 tạo lại. Các bước validate và migrate của Flyway vẫn chạy bình thường sau khi đồng bộ. Database có checksum V1 khác cần được đối chiếu riêng.
+
+Nhánh AdminUI cũ dùng `V11__password_reset_tokens.sql` (checksum `750047140`), trong khi backend này dùng V11 để bổ sung trạng thái `Deactive`. Với đúng lịch sử và cấu trúc bảng cũ đó, backend thực hiện một transaction: lưu bản ghi V11 gốc vào `legacy_v11_flyway_history`, giữ nguyên các token cũ trong `legacy_password_reset_tokens_v11`, chạy SQL V11 hiện tại rồi cập nhật lịch sử tương ứng. Sau đó Flyway tiếp tục các migration còn thiếu, gồm bảng token mới ở V21. Token đặt lại mật khẩu của bản cũ chỉ được lưu để đối chiếu; người dùng cần yêu cầu liên kết mới. Checksum, script hoặc cấu trúc không khớp sẽ bị từ chối, và lỗi giữa chừng sẽ rollback bước chuyển đổi.
 
 Giữ các migration đã phát hành để cài database mới và nâng cấp từ những phiên bản cũ.
 
