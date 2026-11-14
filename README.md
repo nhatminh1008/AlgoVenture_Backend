@@ -74,6 +74,12 @@ Các script PowerShell trong `scripts/` là tiện ích tùy chọn để khởi
 
 Flyway V21 tạo bảng lưu hash token. Token mặc định hết hạn sau 30 phút và dùng một lần. Mỗi tài khoản đang hoạt động có tối đa 5 lượt phát hành trong 30 phút. Link mới thay thế link cũ. Đổi mật khẩu thành công thu hồi phiên portal và JWT cũ. Gửi email chạy sau khi DB commit trong hàng đợi của backend. Nếu gửi lỗi, người dùng có thể yêu cầu link mới trong giới hạn lượt.
 
+## Tương thích migration V1
+
+Khi khởi động, Backend nhận diện checksum V1 `-194258262` từ commit `8f0f539` và tự đồng bộ dòng lịch sử đó với checksum chuẩn `1969684267`. Hai bản V1 chỉ khác ràng buộc trạng thái ban đầu, được V11 tạo lại. Các bước validate và migrate của Flyway vẫn chạy bình thường sau khi đồng bộ. Database có checksum V1 khác cần được đối chiếu riêng.
+
+Giữ các migration đã phát hành để cài database mới và nâng cấp từ những phiên bản cũ.
+
 ## Kiểm thử
 
 GitHub Actions chạy `mvn verify` với JDK 21 và PostgreSQL 18 trên push và pull request. Flyway khởi tạo schema trên database test của từng job.
