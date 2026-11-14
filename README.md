@@ -74,6 +74,20 @@ Các script PowerShell trong `scripts/` là tiện ích tùy chọn để khởi
 
 Flyway V21 tạo bảng lưu hash token. Token mặc định hết hạn sau 30 phút và dùng một lần. Mỗi tài khoản đang hoạt động có tối đa 5 lượt phát hành trong 30 phút. Link mới thay thế link cũ. Đổi mật khẩu thành công thu hồi phiên portal và JWT cũ. Gửi email chạy sau khi DB commit trong hàng đợi của backend. Nếu gửi lỗi, người dùng có thể yêu cầu link mới trong giới hạn lượt.
 
+## Đăng ký Learner và xác thực email
+
+Các API dưới đây dùng cookie CSRF và header từ `GET /api/auth/csrf`. Đặt SMTP như phần trên, `REGISTRATION_OTP_SECRET` là khóa ngẫu nhiên Base64 từ ít nhất 32 byte, và `REGISTRATION_VERIFICATION_URL` là URL của màn hình xác thực. URL dùng HTTPS hoặc HTTP loopback khi phát triển. Backend đính kèm `#registrationId=…&token=…` vào link. Đặt URL trỏ tới màn hình /verify-email của ADMIN_UI, kể cả khi người dùng đăng ký từ Unity.
+
+| API | Request | Kết quả |
+| --- | --- | --- |
+| `POST /api/auth/registrations` | `{email}` | `202` với `registrationId`, `maskedEmail`, `expiresAt` và `resendAfterSeconds` |
+| `POST /api/auth/registrations/{id}/resend` | Không cần body | `202` với thông tin mã mới. Mã và link trước đó hết hiệu lực |
+| `POST /api/auth/registrations/verify` | `{registrationId, otp, fullName, password}` hoặc dùng `token` thay `otp` | `201` với `userId` và `role: "learner"` |
+
+Người dùng đặt họ tên và mật khẩu ở bước xác thực để người chỉ biết địa chỉ email không thể đặt sẵn thông tin đăng nhập. OTP và link có hạn 15 phút, tối đa 5 lần thử sai mỗi mã và chờ 60 giây giữa hai lần gửi. Tài khoản được tạo sau khi xác thực và có thể đăng nhập qua Game. API trả `409` nếu email đã thuộc một tài khoản, `429` khi vượt giới hạn gửi, và `503` khi chưa cấu hình xác thực.
+
+Khi chưa đặt khóa OTP, `/api/game/auth/register` vẫn phục vụ Unity và Web Game hiện tại. Khi đặt khóa OTP, API đăng ký cũ mặc định bị khóa để yêu cầu xác thực email. Chỉ bật khóa khi đã có màn hình nhận link và client mới sẵn sàng. Có thể cấu hình `LEGACY_GAME_REGISTRATION_ENABLED=false` để khóa rõ ràng hoặc `true` để giữ tương thích trong thời gian chuyển tiếp. Tài khoản đã có tiếp tục dùng API đăng nhập hiện tại.
+
 ## Tương thích migration V1
 
 Khi khởi động, Backend nhận diện checksum V1 `-194258262` từ commit `8f0f539` và tự đồng bộ dòng lịch sử đó với checksum chuẩn `1969684267`. Hai bản V1 chỉ khác ràng buộc trạng thái ban đầu, được V11 tạo lại. Các bước validate và migrate của Flyway vẫn chạy bình thường sau khi đồng bộ. Database có checksum V1 khác cần được đối chiếu riêng.

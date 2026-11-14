@@ -7,12 +7,14 @@ import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.security.JwtTokenService;
+import edu.algoventure.security.RegistrationProofs;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.GameAuthService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.security.PasswordPolicy;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,18 +29,27 @@ public class GameAuthServiceImpl implements GameAuthService {
 
   private final PasswordEncoder passwords;
 
-  private final JwtTokenService jwtTokenService;
+    private final JwtTokenService jwtTokenService;
+    private final boolean legacyRegistrationEnabled;
 
-  public GameAuthServiceImpl(PortalService store, AuditService auditService, AccountService users, PasswordEncoder passwords, JwtTokenService jwtTokenService) {
-    this.store = store;
-    this.auditService = auditService;
-    this.users = users;
-    this.passwords = passwords;
-    this.jwtTokenService = jwtTokenService;
-  }
+    public GameAuthServiceImpl(PortalService store, AuditService auditService, AccountService users,
+            PasswordEncoder passwords, JwtTokenService jwtTokenService,
+            RegistrationProofs registrationProofs,
+            @Value("${app.auth.registration.legacy-game-enabled:}") Boolean legacyRegistrationEnabled) {
+        this.store = store;
+        this.auditService = auditService;
+        this.users = users;
+        this.passwords = passwords;
+        this.jwtTokenService = jwtTokenService;
+        this.legacyRegistrationEnabled = legacyRegistrationEnabled == null
+                ? !registrationProofs.enabled() : legacyRegistrationEnabled;
+    }
 
 
   public GameTokenResponse register(RegisterLearnerRequest body) {
+    if (!legacyRegistrationEnabled) {
+      throw ApplicationException.accessDenied("Đăng ký mới yêu cầu xác thực email. Vui lòng cập nhật ứng dụng.");
+    }
     PasswordPolicy.requireBcryptLength(body.getPassword());
     if (users.existsByEmail(body.getEmail().trim()))
       throw ApplicationException.resourceConflict("Email đã được sử dụng.");

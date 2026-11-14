@@ -27,6 +27,7 @@ public class OpenApiConfig {
             "/api/auth/password-reset-requests", "/api/auth/password-resets",
             "/api/auth/password-reset-otp-requests", "/api/auth/password-reset-otp-resends",
             "/api/auth/password-reset-otp-verifications",
+      "/api/auth/registrations", "/api/auth/registrations/verify", "/api/auth/registrations/{id}/resend",
             "/api/game/auth/login", "/api/game/auth/register");
 
   @Bean

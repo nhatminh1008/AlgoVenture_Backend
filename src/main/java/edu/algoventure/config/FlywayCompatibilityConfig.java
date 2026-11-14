@@ -1,8 +1,10 @@
 package edu.algoventure.config;
 
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.Objects;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationState;
 import org.flywaydb.core.api.MigrationVersion;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.flyway.FlywayMigrationStrategy;
@@ -13,6 +15,8 @@ import org.springframework.context.annotation.Configuration;
 public class FlywayCompatibilityConfig {
   private static final MigrationVersion V1 = MigrationVersion.fromVersion("1");
   private static final String SCRIPT = "V1__portal.sql";
+  private static final MigrationVersion REGISTRATION_VERSION = MigrationVersion.fromVersion("24");
+  private static final String REGISTRATION_SCRIPT = "V24__registration_email_verification.sql";
   private static final int LEGACY_CHECKSUM = -194258262;
   private static final int CANONICAL_CHECKSUM = 1969684267;
 
@@ -20,13 +24,22 @@ public class FlywayCompatibilityConfig {
   FlywayMigrationStrategy compatibleFlywayMigration() {
     return flyway -> {
       alignKnownV1Checksum(flyway);
-      flyway.migrate();
+      var ignored = Arrays.stream(flyway.info().all())
+          .filter(migration -> migration.getState() == MigrationState.IGNORED)
+          .toList();
+      // Password reset shipped V25 and V27 before registration. Apply the original V24 once.
+      if (ignored.size() == 1 && REGISTRATION_VERSION.equals(ignored.getFirst().getVersion())
+          && REGISTRATION_SCRIPT.equals(ignored.getFirst().getScript())) {
+        Flyway.configure().configuration(flyway.getConfiguration()).outOfOrder(true).load().migrate();
+      } else {
+        flyway.migrate();
+      }
     };
   }
 
   private void alignKnownV1Checksum(Flyway flyway) {
     // 8f0f539 changed only the initial status check. V11 recreates that constraint for both histories.
-    boolean knownMismatch = java.util.Arrays.stream(flyway.info().all()).anyMatch(migration ->
+    boolean knownMismatch = Arrays.stream(flyway.info().all()).anyMatch(migration ->
         V1.equals(migration.getVersion()) && SCRIPT.equals(migration.getScript())
             && Objects.equals(migration.getAppliedChecksum(), LEGACY_CHECKSUM)
             && Objects.equals(migration.getResolvedChecksum(), CANONICAL_CHECKSUM));

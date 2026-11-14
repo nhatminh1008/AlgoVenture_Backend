@@ -30,4 +30,7 @@ public class ApplicationException extends RuntimeException {
   public static ApplicationException rateLimited(String message) {
     return new ApplicationException(ApplicationError.RATE_LIMITED, message);
   }
+  public static ApplicationException serviceUnavailable(String message) {
+    return new ApplicationException(ApplicationError.SERVICE_UNAVAILABLE, message);
+  }
 }

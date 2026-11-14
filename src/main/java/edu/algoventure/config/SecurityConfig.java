@@ -61,6 +61,10 @@ public class SecurityConfig {
                                         .permitAll()
                                         .requestMatchers(HttpMethod.POST, PASSWORD_RESET_PATHS)
                                         .permitAll()
+                                        .requestMatchers(HttpMethod.POST,
+                                                "/api/auth/registrations", "/api/auth/registrations/verify",
+                                                "/api/auth/registrations/{id}/resend")
+                                        .permitAll()
                                         .requestMatchers(
                                                 "/swagger-ui.html",
                                                 "/swagger-ui/**",

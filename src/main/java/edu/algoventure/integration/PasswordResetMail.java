@@ -6,6 +6,7 @@ import jakarta.mail.internet.InternetAddress;
 
 import java.net.URI;
 import java.util.Set;
+import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,20 +29,24 @@ public class PasswordResetMail {
     private final JavaMailSender sender;
     private final PasswordResetProperties properties;
     private final TaskExecutor executor;
+    private final URI registrationUrl;
 
     public PasswordResetMail(
             ObjectProvider<JavaMailSender> sender,
             PasswordResetProperties properties,
             @Qualifier("passwordResetMailExecutor") TaskExecutor executor,
-            @Value("${spring.mail.host:}") String host) {
+            @Value("${spring.mail.host:}") String host,
+            @Value("${app.auth.registration.verification-url:}") String registrationUrl) {
         this.properties = properties;
+        this.registrationUrl = registrationUrl.isBlank() ? null : URI.create(registrationUrl.strip());
+        if (this.registrationUrl != null) validatePublicUrl(this.registrationUrl, "REGISTRATION_VERIFICATION_URL");
         this.executor = executor;
         this.sender = StringUtils.hasText(host) ? sender.getObject() : null;
         if (this.sender != null) {
             if (!StringUtils.hasText(properties.from())) {
                 throw new IllegalArgumentException("MAIL_FROM is required when SMTP is enabled.");
             }
-            validatePublicUrl(properties.publicUrl());
+            validatePublicUrl(properties.publicUrl(), "PUBLIC_WEB_URL");
             try {
                 new InternetAddress(properties.from(), true).validate();
             } catch (AddressException e) {
@@ -60,6 +65,40 @@ public class PasswordResetMail {
             executor.execute(() -> send(event));
         } catch (TaskRejectedException e) {
             log.warn("Password reset mail queue is full.");
+        }
+    }
+
+    public boolean registrationEnabled() {
+        return enabled() && registrationUrl != null;
+    }
+
+    @TransactionalEventListener
+    public void afterRegistrationCommit(RegistrationDelivery event) {
+        try {
+            executor.execute(() -> {
+                var message = new SimpleMailMessage();
+                message.setFrom(properties.from());
+                message.setTo(event.email());
+                message.setSubject("AlgoVenture - Xác thực email");
+                String link = registrationUrl.toASCIIString()
+                        + "#registrationId=" + event.registrationId() + "&token=" + event.token();
+                message.setText("""
+                        Mã xác thực AlgoVenture của bạn là %s.
+
+                        Bạn cũng có thể mở liên kết sau để hoàn tất đăng ký:
+                        %s
+
+                        Mã và liên kết hết hạn sau %d phút.
+                        Nếu bạn không yêu cầu đăng ký, hãy bỏ qua email này.
+                        """.formatted(event.otp(), link, event.ttlMinutes()));
+                try {
+                    sender.send(message);
+                } catch (MailException e) {
+                    log.warn("Registration verification email could not be delivered.");
+                }
+            });
+        } catch (TaskRejectedException e) {
+            log.warn("Registration verification mail queue is full.");
         }
     }
 
@@ -110,14 +149,21 @@ public class PasswordResetMail {
         }
     }
 
-    private static void validatePublicUrl(URI url) {
+    private static void validatePublicUrl(URI url, String property) {
         if (url != null && url.getHost() != null && url.getUserInfo() == null
                 && url.getRawQuery() == null && url.getRawFragment() == null
                 && ("https".equalsIgnoreCase(url.getScheme()) || "http".equalsIgnoreCase(url.getScheme())
                 && Set.of("localhost", "127.0.0.1", "[::1]").contains(url.getHost().toLowerCase(java.util.Locale.ROOT)))) {
             return;
         }
-        throw new IllegalArgumentException("PUBLIC_WEB_URL must be an HTTPS URL or a local HTTP URL without a query or fragment.");
+        throw new IllegalArgumentException(property + " must be an HTTPS URL or a local HTTP URL without a query or fragment.");
+    }
+
+    public record RegistrationDelivery(String email, UUID registrationId, String otp, String token, long ttlMinutes) {
+        @Override
+        public String toString() {
+            return "Registration verification delivery";
+        }
     }
 
     public record OtpDelivery(String email, String otp, long ttlMinutes) {
