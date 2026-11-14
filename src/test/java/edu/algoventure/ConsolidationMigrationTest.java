@@ -30,14 +30,14 @@ class ConsolidationMigrationTest {
   private JdbcTemplate db;
   private String schema;
 
-  @BeforeEach void populatedV23() throws Exception {
+  @BeforeEach void populatedV27() throws Exception {
     String url=System.getenv("CONSOLIDATION_TEST_DB_URL");
     if(url==null || url.isBlank()) url=System.getenv("TEST_DB_URL");
     assertNotNull(url,"Set CONSOLIDATION_TEST_DB_URL or TEST_DB_URL to the dedicated PostgreSQL test database");
     source=new DriverManagerDataSource(url,System.getenv().getOrDefault("TEST_DB_USER","postgres"),
         System.getenv().getOrDefault("TEST_DB_PASSWORD",""));
     schema="consolidation_"+UUID.randomUUID().toString().replace("-","");
-    flyway("23").migrate();
+    flyway("27").migrate();
     connection=source.getConnection();
     connection.setSchema(schema);
     db=new JdbcTemplate(new SingleConnectionDataSource(connection,true));
@@ -54,16 +54,16 @@ class ConsolidationMigrationTest {
     return Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target(version).load();
   }
 
-  @Test void consolidatesTo22TablesWithoutInventingAwardsTimestampsOrProfiles() {
+  @Test void consolidatesTo26TablesWithoutInventingAwardsTimestampsOrProfiles() {
     var usersBefore=db.queryForList("SELECT to_jsonb(account)::text FROM app_users account ORDER BY id",String.class);
     var attemptsBefore=table("learning_attempts");
     var eventsBefore=table("learning_interactions");
     var progressBefore=table("lesson_progress");
     var activityBefore=table("learner_activity_days");
-    assertEquals(1,flyway("24").migrate().migrationsExecuted);
-    flyway("24").validate();
-    assertEquals(0,flyway("24").migrate().migrationsExecuted);
-    assertEquals(22,applicationTableCount());
+    assertEquals(1,flyway("28").migrate().migrationsExecuted);
+    flyway("28").validate();
+    assertEquals(0,flyway("28").migrate().migrationsExecuted);
+    assertEquals(26,applicationTableCount());
     assertEquals(usersBefore,db.queryForList("SELECT (to_jsonb(account)-ARRAY['game_id','display_name','avatar','avatar_image'])::text "
         +"FROM app_users account ORDER BY id",String.class));
     assertEquals(attemptsBefore,table("learning_attempts"));
@@ -119,26 +119,26 @@ class ConsolidationMigrationTest {
         +"FROM learning_attempts WHERE client_attempt_id='independent-attempt'");
     var attempts=table("learning_attempts");
     var events=table("learning_interactions");
-    flyway("24").migrate();
+    flyway("28").migrate();
     assertEquals(attempts,table("learning_attempts"));
     assertEquals(events,table("learning_interactions"));
-    assertEquals(22,applicationTableCount());
+    assertEquals(26,applicationTableCount());
   }
 
   @Test void retainsUncalledSequenceStateAndAdvancesPastExplicitIds() {
     db.execute("SELECT setval(pg_get_serial_sequence('learner_profiles','game_id'),1000000950,FALSE)");
-    flyway("24").migrate();
+    flyway("28").migrate();
     assertEquals(1000000950L,db.queryForObject("SELECT nextval('app_users_game_id_seq')",Long.class));
   }
 
   @Test void repairsOnlySequencePositionBelowPreservedExplicitIds() {
     db.execute("SELECT setval(pg_get_serial_sequence('learner_profiles','game_id'),1000000000,FALSE)");
-    flyway("24").migrate();
+    flyway("28").migrate();
     assertEquals(1000000021L,db.queryForObject("SELECT nextval('app_users_game_id_seq')",Long.class));
   }
 
   @Test void scopeUniquenessAndEvidenceChecksPreventAmbiguousFutureRows() {
-    flyway("24").migrate();
+    flyway("28").migrate();
     assertThrows(DataIntegrityViolationException.class,()->db.update("INSERT INTO completion_records "
         +"SELECT 'duplicate-map',user_id,lesson_id,stage,assignment_id,completed_at,award_recorded,progress_recorded,progress_status,progress_completed_at "
         +"FROM completion_records WHERE id='original-map-id'"));
@@ -200,11 +200,11 @@ class ConsolidationMigrationTest {
   private void assertAtomicFailure() {
     var before=snapshot();
     var sequence=db.queryForMap("SELECT last_value,is_called FROM learner_profiles_game_id_seq");
-    assertThrows(FlywayException.class,()->flyway("24").migrate());
+    assertThrows(FlywayException.class,()->flyway("28").migrate());
     assertEquals(before,snapshot());
     assertEquals(sequence,db.queryForMap("SELECT last_value,is_called FROM learner_profiles_game_id_seq"));
-    assertEquals(31,applicationTableCount());
-    assertEquals("23",flyway("23").info().current().getVersion().getVersion());
+    assertEquals(35,applicationTableCount());
+    assertEquals("27",flyway("27").info().current().getVersion().getVersion());
     assertNull(db.queryForObject("SELECT to_regclass(?)::text",String.class,schema+".app_users_game_id_seq"));
     assertEquals(0,db.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='app_users' AND column_name='game_id'",Integer.class,schema));
     assertEquals(2,db.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='assignments' AND column_name IN ('lesson_ids','lesson_configs')",Integer.class,schema));

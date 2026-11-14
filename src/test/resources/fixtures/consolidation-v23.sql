@@ -11,7 +11,7 @@ INSERT INTO classrooms(id,instructor_id,name,name_key,description,topic_id,level
 INSERT INTO assignments(id,class_id,title,description,status,lesson_ids,lesson_configs) VALUES
  ('a1','class','Mixed','','Active','["bubble","selection"]','{"bubble":{}}'),
  ('a2','class','Standard','','Active','["linear"]','{}');
--- Only one projection exists; V24 must fill the missing rows and preserve explicit-empty config.
+-- Only one projection exists; V28 must fill the missing rows and preserve explicit-empty config.
 INSERT INTO assignment_lessons(assignment_id,lesson_id,sort_order,config_json) VALUES('a1','bubble',1,'{}');
 INSERT INTO learner_profiles(user_id,game_id,display_name,avatar,avatar_image) VALUES
  ('u1',1000000010,'Original Display','owl','data:image/png;base64,original-image-evidence'),

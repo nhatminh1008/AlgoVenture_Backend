@@ -29,7 +29,7 @@ class HistoricalSchemaFixture {
     try {
       flyway(schema, Integer.toString(baseline)).migrate();
       inSchema(schema, seed, false);
-      var upgrade = flyway(schema, "24");
+      var upgrade = flyway(schema, "28");
       upgrade.migrate();
       upgrade.validate();
       assertEquals(0, upgrade.migrate().migrationsExecuted);

@@ -1,15 +1,19 @@
-# Database hiện hành — Flyway V24
+# Database hiện hành — Flyway V28
 
-Tài liệu mô tả schema của mã nguồn sau khi áp dụng [V24__consolidate_game_persistence.sql](src/main/resources/db/migration/V24__consolidate_game_persistence.sql). Schema có **22 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway; tài liệu này không thay cho kiểm tra database đã triển khai.
+Tài liệu mô tả schema của mã nguồn sau khi áp dụng [V28__consolidate_game_persistence.sql](src/main/resources/db/migration/V28__consolidate_game_persistence.sql), cùng các migration xác thực V24, V25 và V27. Schema có **26 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway; tài liệu này không thay cho kiểm tra database đã triển khai.
 
 Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentLessonId` là kiểu khóa Java, không phải bảng riêng. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học. Không có bảng `lessons` hoặc `topics` riêng.
 
-## 22 bảng nghiệp vụ
+## 26 bảng nghiệp vụ
 
 | Nhóm | Bảng | Dữ liệu |
 | --- | --- | --- |
 | Tài khoản | `app_users` | Tài khoản, vai trò, trạng thái, thông tin cá nhân và hồ sơ game tùy chọn |
 | Tài khoản | `password_reset_tokens` | Hash token đặt lại mật khẩu, thời hạn và trạng thái sử dụng |
+| Xác thực | `email_registrations` | Email chờ xác thực, MAC của OTP, hash link, thời hạn và số lần thử sai |
+| Xác thực | `email_registration_rate_limits` | Bộ đếm yêu cầu đăng ký theo cửa sổ thời gian và khóa giới hạn |
+| Xác thực | `password_reset_otps` | MAC của OTP đặt lại mật khẩu, phiên bản tài khoản, thời hạn và giới hạn thử/gửi |
+| Xác thực | `password_reset_rate_limits` | Bộ đếm yêu cầu đặt lại mật khẩu theo cửa sổ thời gian và khóa giới hạn |
 | Lớp học | `classrooms` | Lớp, giảng viên, mã mời và trạng thái lưu trữ |
 | Lớp học | `enrollments` | Thành viên của lớp |
 | Bài giao | `assignments` | Bộ bài thực hành, hạn nộp và trạng thái |
@@ -31,9 +35,9 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 | Tiến độ | `learner_activity_days` | Ngày hoạt động phục vụ hồ sơ/streak |
 | AI | `adaptive_recommendations` | Ngữ cảnh, phản hồi và trạng thái lần yêu cầu AI |
 
-## Dữ liệu trước V24 được chuyển đi đâu?
+## Dữ liệu trước khi hợp nhất ở V28 được chuyển đi đâu?
 
-| Nguồn trước V24 | Nơi lưu sau V24 | Quy tắc bảo toàn |
+| Nguồn trước khi hợp nhất | Nơi lưu sau V28 | Quy tắc bảo toàn |
 | --- | --- | --- |
 | `learner_profiles` | Các cột profile trong `app_users` | Giữ `game_id`, tên hiển thị, avatar, nguyên văn ảnh và trạng thái sequence |
 | `bubble_challenges` | `game_challenges`, `lesson_id='bubble'` | Giữ ID, chủ sở hữu, assignment, difficulty và JSON mảng đầu vào; thời điểm cấp không biết vẫn là `NULL` |
@@ -42,7 +46,7 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 | `assignment_completions` + `assignment_progress` | `completion_records` với `assignment_id IS NOT NULL` | Giữ độc lập dấu công nhận, dấu tiến độ và hai thời điểm gốc |
 | `assignments.lesson_ids` + `assignments.lesson_configs` | `assignment_lessons` | Giữ thứ tự, cấu hình và phân biệt chưa cấu hình với cấu hình rỗng `{}` bằng `configured` |
 | `game_attempts` + `game_events` | `learning_attempts` + `learning_interactions` đã có | Chỉ bỏ bản tương thích khi từng dòng và liên kết đề đã được đối chiếu; không mất log khác biệt |
-| `learner_sessions` + `game_classroom_accounts` | Bỏ bảng tương thích không còn sử dụng | V24 yêu cầu hai bảng rỗng; dữ liệu chưa xử lý làm migration dừng |
+| `learner_sessions` + `game_classroom_accounts` | Bỏ bảng tương thích không còn sử dụng | V28 yêu cầu hai bảng rỗng; dữ liệu chưa xử lý làm migration dừng |
 
 `assignments` và `quizzes` tiếp tục tách riêng vì giao bài thuật toán và chấm quiz có cấu trúc, quy tắc khác nhau. API vẫn trả `lessonIds` và `lessonConfigs`; entity dựng các trường này từ `assignment_lessons`, không duy trì thêm bản JSON trong bảng `assignments`.
 
@@ -53,6 +57,10 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 Tên tài khoản `name` và tên game `display_name` giữ ý nghĩa độc lập. Ảnh `avatar_image` không được ánh xạ vào entity `Account`; truy vấn profile lấy ảnh một cách tường minh. Đăng nhập và danh sách tài khoản vì thế không tải chuỗi ảnh. Leaderboard chỉ xét learner đang hoạt động và đã có `game_id`.
 
 Portal dùng cookie phiên và CSRF. Game/Learner dùng JWT; logout xóa token ở client, không ghi bảng phiên. Backend kiểm tra trạng thái tài khoản và `auth_version`. Đổi mật khẩu hoặc thay đổi tài khoản theo quy tắc thu hồi sẽ làm token cũ mất hiệu lực.
+
+V24 giữ `email_registrations` với khóa UUID `id`, email duy nhất, `otp_mac`, `link_hash`, `issued_at`, `expires_at`, `failed_attempts` và `verified_at`. `email_registration_rate_limits` và bảng V27 `password_reset_rate_limits` dùng khóa ghép `(window_start, bucket_key)` cùng bộ đếm `attempts`.
+
+V25 giữ `password_reset_otps` với khóa `user_id` tham chiếu `app_users`, các cột `code_mac`, `account_version`, `issued_at`, `expires_at`, `window_started_at`, `sent_in_window`, `failed_attempts` và `verified_at`. Migration này còn thêm `password_reset_tokens.otp_grant` (`BOOLEAN NOT NULL DEFAULT FALSE`) để phân biệt token cấp sau khi xác thực OTP. V28 không gộp hoặc xóa các bảng xác thực này.
 
 ## Đọc kết quả đúng phạm vi
 
@@ -68,7 +76,7 @@ Gộp bảng không gộp ý nghĩa nghiệp vụ. Khi viết SQL hoặc exporte
 
 Bản ghi lịch sử thực hành cũ không có biên nhận mang `provenance='legacy_practice'`; nó không tự trở thành bằng chứng hoàn thành mới. Tương tự, dòng tiến độ assignment không có `award_recorded` không tự được tính như kết quả công nhận. Điểm linked lesson vẫn cần đủ ba chặng hợp lệ; số lần thử lại không làm tăng điểm.
 
-Partial unique indexes bảo vệ riêng khóa hoàn thành bản đồ `(user_id, lesson_id, stage)` và bài giao `(assignment_id, user_id, lesson_id)`. Partial index lịch sử chỉ chứa các `accepted_attempts` có `practice_event_id`, khớp truy vấn 50 kết quả gần nhất của hồ sơ. Các kiểm tra nguồn gốc/thời điểm trong V24 ngăn dòng hợp nhất có trạng thái mâu thuẫn.
+Partial unique indexes bảo vệ riêng khóa hoàn thành bản đồ `(user_id, lesson_id, stage)` và bài giao `(assignment_id, user_id, lesson_id)`. Partial index lịch sử chỉ chứa các `accepted_attempts` có `practice_event_id`, khớp truy vấn 50 kết quả gần nhất của hồ sơ. Các kiểm tra nguồn gốc/thời điểm trong V28 ngăn dòng hợp nhất có trạng thái mâu thuẫn.
 
 ## Log 34 bài và dữ liệu AI
 
@@ -80,10 +88,12 @@ AdminUI và Unity gọi REST API, không đọc các bảng này trực tiếp. 
 
 ## Nâng cấp và kiểm chứng
 
-Giữ nguyên migration V1–V23 đã phát hành. V24 khóa các bảng nguồn, kiểm tra xung đột, sao chép/đối chiếu dữ liệu rồi mới bỏ bảng/cột cũ trong transaction PostgreSQL. Nếu có nguồn mâu thuẫn, migration dừng thay vì tự chọn một bản ghi.
+Giữ nguyên các migration đã phát hành V1–V23, V24 xác thực email, V25 OTP và V27 giới hạn yêu cầu đặt lại mật khẩu. Migration hợp nhất được đặt ở V28 để không trùng số V24 xác thực email. V28 khóa các bảng nguồn, kiểm tra xung đột, sao chép/đối chiếu dữ liệu rồi mới bỏ bảng/cột cũ trong transaction PostgreSQL. Nếu có nguồn mâu thuẫn, migration dừng thay vì tự chọn một bản ghi.
 
-Trước khi nâng database đang sử dụng, tạo backup có thể phục hồi, dừng ứng dụng ghi dữ liệu, chạy thử migration trên bản phục hồi riêng và so sánh dữ liệu/API. Chạy mã backend V24 cùng schema V24. Khôi phục về phiên bản trước cần bản backup và mã backend tương ứng; không có down-migration tự động.
+Với database đã chạy `V24__consolidate_game_persistence.sql` cũ, backend chỉ chuyển bản ghi lịch sử hợp nhất sang V28 khi script và checksum khớp chính xác bản đã biết; dữ liệu nghiệp vụ không bị chạy hợp nhất lần nữa. Các migration xác thực còn thiếu được áp dụng sau đó. Flyway vẫn validate các migration khác; lịch sử lạ hoặc không khớp cần được đối chiếu riêng, không dùng `flyway repair` tổng quát để bỏ qua sai lệch.
+
+Trước khi nâng database đang sử dụng, tạo backup có thể phục hồi, dừng ứng dụng ghi dữ liệu, chạy thử migration trên bản phục hồi riêng và so sánh dữ liệu/API. Chạy mã backend V28 cùng schema V28. Khôi phục về phiên bản trước cần bản backup và mã backend tương ứng; không có down-migration tự động.
 
 Các regression test gồm `ConsolidationMigrationTest` (bảo toàn và từ chối dữ liệu mâu thuẫn), `AccountGameProfileIntegrationTest` (profile và SQL không tải ảnh khi auth), `ConsolidatedCompletionIntegrationTest`, `NormalizedAssignmentIntegrationTest`, cùng các test lịch sử Flyway từ schema cũ. Test dùng PostgreSQL riêng, không trỏ vào database đang sử dụng.
 
-Các báo cáo ERD/kiến trúc có ngày trước V24 là ảnh chụp hoặc đề xuất lịch sử. Không dùng số bảng, tên bảng hoặc đoạn SQL trong những báo cáo đó làm mô tả schema hiện hành.
+Các báo cáo ERD/kiến trúc mô tả bản hợp nhất V24 cũ hoặc schema trước V28 là ảnh chụp hoặc đề xuất lịch sử. Không dùng số bảng, tên bảng hoặc đoạn SQL trong những báo cáo đó làm mô tả schema hiện hành.

@@ -134,8 +134,10 @@ class LegacyFlywayIntegrationTest {
         return null;
       });
 
+      // Apply independent account migrations before testing consolidation's atomic failure.
+      flyway(schema, "27").migrate();
       // An intentionally stale normalized row cannot be silently erased by consolidation.
-      assertThrows(FlywayException.class, () -> flyway(schema, "24").migrate());
+      assertThrows(FlywayException.class, () -> flyway(schema, "28").migrate());
       inSchema(schema, () -> {
         assertEquals(before, history());
         assertEquals(1, db.queryForObject("SELECT count(*) FROM assignment_lessons WHERE assignment_id='legacy-bst' AND lesson_id='bst'", Integer.class));
@@ -144,11 +146,11 @@ class LegacyFlywayIntegrationTest {
         db.update("DELETE FROM assignment_lessons WHERE assignment_id='legacy-bst' AND lesson_id='bst'");
         return null;
       });
-      assertEquals(1, flyway(schema, "24").migrate().migrationsExecuted);
-      flyway(schema, "24").validate();
+      assertEquals(1, flyway(schema, "28").migrate().migrationsExecuted);
+      flyway(schema, "28").validate();
       inSchema(schema, () -> {
         assertEquals(before, consolidatedHistory());
-        assertEquals(22, db.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? "
+        assertEquals(26, db.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? "
             + "AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history'", Integer.class, schema));
         assertEquals(CURRENT_LESSONS, assignedLessons());
         assertEquals(5, db.queryForObject("SELECT stage FROM completion_records WHERE id='partial-5'", Integer.class));

@@ -46,13 +46,15 @@ Luồng xử lý đi từ Controller qua Service và Spring Data JPA đến Post
 
 Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặc `AccountStatusException`. `GlobalExceptionHandler` chuyển lỗi nghiệp vụ thành HTTP status và `ApiErrorResponse` tại biên REST. Game xác thực bằng JWT và khởi tạo các trường hồ sơ game trong `app_users` ở lần gọi API game đầu tiên.
 
-## Database V24
+## Database V28
 
-Schema hiện hành của mã nguồn có **22 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê đầy đủ các bảng, ánh xạ dữ liệu trước/sau V24 và điều kiện truy vấn để giữ đúng phạm vi hoàn thành.
+Schema hiện hành của mã nguồn có **26 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê đầy đủ các bảng, ánh xạ dữ liệu trước/sau V28 và điều kiện truy vấn để giữ đúng phạm vi hoàn thành.
 
-V24 gộp hồ sơ game vào `app_users`, đề Bubble vào `game_challenges`, biên nhận/lịch sử thực hành vào `accepted_attempts`, và kết quả hoàn thành vào `completion_records`. `assignment_lessons` trở thành nguồn duy nhất của danh sách/cấu hình bài giao; API `lessonIds`/`lessonConfigs` giữ nguyên. Log của cả 34 bài vẫn ở `learning_attempts` và `learning_interactions`; phản hồi AI ở `adaptive_recommendations`.
+V28 gộp hồ sơ game vào `app_users`, đề Bubble vào `game_challenges`, biên nhận/lịch sử thực hành vào `accepted_attempts`, và kết quả hoàn thành vào `completion_records`. `assignment_lessons` trở thành nguồn duy nhất của danh sách/cấu hình bài giao; API `lessonIds`/`lessonConfigs` giữ nguyên. Log của cả 34 bài vẫn ở `learning_attempts` và `learning_interactions`; phản hồi AI ở `adaptive_recommendations`. Các migration xác thực giữ nguyên: V24 tạo `email_registrations` và `email_registration_rate_limits`, V25 tạo `password_reset_otps` và thêm `password_reset_tokens.otp_grant`, V27 tạo `password_reset_rate_limits`.
 
-Tên tài khoản và tên game vẫn tách riêng; ID game, ảnh, lịch sử và các thời điểm gốc được giữ. Auth/danh sách tài khoản không tải ảnh avatar. Những bảng tương thích cũ chỉ được bỏ sau khi V24 kiểm tra dữ liệu tương đương hoặc rỗng. Sao lưu và chạy thử trên database phục hồi riêng trước khi nâng database đang sử dụng; không chạy backend cũ với schema V24.
+Tên tài khoản và tên game vẫn tách riêng; ID game, ảnh, lịch sử và các thời điểm gốc được giữ. Auth/danh sách tài khoản không tải ảnh avatar. Những bảng tương thích cũ chỉ được bỏ sau khi V28 kiểm tra dữ liệu tương đương hoặc rỗng. Sao lưu và chạy thử trên database phục hồi riêng trước khi nâng database đang sử dụng; không chạy backend cũ với schema V28.
+
+Database đã chạy bản hợp nhất mang số V24 cũ được nhận diện bằng đúng script và checksum đã biết. Khi khởi động, backend chuyển riêng bản ghi lịch sử đó sang V28, giữ nguyên dữ liệu đã hợp nhất rồi áp dụng các migration xác thực còn thiếu. Lịch sử không khớp phải được đối chiếu riêng; cơ chế này không bỏ qua validate và không chạy `flyway repair` tổng quát.
 
 ## Kết nối Admin UI và Game
 
