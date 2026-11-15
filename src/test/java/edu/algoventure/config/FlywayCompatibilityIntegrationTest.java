@@ -656,7 +656,7 @@ class FlywayCompatibilityIntegrationTest {
   }
 
   private Flyway flyway(String schema) {
-    return Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("31").load();
+    return Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("33").load();
   }
 
   @Test
