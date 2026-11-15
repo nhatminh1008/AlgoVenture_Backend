@@ -10,6 +10,47 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'dev-runtime.ps1')
 $runtime = Get-DevRuntime $DatabaseRuntimeDirectory
 $jdk = Resolve-DevJdk
+$backendJar = Join-Path $runtime.ProjectRoot 'target\algoventure-api-0.1.0.jar'
+$socketDirectory = Join-Path $runtime.Directory 'tcp-loopback-only\unavailable'
+$envFile = Join-Path $runtime.ProjectRoot '.env'
+$sharedSettings = @(if (Test-Path -LiteralPath $envFile -PathType Leaf) { Get-Content -LiteralPath $envFile })
+
+function Build-BackendJar {
+    if ($SkipBuild) { return }
+    Push-Location $runtime.ProjectRoot
+    try {
+        & '.\mvnw.cmd' -B -ntp '-DskipTests' clean package
+        if ($LASTEXITCODE -ne 0) { throw 'Backend packaging failed. No test database is needed for this bootstrap build.' }
+    } finally { Pop-Location }
+}
+
+function Start-BackendJar {
+    param([string[]]$ConfigArguments)
+    Push-Location $runtime.ProjectRoot
+    try {
+        & (Join-Path $jdk 'bin\java.exe') "-Djdk.net.unixdomain.tmpdir=$socketDirectory" -jar $backendJar @ConfigArguments
+        if ($LASTEXITCODE -ne 0) { throw 'Backend stopped with an error; see the output above.' }
+    } finally { Pop-Location }
+}
+
+if (-not $PrepareOnly -and $SkipBuild -and -not (Test-Path -LiteralPath $backendJar)) {
+    throw '-SkipBuild requires an existing target\algoventure-api-0.1.0.jar. Omit -SkipBuild for the first run.'
+}
+$configuredDatabase = $env:DB_URL -or ($sharedSettings -match '^\s*DB_URL\s*=\s*\S')
+if ($configuredDatabase -and -not $PrepareOnly -and -not $DatabaseRuntimeDirectory -and
+    -not $PSBoundParameters.ContainsKey('DatabasePort')) {
+    $savedEnvironment = Save-DevEnvironment @('JAVA_HOME', 'MAVEN_OPTS', 'AI_SERVICE_URL')
+    try {
+        $env:JAVA_HOME = $jdk
+        $env:MAVEN_OPTS = ($env:MAVEN_OPTS + ' -Djdk.net.unixdomain.tmpdir=.runtime/tcp-loopback-only/unavailable').Trim()
+        if ($ExperimentalAi -and -not $env:AI_SERVICE_URL -and -not ($sharedSettings -match '^\s*AI_SERVICE_URL\s*=\s*\S')) {
+            $env:AI_SERVICE_URL = 'http://127.0.0.1:8000'
+        }
+        Build-BackendJar
+        Start-BackendJar
+    } finally { Restore-DevEnvironment $savedEnvironment }
+    return
+}
 $postgresBin = Resolve-DevPostgres $runtime
 $DatabasePort = Get-DevDatabasePort $runtime $DatabasePort $PSBoundParameters.ContainsKey('DatabasePort')
 if ($AutoSelectDatabasePort -and -not $PSBoundParameters.ContainsKey('DatabasePort') -and
@@ -24,16 +65,14 @@ if ($AutoSelectDatabasePort -and -not $PSBoundParameters.ContainsKey('DatabasePo
         }
     }
 }
-$backendPort = if ($env:PORT) { [int]$env:PORT } else { 8081 }
+$sharedPort = $sharedSettings -match '^\s*PORT\s*=\s*\d+\s*$' | Select-Object -Last 1
+$backendPort = if ($env:SERVER_PORT) { [int]$env:SERVER_PORT } elseif ($env:PORT) { [int]$env:PORT }
+    elseif ($sharedPort) { [int]($sharedPort -split '=', 2)[1] } else { 8081 }
 if (-not $PrepareOnly -and (Test-DevPortOpen $backendPort)) {
     throw "Backend port $backendPort is occupied. Stop that backend or set PORT to a free port."
 }
-$backendJar = Join-Path $runtime.ProjectRoot 'target\algoventure-api-0.1.0.jar'
 if ($PrepareOnly -and -not (Test-Path -LiteralPath (Join-Path $postgresBin 'psql.exe')) -and -not (Test-Path -LiteralPath $backendJar)) {
     throw '-PrepareOnly needs PostgreSQL psql.exe, or an existing backend jar for the JDBC fallback. Install PostgreSQL command-line tools or first run .\mvnw.cmd -DskipTests package.'
-}
-if (-not $PrepareOnly -and $SkipBuild -and -not (Test-Path -LiteralPath $backendJar)) {
-    throw '-SkipBuild requires an existing target\algoventure-api-0.1.0.jar. Omit -SkipBuild for the first run.'
 }
 $clusterRunning = $false
 if (Test-Path -LiteralPath (Join-Path $runtime.DatabaseDirectory 'PG_VERSION')) {
@@ -49,15 +88,8 @@ $savedEnvironment = Save-DevEnvironment @('JAVA_HOME', 'MAVEN_OPTS', 'SPRING_DAT
 try {
     $env:JAVA_HOME = $jdk
     # Keep the JDK selector's Windows TCP fallback scoped to this runtime.
-    $socketDirectory = Join-Path $runtime.Directory 'tcp-loopback-only\unavailable'
     $env:MAVEN_OPTS = ($env:MAVEN_OPTS + ' -Djdk.net.unixdomain.tmpdir=.runtime/tcp-loopback-only/unavailable').Trim()
-    if (-not $PrepareOnly -and -not $SkipBuild) {
-        Push-Location $runtime.ProjectRoot
-        try {
-            & '.\mvnw.cmd' -B -ntp '-DskipTests' clean package
-            if ($LASTEXITCODE -ne 0) { throw 'Backend packaging failed. No test database is needed for this bootstrap build.' }
-        } finally { Pop-Location }
-    }
+    if (-not $PrepareOnly) { Build-BackendJar }
     $secrets = Get-DevSecrets $runtime -Create
     if (-not (Test-Path -LiteralPath (Join-Path $runtime.DatabaseDirectory 'PG_VERSION'))) {
         if (Test-Path -LiteralPath $runtime.DatabaseDirectory) {
@@ -99,7 +131,7 @@ try {
             ('spring.datasource.password=' + (ConvertTo-DevProperty $secrets.databasePassword))
             'spring.datasource.hikari.maximum-pool-size=${DB_POOL_MAX_SIZE:5}'
             'spring.datasource.hikari.minimum-idle=${DB_POOL_MIN_IDLE:0}'
-            'app.local-postgres.enabled=true'
+            'app.local-postgres.enabled=${LOCAL_POSTGRES_ENABLED:true}'
             ('app.local-postgres.pg-ctl=' + (ConvertTo-DevProperty ((Join-Path $postgresBin 'pg_ctl.exe').Replace('\', '/'))))
             ('app.local-postgres.data-directory=' + (ConvertTo-DevProperty $runtime.DatabaseDirectory.Replace('\', '/')))
             'app.seed.enabled=${SEED_ENABLED:true}'
@@ -125,11 +157,9 @@ try {
     if (-not $env:APP_SEED_ADMIN_PASSWORD -and $env:SEED_ADMIN_PASSWORD) { $env:APP_SEED_ADMIN_PASSWORD = $env:SEED_ADMIN_PASSWORD }
     if (-not $env:APP_SEED_INSTRUCTOR_PASSWORD -and $env:SEED_INSTRUCTOR_PASSWORD) { $env:APP_SEED_INSTRUCTOR_PASSWORD = $env:SEED_INSTRUCTOR_PASSWORD }
     $env:SERVER_PORT = [string]$backendPort
-    if ($ExperimentalAi) { $env:AI_SERVICE_URL = 'http://127.0.0.1:8000' }
-    Push-Location $runtime.ProjectRoot
-    try {
-        $localConfig = 'optional:file:' + $runtime.ConfigFile.Replace('\', '/')
-        & (Join-Path $jdk 'bin\java.exe') "-Djdk.net.unixdomain.tmpdir=$socketDirectory" -jar $backendJar "--spring.config.additional-location=$localConfig"
-        if ($LASTEXITCODE -ne 0) { throw 'Backend stopped with an error; see the output above.' }
-    } finally { Pop-Location }
+    if ($ExperimentalAi -and -not $env:AI_SERVICE_URL -and -not ($sharedSettings -match '^\s*AI_SERVICE_URL\s*=\s*\S')) {
+        $env:AI_SERVICE_URL = 'http://127.0.0.1:8000'
+    }
+    $localConfig = 'optional:file:' + $runtime.ConfigFile.Replace('\', '/')
+    Start-BackendJar @("--spring.config.additional-location=$localConfig")
 } finally { Restore-DevEnvironment $savedEnvironment }

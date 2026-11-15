@@ -155,6 +155,12 @@ class LegacyFlywayIntegrationTest {
             + "AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history'", Integer.class, schema));
         assertEquals(CURRENT_LESSONS, assignedLessons());
         assertEquals(5, db.queryForObject("SELECT stage FROM completion_records WHERE id='partial-5'", Integer.class));
+        return null;
+      });
+      var current = flyway(schema, null);
+      current.migrate();
+      current.validate();
+      inSchema(schema, () -> {
         var state = game.state(learner);
         assertEquals(List.of(1, 2, 3), state.getLinkedLevels().get("linked-list"));
         assertEquals(List.of(1, 3), state.getLinkedLevels().get("linked-traversal"));

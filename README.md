@@ -2,6 +2,16 @@
 
 Backend Spring Boot độc lập cho Admin, Instructor, Learner và Game. Java 21, Maven, Spring MVC, Spring Security, Spring Data JPA/Hibernate, Flyway và PostgreSQL.
 
+## Cấu hình chung cho Backend, Portal và Unity
+
+Đặt ba repo cùng cấp. Sao chép [`.env.example`](.env.example) thành `.env` ở thư mục gốc **AlgoVenture_Backend**. Dùng UTF-8, mỗi dòng một `KEY=value` không có dấu nháy, và đặt chú thích trên dòng riêng. Backend đọc file khi chạy từ thư mục repo, kể cả khi bấm Run trong IDE. Profile `test` dùng cấu hình kiểm thử riêng.
+
+- `PORT` đặt cổng Backend. Portal và Unity kết nối tới cổng đó qua loopback. Đặt `BACKEND_URL` nếu Backend chạy ở địa chỉ khác.
+- `PORTAL_PORT` và `PORTAL_HOST` đặt địa chỉ Vite lắng nghe. `PORTAL_URL` đặt địa chỉ công khai dùng trong callback Google và email. `GOOGLE_PORTAL_REDIRECT_URI`, `PUBLIC_WEB_URL` và `REGISTRATION_VERIFICATION_URL` cho phép đặt từng liên kết riêng khi cần.
+- `DB_*`, `AI_SERVICE_URL`, `SMTP_*`, khóa OTP và thông tin Google OAuth đều được cấu hình trong cùng file. Git bỏ qua `.env`. Portal giữ các yêu cầu `/api` cùng origin và Unity chỉ đưa URL Backend vào bản build.
+
+Khởi động lại ứng dụng liên quan sau khi sửa cấu hình. Với database đã có, chuyển giá trị từ cấu hình local cũ sang các biến tương ứng và bỏ các khai báo trùng trong file cũ. Có thể giữ đường dẫn PostgreSQL của máy trong `.runtime/application-local.properties` để Backend tự bật PostgreSQL local. Khi chuyển sang PostgreSQL do bạn quản lý, đặt `LOCAL_POSTGRES_ENABLED=false`.
+
 ## Máy mới: mở project và bấm Run
 
 Trên Windows, **clone repo, mở project bằng JDK 21 rồi Run `AlgoVentureApplication`**. Lần chạy đầu tự tạo cấu hình local, database và mật khẩu riêng của máy, sau đó khởi động API trong cùng lần Run. Repo chứa mã nguồn và migration; dữ liệu, mật khẩu và `.runtime` được tạo tại máy đang chạy. Không cần sao chép cấu hình từ máy người khác hoặc clone AdminUI để chạy API.
@@ -36,6 +46,8 @@ Không chạy IDE và terminal Backend cùng lúc trên cổng 8081. `-SkipBuild
 
 Sau khi pull bản có migration được đổi tên, dừng Backend và chạy `.\mvnw.cmd clean` rồi **Build → Rebuild Project** trong IntelliJ trước khi Run. Script chạy terminal tự `clean package` để SQL cũ trong `target/classes` không còn nằm trong JAR mới.
 
+Khi nâng cấp database từ bản đã cài Google OAuth ở V30/V31, hãy sao lưu database trước lần khởi động đầu tiên. Backend tự nhận diện đúng hai migration Google cũ theo tên và checksum rồi chuyển lịch sử sang V32/V33. Flyway tiếp tục chạy các migration lớp học còn thiếu và vẫn báo lỗi nếu gặp checksum chưa được nhận diện.
+
 **Tài khoản portal ban đầu:** `admin@algoventure.edu` và `instructor@algoventure.edu`. Mật khẩu được sinh riêng trong `.runtime/dev-secrets.json`, tương ứng khóa `adminPassword` và `instructorPassword`; mở file trên máy của bạn để xem. `databasePassword` là mật khẩu PostgreSQL, không phải mật khẩu đăng nhập portal. Seed không đổi mật khẩu tài khoản đã tồn tại. Sau lần khởi tạo đầu, có thể đặt `app.seed.enabled=false` trong file cấu hình local.
 
 Dừng Backend bằng nút Stop trong IDE hoặc `Ctrl+C` ở terminal. Khi muốn dừng cả PostgreSQL local:
@@ -57,21 +69,19 @@ CREATE ROLE algoventure LOGIN PASSWORD 'choose-your-own-database-password';
 CREATE DATABASE algoventure OWNER algoventure;
 ```
 
-2. Từ thư mục repo, tạo `.runtime` và sao chép file mẫu:
+2. Từ thư mục repo, sao chép file mẫu:
 
 ```powershell
 # Windows PowerShell
-New-Item -ItemType Directory -Force .runtime
-Copy-Item config/application-local.example.properties .runtime/application-local.properties
+Copy-Item .env.example .env
 ```
 
 ```sh
 # macOS / Linux
-mkdir -p .runtime
-cp config/application-local.example.properties .runtime/application-local.properties
+cp .env.example .env
 ```
 
-3. Sửa `.runtime/application-local.properties`: URL/cổng database, username, mật khẩu vừa tạo và hai mật khẩu seed Admin/Instructor (ít nhất 10 ký tự). Thay toàn bộ giá trị `CHANGE_ME_...`; giữ `app.local-postgres.enabled=false` vì PostgreSQL do bạn quản lý. Không copy đè file nếu đã có cấu hình cần giữ.
+3. Điền `DB_URL`, `DB_USER` và `DB_PASSWORD` trong `.env`. Nếu cần tạo tài khoản Admin/Instructor ban đầu, đặt `SEED_ENABLED=true` và điền hai mật khẩu seed (ít nhất 10 ký tự).
 4. Chạy `AlgoVentureApplication.main()` trong IDE với JDK 21, hoặc dùng Maven Wrapper từ thư mục repo:
 
 ```powershell
@@ -84,7 +94,7 @@ cp config/application-local.example.properties .runtime/application-local.proper
 ./mvnw spring-boot:run
 ```
 
-Flyway tự tạo các bảng; không cần import SQL dump. File `.env.example` chỉ là danh sách biến tham khảo: **Spring Boot không tự đọc `.env`**. Có thể cấu hình bằng biến môi trường `DB_URL`, `DB_USER`, `DB_PASSWORD` và `SEED_*` thay cho file local. Biến môi trường của terminal chỉ có hiệu lực với tiến trình chạy từ terminal đó; IDE cần cấu hình môi trường riêng.
+Flyway tự tạo các bảng. Backend cũng nhận các cấu hình này qua biến môi trường của tiến trình khi triển khai.
 
 ### Kiểm tra sau khi chạy
 
@@ -101,7 +111,7 @@ Health phải trả HTTP 200. Database mới chỉ có nội dung/cấu hình kh
 | `JAVA_HOME`, `release version 21 not supported`, không có `javac` | Cài JDK 21 đầy đủ; kiểm tra JDK của terminal, Project SDK và Maven Runner trong IDE |
 | Không tìm thấy `initdb`/`pg_ctl`/`psql` | Cài công cụ PostgreSQL 18 hoặc đặt `POSTGRES_BIN` tới thư mục `bin` của bộ cài trong Run Configuration rồi Run lại |
 | Không tìm thấy `DB_PASSWORD` / không kết nối được database | Trên Windows, chọn đúng JDK 21 và working directory ở thư mục gốc repo; xem log bootstrap. Nếu đã cung cấp datasource/profile/config riêng, kiểm tra cấu hình đó theo Cách 2 |
-| Port 8081 đang được sử dụng | Dừng Backend cũ; nếu đổi `PORT` thì đổi cả proxy AdminUI và URL Unity |
+| Port 8081 đang được sử dụng | Dừng Backend cũ hoặc đổi `PORT` trong `.env` và chạy lại cả ba ứng dụng |
 | PostgreSQL port đang được sử dụng | Dùng cổng của database bạn cấu hình hoặc chọn `-DatabasePort` khác cho cluster mới; không dùng nhầm mật khẩu giữa các cluster |
 | Đăng nhập HTTP local rồi mất phiên | `COOKIE_SECURE=false` cho local HTTP; khi deploy HTTPS dùng `true`; giữ cùng hostname trong cả phiên |
 | `TEST_DB_URL` khi chạy `test`/`verify` | Chuẩn bị database test riêng theo mục Kiểm thử; `package` mặc định cũng chạy test |
@@ -180,7 +190,7 @@ Portal gửi `POST /api/auth/change-password` cùng cookie phiên và CSRF. Unit
 
 Tạo OAuth clients trong [Google Cloud](https://console.cloud.google.com/auth/clients). Mỗi ứng dụng chỉ cần các scope OpenID Connect `openid email`. Nếu ứng dụng đang ở chế độ Testing, thêm tài khoản Google dùng để thử vào danh sách Test users.
 
-- **Portal** dùng client **Web application**. Đăng ký Authorized redirect URI `http://127.0.0.1:5174/api/auth/google/callback` cho local. Đặt `GOOGLE_PORTAL_CLIENT_ID`, `GOOGLE_PORTAL_CLIENT_SECRET` và `GOOGLE_PORTAL_REDIRECT_URI`. Khi triển khai, dùng cùng origin HTTPS với Portal và chuyển tiếp `/api` tới backend.
+- **Portal** dùng client **Web application**. Điền `GOOGLE_PORTAL_CLIENT_ID` và `GOOGLE_PORTAL_CLIENT_SECRET` trong `.env`. Đăng ký Authorized redirect URI theo `PORTAL_URL` cộng với `/api/auth/google/callback`, hoặc giá trị `GOOGLE_PORTAL_REDIRECT_URI` nếu có ghi đè. Khi triển khai, dùng cùng origin HTTPS với Portal và chuyển tiếp `/api` tới Backend.
 - **Unity desktop** dùng client **Desktop app** với loopback trên cổng do Unity chọn. Đặt `GOOGLE_DESKTOP_CLIENT_ID` và `GOOGLE_DESKTOP_CLIENT_SECRET` ở backend. Unity mở trình duyệt mặc định và nhận callback qua `127.0.0.1`.
 
 Sau khi cấu hình, khởi động lại backend. Giữ Client Secret trong biến môi trường hoặc file local đã được Git bỏ qua. Nút **Đăng nhập bằng Google** xuất hiện sau khi client tương ứng được cấu hình.
@@ -195,7 +205,7 @@ Người dùng có thể nhập email hoặc tên đăng nhập cùng mật kh�
 
 Portal và Unity mở luồng **Quên mật khẩu** từ màn hình đăng nhập. Để bật API khôi phục, đặt `PASSWORD_RESET_ENABLED=true` (hoặc `app.auth.password-reset.enabled=true`) và cấu hình SMTP cùng `PASSWORD_RESET_OTP_SECRET`.
 
-Đặt `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` và `PUBLIC_WEB_URL` trong môi trường của backend. `PUBLIC_WEB_URL` là URL HTTPS của Web Game, ví dụ `https://game.example.com/`. HTTP chỉ được chấp nhận với địa chỉ loopback để phát triển. Web Game cần truy cập `/api` qua proxy cùng origin để cookie CSRF được gửi cùng yêu cầu. SMTP mặc định dùng xác thực và STARTTLS bắt buộc trên cổng 587. Khi không có SMTP, backend vẫn khởi động và form OTP báo dịch vụ gửi mã chưa sẵn sàng.
+Đặt `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` và `MAIL_FROM` trong `.env`. Liên kết đặt lại mật khẩu mặc định dùng `PORTAL_URL`; đặt `PUBLIC_WEB_URL` nếu form nằm ở địa chỉ khác. HTTP chỉ được chấp nhận với địa chỉ loopback để phát triển. Form web cần truy cập `/api` qua proxy cùng origin để cookie CSRF được gửi cùng yêu cầu. SMTP mặc định dùng xác thực và STARTTLS bắt buộc trên cổng 587. Khi không có SMTP, Backend vẫn khởi động và form OTP báo dịch vụ gửi mã chưa sẵn sàng.
 
 - `GET /api/auth/csrf` trả tên header và token CSRF. Gửi header đó và cookie CSRF khi gọi hai API POST.
 - `POST /api/auth/password-reset-requests` nhận `{"email":"user@example.com"}` và trả `202` với cùng thông báo cho mọi email hợp lệ.
