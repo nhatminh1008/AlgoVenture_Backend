@@ -206,7 +206,7 @@ class LearnerIntegrationTest {
     assertEquals(1,getJson("/api/learner/assignments/"+qid+"/attempts",student).size());
     assertEquals(0, fixtures.scalar("""
         SELECT COUNT(*) FROM completion_records result JOIN app_users learner ON learner.id = result.user_id
-        WHERE learner.email = ? AND result.award_recorded
-        """, Integer.class, "classroom-student@example.test"));
+        WHERE learner.email IN (?, ?) AND result.award_recorded
+        """, Integer.class, "classroom-student@example.test", "classroom-outsider@example.test"));
   }
 }

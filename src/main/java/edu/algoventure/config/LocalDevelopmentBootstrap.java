@@ -67,6 +67,10 @@ final class LocalDevelopmentBootstrap {
         for (PropertySource<?> source : environment.getPropertySources()) {
             // Spring's aggregate would make the packaged default datasource appear explicit.
             if ("configurationProperties".equals(source.getName())) continue;
+            if (isPackagedProperty(source, "spring.config.import")
+                    && "optional:file:./.env[.properties]".equals(source.getProperty("spring.config.import"))) {
+                continue;
+            }
             if (isPackagedDefaults(source)) {
                 if (!hasDefaultDatabaseSettings(source)) return false;
                 foundDefaults = true;
@@ -91,7 +95,11 @@ final class LocalDevelopmentBootstrap {
     }
 
     private static boolean isPackagedDefaults(PropertySource<?> source) {
-        var origin = OriginLookup.getOrigin(source, "spring.datasource.url");
+        return isPackagedProperty(source, "spring.datasource.url");
+    }
+
+    private static boolean isPackagedProperty(PropertySource<?> source, String property) {
+        var origin = OriginLookup.getOrigin(source, property);
         if (!(origin instanceof TextResourceOrigin text)) return false;
         var resource = text.getResource();
         while (resource instanceof OriginTrackedResource tracked) resource = tracked.getResource();

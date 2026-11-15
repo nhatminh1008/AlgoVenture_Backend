@@ -49,11 +49,15 @@ class LocalDevelopmentBootstrapTest {
     environment.getPropertySources().addFirst(new MapPropertySource("isolatedTestLocation",
         Map.of("spring.config.location", "optional:classpath:/")));
     // Load actual packaged properties through Spring's production ConfigData path while
-    // keeping the developer's ignored .runtime configuration outside this unit test.
+    // keeping the developer's ignored local configuration outside this unit test.
     var resources = new DefaultResourceLoader() {
       @Override public Resource getResource(String location) {
-        if (location.replace('\\', '/').contains(".runtime/application-local.properties")) {
+        String normalized = location.replace('\\', '/');
+        if (normalized.contains(".runtime/application-local.properties")) {
           return new FileSystemResource(project.resolve(".runtime/application-local.properties"));
+        }
+        if (normalized.equals("file:.env") || normalized.startsWith("file:.env-")) {
+          return new FileSystemResource(project.resolve(normalized.substring("file:".length())));
         }
         return super.getResource(location);
       }

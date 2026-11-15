@@ -45,6 +45,10 @@ class FlywayCompatibilityIntegrationTest {
   private static final String CLASSROOM_TOPICS = "V29_1__add_classroom_topic_ids.sql";
   private static final String ALGORITHM_TOPICS = "V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql";
   private static final String REMOVE_CLASSROOM_TOPICS = "V31__drop_classroom_topic_columns.sql";
+  private static final String GOOGLE_LINKS = "V32__link_google_accounts.sql";
+  private static final String GOOGLE_ONBOARDING = "V33__account_usernames_and_google_onboarding.sql";
+  private static final String LEGACY_GOOGLE_LINKS = "V30__link_google_accounts.sql";
+  private static final String LEGACY_GOOGLE_ONBOARDING = "V31__account_usernames_and_google_onboarding.sql";
   private static final String OIDC = "V26__google_oidc_identities.sql";
   private static final int OIDC_CHECKSUM = 953681239;
   private static final List<String> AUTH_TABLES = List.of("email_registrations",
@@ -121,6 +125,7 @@ class FlywayCompatibilityIntegrationTest {
       var beforeData = tableRows(schema);
       beforeData.put("algorithms", algorithmRowsWithoutTopic(schema));
       beforeData.put("classrooms", classroomRowsWithoutTopics(schema));
+      beforeData.put("app_users", accountRowsWithoutGoogleFields(schema));
       var beforeHistory = historyRow(schema, "24");
       assertFalse(tableExists(schema, "email_registrations"));
       if (historyAlreadyRemapped) {
@@ -135,12 +140,15 @@ class FlywayCompatibilityIntegrationTest {
           + ".classrooms WHERE id='class'", String.class));
       var beforeV31 = tableRows(schema);
       beforeV31.put("classrooms", classroomRowsWithoutTopics(schema));
+      beforeV31.put("app_users", accountRowsWithoutGoogleFields(schema));
 
       var upgrade = flyway(schema);
-      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      assertEquals(3, upgrade.migrate().migrationsExecuted);
       upgrade.validate();
       assertNoClassroomTopicColumns(schema);
-      assertEquals(beforeV31, tableRows(schema));
+      var afterV31 = tableRows(schema, beforeV31.keySet());
+      afterV31.put("app_users", accountRowsWithoutGoogleFields(schema));
+      assertEquals(beforeV31, afterV31);
 
       var expectedHistory = new LinkedHashMap<>(beforeHistory);
       expectedHistory.put("version", "28");
@@ -150,6 +158,7 @@ class FlywayCompatibilityIntegrationTest {
       var afterData = tableRows(schema, beforeData.keySet());
       afterData.put("algorithms", algorithmRowsWithoutTopic(schema));
       afterData.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
+      afterData.put("app_users", accountRowsWithoutGoogleFields(schema));
       assertEquals(beforeData, afterData);
       assertEquals(CHALLENGE_TIMER, historyRow(schema, "29").get("script"));
       assertEquals(CLASSROOM_TOPICS, historyRow(schema, "29.1").get("script"));
@@ -159,7 +168,7 @@ class FlywayCompatibilityIntegrationTest {
       assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + schema
           + ".game_challenges WHERE time_limit_seconds IS NOT NULL", Integer.class));
       for (String table : AUTH_TABLES) assertTrue(tableExists(schema, table), table);
-      assertEquals(28, tableRows(schema).size());
+      assertEquals(29, tableRows(schema).size());
       assertEquals("data:image/png;base64,original-image-evidence", db.queryForObject(
           "SELECT avatar_image FROM " + schema + ".app_users WHERE id='u1'", String.class));
       assertEquals(1000000901L, db.queryForObject(
@@ -171,6 +180,7 @@ class FlywayCompatibilityIntegrationTest {
       var rerunData = tableRows(schema, beforeData.keySet());
       rerunData.put("algorithms", algorithmRowsWithoutTopic(schema));
       rerunData.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
+      rerunData.put("app_users", accountRowsWithoutGoogleFields(schema));
       assertEquals(beforeData, rerunData);
       assertEquals(0, upgrade.migrate().migrationsExecuted);
     } finally {
@@ -350,11 +360,11 @@ class FlywayCompatibilityIntegrationTest {
       var applied = upgradedHistory.subList(priorHistory.size(), upgradedHistory.size()).stream()
           .map(row -> row.get("version")).toList();
       assertEquals(switch (previousVersion) {
-        case "26" -> List.of("27", "28", "29", "29.1", "30", "31");
-        case "27" -> List.of("26", "28", "29", "29.1", "30", "31");
-        case "28" -> List.of("26", "29", "29.1", "30", "31");
-        case "29" -> List.of("26", "29.1", "30", "31");
-        case "31" -> List.of("26");
+        case "26" -> List.of("27", "28", "29", "29.1", "30", "31", "32", "33");
+        case "27" -> List.of("26", "28", "29", "29.1", "30", "31", "32", "33");
+        case "28" -> List.of("26", "29", "29.1", "30", "31", "32", "33");
+        case "29" -> List.of("26", "29.1", "30", "31", "32", "33");
+        case "31" -> List.of("26", "32", "33");
         default -> throw new AssertionError(previousVersion);
       }, applied);
       assertEquals(OIDC, historyRow(schema, "26").get("script"));
@@ -366,6 +376,73 @@ class FlywayCompatibilityIntegrationTest {
           + ".app_users WHERE id='retained-learner'", String.class));
       strategy.migrate(upgrade);
       assertEquals(upgradedHistory, allHistory(schema));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"old-versions", "remapped", "unknown-checksum", "duplicate-destination"})
+  void reconcilesLegacyGoogleHistoryAndPreservesLinkedAccounts(String scenario) throws Exception {
+    String schema = newSchema();
+    try {
+      var directory = preOidcSql();
+      for (String script : List.of(CLASSROOM_TOPICS, ALGORITHM_TOPICS, REMOVE_CLASSROOM_TOPICS)) {
+        Files.delete(directory.resolve(script));
+      }
+      try (var links = new ClassPathResource("db/migration/" + GOOGLE_LINKS).getInputStream();
+           var onboarding = new ClassPathResource("db/migration/" + GOOGLE_ONBOARDING).getInputStream()) {
+        Files.copy(links, directory.resolve(LEGACY_GOOGLE_LINKS));
+        Files.copy(onboarding, directory.resolve(LEGACY_GOOGLE_ONBOARDING));
+      }
+      historicalFlyway(schema, directory, "31").migrate();
+      db.update("INSERT INTO " + schema + ".app_users (id,email,name,password_hash,role,status,google_subject,username)"
+          + " VALUES ('linked','linked@example.test','Learner','fixture-hash',2,0,'google-subject','linked-user')");
+      db.update("INSERT INTO " + schema + ".google_onboarding_grants (token_hash,google_subject,email,portal,expires_at)"
+          + " VALUES (repeat('a',64),'onboarding-subject','onboarding@example.test',true,'2099-01-01T00:00:00Z')");
+      db.update("INSERT INTO " + schema
+          + ".classrooms (id,instructor_id,name,name_key,description,topic_id,level,invite_code)"
+          + " VALUES ('class','linked','Existing Classroom','existing classroom','','sorting','basic','TESTCODE')");
+      var links = new LinkedHashMap<>(historyRow(schema, "30"));
+      var onboarding = new LinkedHashMap<>(historyRow(schema, "31"));
+      links.put("version", "32");
+      links.put("script", GOOGLE_LINKS);
+      onboarding.put("version", "33");
+      onboarding.put("script", GOOGLE_ONBOARDING);
+
+      if (scenario.equals("remapped")) {
+        db.update("UPDATE " + schema + ".custom_history SET version='32',script=? WHERE version='30'", GOOGLE_LINKS);
+        db.update("UPDATE " + schema + ".custom_history SET version='33',script=? WHERE version='31'", GOOGLE_ONBOARDING);
+      } else if (scenario.equals("unknown-checksum")) {
+        db.update("UPDATE " + schema + ".custom_history SET checksum=42 WHERE version='31'");
+      } else if (scenario.equals("duplicate-destination")) {
+        db.update("INSERT INTO " + schema + ".custom_history"
+            + " (installed_rank,version,description,type,script,checksum,installed_by,execution_time,success)"
+            + " SELECT installed_rank+1,'33',description,type,?,checksum,installed_by,execution_time,success FROM "
+            + schema + ".custom_history WHERE version='31'", GOOGLE_ONBOARDING);
+      }
+
+      var upgrade = flyway(schema);
+      var originalAccounts = tableRows(schema, List.of("app_users", "google_onboarding_grants"));
+      var originalClasses = classroomRowsWithoutTopics(schema);
+      if (scenario.equals("unknown-checksum") || scenario.equals("duplicate-destination")) {
+        var beforeHistory = allHistory(schema);
+        assertThrows(IllegalStateException.class, () -> strategy.migrate(upgrade));
+        assertEquals(beforeHistory, allHistory(schema));
+      } else {
+        strategy.migrate(upgrade);
+        upgrade.validate();
+        assertEquals(links, historyRow(schema, "32"));
+        assertEquals(onboarding, historyRow(schema, "33"));
+        assertEquals(CLASSROOM_TOPICS, historyRow(schema, "29.1").get("script"));
+        assertEquals(ALGORITHM_TOPICS, historyRow(schema, "30").get("script"));
+        assertEquals(REMOVE_CLASSROOM_TOPICS, historyRow(schema, "31").get("script"));
+        assertEquals(OIDC, historyRow(schema, "26").get("script"));
+        assertNoClassroomTopicColumns(schema);
+        assertEquals(0, upgrade.migrate().migrationsExecuted);
+      }
+      assertEquals(originalAccounts, tableRows(schema, originalAccounts.keySet()));
+      assertEquals(originalClasses, classroomRowsWithoutTopics(schema));
     } finally {
       db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }
@@ -420,6 +497,8 @@ class FlywayCompatibilityIntegrationTest {
     var rows = tableRows(schema);
     rows.remove("google_account_links");
     rows.remove("google_oidc_challenges");
+    rows.remove("google_onboarding_grants");
+    rows.put("app_users", accountRowsWithoutGoogleFields(schema));
     rows.put("algorithms", algorithmRowsWithoutTopic(schema));
     rows.put("classrooms", classroomRowsWithoutTopics(schema));
     rows.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
@@ -554,6 +633,11 @@ class FlywayCompatibilityIntegrationTest {
   private List<String> classroomRowsWithoutTopics(String schema) {
     return db.queryForList("SELECT (to_jsonb(entry) - 'topic_id' - 'topic_ids')::text FROM " + schema
         + ".classrooms entry ORDER BY 1", String.class);
+  }
+
+  private List<String> accountRowsWithoutGoogleFields(String schema) {
+    return db.queryForList("SELECT (to_jsonb(entry) - 'google_subject' - 'username')::text FROM " + schema
+        + ".app_users entry ORDER BY 1", String.class);
   }
 
   private void assertNoClassroomTopicColumns(String schema) {

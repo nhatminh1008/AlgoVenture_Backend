@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -51,6 +52,15 @@ public class FlywayCompatibilityConfig {
     private static final String LEGACY_CLASSROOM_TOPICS_SCRIPT = "V29__add_classroom_topic_ids.sql";
     private static final String CLASSROOM_TOPICS_SCRIPT = "V29_1__add_classroom_topic_ids.sql";
     private static final int CLASSROOM_TOPICS_CHECKSUM = -1633392898;
+    private static final RenamedMigration GOOGLE_LINKS = new RenamedMigration("30", "32",
+            "V30__link_google_accounts.sql", "V32__link_google_accounts.sql", 822775446);
+    private static final RenamedMigration GOOGLE_ONBOARDING = new RenamedMigration("31", "33",
+            "V31__account_usernames_and_google_onboarding.sql", "V33__account_usernames_and_google_onboarding.sql",
+            1713427693);
+    private static final Map<String, SqlMigration> CLASSROOM_BACKFILL = Map.of(
+            "29.1", new SqlMigration(CLASSROOM_TOPICS_SCRIPT, CLASSROOM_TOPICS_CHECKSUM),
+            "30", new SqlMigration("V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql", -1192588949),
+            "31", new SqlMigration("V31__drop_classroom_topic_columns.sql", 333337809));
     private static final Map<String, String> AUTH_BACKFILL = Map.of(
             "24", REGISTRATION_SCRIPT,
             "25", PASSWORD_RESET_OTP_SCRIPT,
@@ -64,6 +74,7 @@ public class FlywayCompatibilityConfig {
             upgradeKnownLegacyV11(flyway);
             alignKnownConsolidationVersion(flyway);
             alignKnownClassroomTopicsVersion(flyway);
+            alignKnownGoogleVersions(flyway);
             var info = flyway.info();
             var ignored = Arrays.stream(info.all())
                     .filter(migration -> migration.getState() == MigrationState.IGNORED)
@@ -87,7 +98,15 @@ public class FlywayCompatibilityConfig {
                     && (REGISTRATION_VERSION.equals(migration.getVersion()) || OIDC_VERSION.equals(migration.getVersion())))
                     && hasAppliedSql(flyway, "25", PASSWORD_RESET_OTP_SCRIPT, PASSWORD_RESET_OTP_CHECKSUM)
                     && hasAppliedSql(flyway, "27", RATE_LIMITS_SCRIPT, RATE_LIMITS_CHECKSUM);
-            if (registrationGap || consolidatedAuthGap || passwordResetAuthGap || (timerGap && ignored.size() == 1)) {
+            // Google SQL installed on the branch that used V30/V31 can precede these classroom migrations.
+            boolean googleClassroomGap = ignored.stream().anyMatch(FlywayCompatibilityConfig::isKnownClassroomGap)
+                    && ignored.stream().allMatch(migration -> isKnownClassroomGap(migration)
+                    || (OIDC_VERSION.equals(migration.getVersion()) && isKnownAuthGap(migration)))
+                    && hasAppliedSql(flyway, GOOGLE_LINKS.version(), GOOGLE_LINKS.script(), GOOGLE_LINKS.checksum())
+                    && hasAppliedSql(flyway, "28", CONSOLIDATION_SCRIPT, CONSOLIDATION_CHECKSUM)
+                    && hasAppliedSql(flyway, "29", TIMER_SCRIPT, TIMER_CHECKSUM);
+            if (registrationGap || consolidatedAuthGap || passwordResetAuthGap || googleClassroomGap
+                    || (timerGap && ignored.size() == 1)) {
                 Flyway.configure().configuration(flyway.getConfiguration()).outOfOrder(true).load().migrate();
             } else {
                 flyway.migrate();
@@ -106,6 +125,87 @@ public class FlywayCompatibilityConfig {
     private static boolean isKnownTimerGap(MigrationInfo migration) {
         return TIMER_VERSION.equals(migration.getVersion()) && TIMER_SCRIPT.equals(migration.getScript())
                 && Objects.equals(migration.getResolvedChecksum(), TIMER_CHECKSUM);
+    }
+
+    private static boolean isKnownClassroomGap(MigrationInfo migration) {
+        var version = migration.getVersion();
+        if (version == null) return false;
+        var known = CLASSROOM_BACKFILL.get(version.getVersion());
+        return known != null && known.script().equals(migration.getScript())
+                && Objects.equals(migration.getResolvedChecksum(), known.checksum());
+    }
+
+    private void alignKnownGoogleVersions(Flyway flyway) {
+        var resolved = Arrays.asList(flyway.info().all());
+        var renamed = List.of(GOOGLE_LINKS, GOOGLE_ONBOARDING);
+        if (renamed.stream().anyMatch(migration -> resolved.stream().noneMatch(migration::matchesResolved))) return;
+
+        try (var connection = flyway.getConfiguration().getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            String history = historyTable(flyway, connection);
+            if (!historyExists(connection, history)) return;
+            try (var lock = connection.createStatement()) {
+                lock.execute("LOCK TABLE " + history + " IN SHARE ROW EXCLUSIVE MODE");
+            }
+            boolean changed = false;
+            for (var migration : renamed) {
+                changed |= alignKnownGoogleVersion(connection, history, migration);
+            }
+            connection.commit();
+            if (changed) {
+                LoggerFactory.getLogger(FlywayCompatibilityConfig.class)
+                        .info("Aligned the known legacy Google migrations with V32/V33 without re-running their SQL");
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Could not align the known Google migration history", ex);
+        }
+    }
+
+    private boolean alignKnownGoogleVersion(Connection connection, String history, RenamedMigration migration)
+            throws SQLException {
+        try (var query = connection.prepareStatement("SELECT checksum, type, success FROM " + history
+                + " WHERE version=? AND script=?")) {
+            query.setString(1, migration.legacyVersion());
+            query.setString(2, migration.legacyScript());
+            try (var row = query.executeQuery()) {
+                if (!row.next()) return false;
+                if (!Objects.equals(row.getObject("checksum"), migration.checksum())
+                        || !"SQL".equals(row.getString("type")) || !row.getBoolean("success") || row.next()) {
+                    throw new IllegalStateException("Unrecognized legacy Google migration " + migration.legacyScript());
+                }
+            }
+        }
+        try (var query = connection.prepareStatement("SELECT 1 FROM " + history + " WHERE version=?")) {
+            query.setString(1, migration.version());
+            try (var row = query.executeQuery()) {
+                if (row.next()) {
+                    throw new IllegalStateException("Both " + migration.legacyScript() + " and " + migration.script()
+                            + " are recorded");
+                }
+            }
+        }
+        try (var update = connection.prepareStatement("UPDATE " + history
+                + " SET version=?, script=? WHERE version=? AND script=? AND checksum=? AND type='SQL' AND success")) {
+            update.setString(1, migration.version());
+            update.setString(2, migration.script());
+            update.setString(3, migration.legacyVersion());
+            update.setString(4, migration.legacyScript());
+            update.setInt(5, migration.checksum());
+            if (update.executeUpdate() != 1) {
+                throw new IllegalStateException("Legacy Google migration history changed concurrently");
+            }
+        }
+        return true;
+    }
+
+    private record SqlMigration(String script, int checksum) {
+    }
+
+    private record RenamedMigration(String legacyVersion, String version, String legacyScript, String script, int checksum) {
+        boolean matchesResolved(MigrationInfo migration) {
+            return MigrationVersion.fromVersion(version).equals(migration.getVersion())
+                    && script.equals(migration.getScript()) && Objects.equals(migration.getResolvedChecksum(), checksum);
+        }
     }
 
     private void alignKnownClassroomTopicsVersion(Flyway flyway) {
