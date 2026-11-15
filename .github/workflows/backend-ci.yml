@@ -35,8 +35,33 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Verify backend
-        run: mvn --batch-mode --no-transfer-progress verify
+        run: ./mvnw --batch-mode --no-transfer-progress clean verify
         env:
           TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/algoventure_test
           TEST_DB_USER: algoventure_test
           TEST_DB_PASSWORD: ci-test-password
+      - name: Start the packaged API without personal configuration
+        shell: bash
+        env:
+          DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/algoventure_test
+          DB_USER: algoventure_test
+          DB_PASSWORD: ci-test-password
+          SEED_ENABLED: 'false'
+        run: |
+          test ! -e .runtime/application-local.properties
+          java -jar target/algoventure-api-0.1.0.jar > backend-smoke.log 2>&1 &
+          backend_pid=$!
+          trap 'kill "$backend_pid" 2>/dev/null || true; wait "$backend_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:8081/api/health > /dev/null; then
+              echo 'Fresh-checkout API health passed.'
+              exit 0
+            fi
+            if ! kill -0 "$backend_pid" 2>/dev/null; then
+              cat backend-smoke.log
+              exit 1
+            fi
+            sleep 1
+          done
+          cat backend-smoke.log
+          exit 1

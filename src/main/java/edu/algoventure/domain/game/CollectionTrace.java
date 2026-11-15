@@ -14,6 +14,27 @@ public final class CollectionTrace {
     return LESSONS.contains(lessonId);
   }
 
+  public static boolean supportsAssignmentConfig(String lessonId) {
+    return supports(lessonId) && lessonId.startsWith("stack-");
+  }
+
+  public static boolean validatePrefix(String lessonId, int size, List<GameplayActionRequest> actions) {
+    if (!supports(lessonId) || size < 1 || size > 127 || actions == null) return false;
+    String operation = lessonId.substring(lessonId.indexOf('-') + 1);
+    boolean stack = lessonId.startsWith("stack-"), peek = "peek".equals(operation);
+    int steps = peek ? size * 2 - 1 : size;
+    if (actions.size() > steps) return false;
+    for (int step = 0; step < actions.size(); step++) {
+      int card = peek ? step / 2 : step;
+      int index = stack && !"push".equals(operation) ? size - card - 1 : card;
+      String expected = peek && step % 2 == 1 ? (stack ? "pop" : "dequeue") : operation;
+      var actual = actions.get(step);
+      if (actual == null || actual.index() == null || actual.target() != null
+          || !expected.equals(actual.action()) || actual.index() != index) return false;
+    }
+    return true;
+  }
+
   public static boolean verifies(String lessonId, int size, List<GameplayActionRequest> actions) {
     if (!supports(lessonId)) return false;
     String operation = lessonId.substring(lessonId.indexOf('-') + 1);

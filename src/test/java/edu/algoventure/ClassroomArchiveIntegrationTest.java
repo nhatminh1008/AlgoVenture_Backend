@@ -140,7 +140,7 @@ class ClassroomArchiveIntegrationTest {
     var quizResult = read(quizSubmit(quiz, quizClaim, learner), 201);
     var secondResult = read(quizSubmit(secondQuiz, quizClaim(), learner), 201);
     assertEquals(100, quizResult.path("scorePercent").asInt());
-    String assignedAt = fixtures.scalar("SELECT CAST(completed_at AS text) FROM assignment_completions WHERE assignment_id=? AND user_id=?",
+    String assignedAt = fixtures.scalar("SELECT CAST(completed_at AS text) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",
         String.class, challenge, uid);
     String report = "/api/instructor/state";
     var before = student(read(get(report).session(owner), 200), cid);
@@ -191,7 +191,7 @@ class ClassroomArchiveIntegrationTest {
     assertEquals("graph-basics", history.path("completedLessonIds").get(0).asText());
     assertEquals(quizResult, read(get("/api/learner/assignments/" + quiz + "/attempts").header("Authorization", learner), 200).get(0));
     assertEquals(secondResult, read(get("/api/learner/assignments/" + secondQuiz + "/attempts").header("Authorization", learner), 200).get(0));
-    assertEquals(assignedAt, fixtures.scalar("SELECT CAST(completed_at AS text) FROM assignment_progress WHERE assignment_id=? AND user_id=?",
+    assertEquals(assignedAt, fixtures.scalar("SELECT CAST(progress_completed_at AS text) FROM completion_records WHERE assignment_id IS NOT NULL AND progress_recorded AND assignment_id=? AND user_id=?",
         String.class, challenge, uid));
     assertEquals(1, fixtures.scalar("SELECT count(*) FROM enrollments WHERE class_id=?", Integer.class, cid));
     var after = student(read(get(report).session(owner), 200), cid);

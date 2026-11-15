@@ -34,9 +34,12 @@ public class BubbleAttemptMetadata {
     private String exerciseId;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private UUID recommendationId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer timeLimitSeconds;
 
     public BubbleAttemptMetadata(UploadBubbleAttemptRequest v) {
         this(v.getSchemaVersion(), v.getEngineVersion(), v.getLessonId(), v.getMode(), v.getSource(), v.getAssignmentId(),
-                v.getDifficulty(), v.getInput(), v.getStartedAt(), v.getActivity(), v.getExerciseId(), v.getRecommendationId());
+                v.getDifficulty(), v.getInput(), v.getStartedAt(), v.getActivity(), v.getExerciseId(), v.getRecommendationId(),
+                v.getTimeLimitSeconds());
     }
 }

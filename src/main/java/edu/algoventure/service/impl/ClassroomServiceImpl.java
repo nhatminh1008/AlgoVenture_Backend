@@ -9,11 +9,8 @@ import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Classroom;
 import edu.algoventure.repository.AccountRepository;
-import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.ClassroomRepository;
-import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.AuditService;
-import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.ClassroomService;
 import edu.algoventure.service.PortalService;
 import java.time.OffsetDateTime;
@@ -29,10 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ClassroomServiceImpl implements ClassroomService {
   private final ClassroomRepository classrooms;
   private final AccountRepository accounts;
-  private final AssignmentRepository assignments;
-  private final QuizRepository quizzes;
   private final PortalService portal;
-  private final CatalogService catalog;
   private final AuditService auditService;
 
   @Override
@@ -71,7 +65,7 @@ public class ClassroomServiceImpl implements ClassroomService {
   }
 
   private ClassroomResponse saveClassroom(String actor, String instructorId, Classroom existing, SaveClassroomRequest request) {
-    catalog.lessons(request.getTopicId());
+    if (existing != null) ensureActive(existing);
     String name = request.getName().trim();
     String key = name.toLowerCase(Locale.ROOT);
     String description = request.getDescription().trim();
@@ -79,13 +73,9 @@ public class ClassroomServiceImpl implements ClassroomService {
     if (existing == null) {
       String id = portal.id();
       classroom = classrooms.save(new Classroom(id, instructorId, name, key, description,
-          request.getTopicId(), request.getLevel(), id.replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT)));
+          request.getLevel(), id.replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT)));
     } else {
-      ensureActive(existing);
-      if (!existing.getTopicId().equals(request.getTopicId())
-          && (assignments.existsByClassId(existing.getId()) || quizzes.existsByClassId(existing.getId())))
-        throw ApplicationException.validationFailed("Lớp đã có bộ bài nên không thể đổi chủ đề.");
-      existing.update(name, key, description, request.getTopicId(), request.getLevel());
+      existing.update(name, key, description, request.getLevel());
       existing.assignInstructor(instructorId);
       classroom = existing;
     }

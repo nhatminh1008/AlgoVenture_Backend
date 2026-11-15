@@ -1,5 +1,6 @@
 package edu.algoventure.dto.request;
 
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.enums.PracticeSource;
 
 import edu.algoventure.enums.GameDifficulty;
@@ -53,4 +54,7 @@ private GameDifficulty difficulty;
     @Size(max = 80)
     private String exerciseId;
     private UUID recommendationId;
+    @Min(LessonConfiguration.MIN_TIME_SECONDS)
+    @Max(LessonConfiguration.MAX_TIME_SECONDS)
+    private Integer timeLimitSeconds;
 }

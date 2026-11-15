@@ -8,10 +8,10 @@ import edu.algoventure.dto.response.PracticeHistoryEntryResponse;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.LearnerActivityDay;
 import edu.algoventure.repository.LearnerActivityDayRepository;
-import edu.algoventure.repository.LearnerProfileRepository;
-import edu.algoventure.repository.LessonCompletionRepository;
+import edu.algoventure.repository.AccountRepository;
+import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.LessonProgressRepository;
-import edu.algoventure.repository.PracticeEventRepository;
+import edu.algoventure.repository.AcceptedAttemptRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.PortalService;
@@ -29,16 +29,16 @@ import org.springframework.transaction.annotation.Transactional;
 public class GameStateServiceImpl implements GameStateService {
   private final PortalService portal;
   private final AccountService users;
-  private final LearnerProfileRepository profiles;
+  private final AccountRepository accounts;
   private final LearnerActivityDayRepository activityDays;
   private final LessonProgressRepository lessonProgress;
-  private final LessonCompletionRepository lessonCompletions;
-  private final PracticeEventRepository practiceEvents;
+  private final CompletionRecordRepository lessonCompletions;
+  private final AcceptedAttemptRepository acceptedAttempts;
 
   @Override
   public GameStateResponse state(String uid) {
-    var learner = profiles.findById(uid).orElseThrow(ResourceNotFoundException::new);
-    var history = practiceEvents.findTop50ByUserIdOrderByCompletedAtDescIdDesc(uid).stream()
+    var learner = accounts.findGameProfile(uid).orElseThrow(ResourceNotFoundException::new);
+    var history = acceptedAttempts.findTop50ByUserIdAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(uid).stream()
         .map(event -> new PracticeHistoryEntryResponse(event.getLessonId(), event.getCompletedAt().toString())).toList();
     var dates = activityDays.findAllByUserIdOrderByActivityDate(uid).stream()
         .map(LearnerActivityDay::getActivityDate).map(LocalDate::toString).toList();

@@ -1,7 +1,10 @@
 package edu.algoventure.service.impl;
 
 import com.fasterxml.jackson.databind.*;
-import edu.algoventure.exception.ApplicationException;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import edu.algoventure.enums.AlgorithmStatus;
+import edu.algoventure.model.Algorithm;
+import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.service.CatalogService;
 import java.io.IOException;
 import java.util.*;
@@ -10,6 +13,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class CatalogServiceImpl implements CatalogService {
+  private final ObjectMapper json;
+  private final AlgorithmRepository algorithms;
   private final JsonNode topics;
 
   // Old combined assignments require all three current operations. Keep their stored IDs/history.
@@ -21,7 +26,9 @@ public class CatalogServiceImpl implements CatalogService {
     };
   }
 
-  public CatalogServiceImpl(ObjectMapper json) throws IOException {
+  public CatalogServiceImpl(ObjectMapper json, AlgorithmRepository algorithms) throws IOException {
+    this.json = json;
+    this.algorithms = algorithms;
     try (var input = new ClassPathResource("curriculum.json").getInputStream()) {
       this.topics = json.readTree(input);
     }
@@ -30,6 +37,28 @@ public class CatalogServiceImpl implements CatalogService {
   /** Curriculum is file-backed product content, not a database entity. */
   public JsonNode topics() { return topics; }
 
+  @Override
+  public JsonNode algorithmTopics() {
+    Map<String, Algorithm> lessonsById = new HashMap<>();
+    algorithms.findCurrent(AlgorithmStatus.RETIRED).forEach(lesson -> lessonsById.put(lesson.getId(), lesson));
+
+    Map<String, ObjectNode> groups = new LinkedHashMap<>();
+    for (JsonNode topic : topics) {
+      ObjectNode group = topic.deepCopy();
+      group.putArray("lessons");
+      groups.put(group.path("id").asText(), group);
+    }
+    for (JsonNode topic : topics) {
+      for (JsonNode entry : topic.path("lessons")) {
+        Algorithm lesson = lessonsById.get(entry.get(0).asText());
+        if (lesson == null) continue;
+        ObjectNode group = groups.get(lesson.getTopicId());
+        if (group != null) group.withArray("lessons").addArray().add(lesson.getId()).add(lesson.getName());
+      }
+    }
+    return json.createArrayNode().addAll(groups.values());
+  }
+
   public boolean isCurrent(String id) {
     for (JsonNode topic : topics)
       for (JsonNode lesson : topic.path("lessons"))
@@ -37,13 +66,4 @@ public class CatalogServiceImpl implements CatalogService {
     return false;
   }
 
-  public Set<String> lessons(String topicId) {
-    for (JsonNode topic : topics)
-      if (topic.path("id").asText().equals(topicId)) {
-        Set<String> ids = new HashSet<>();
-        topic.path("lessons").forEach(l -> ids.add(l.get(0).asText()));
-        return ids;
-      }
-    throw ApplicationException.validationFailed("Chủ đề không hợp lệ.");
-  }
 }

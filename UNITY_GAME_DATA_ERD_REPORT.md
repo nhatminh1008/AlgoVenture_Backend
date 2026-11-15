@@ -1,5 +1,7 @@
 # Unity Game Data and ERD Report
 
+> **Đề xuất ERD lịch sử, trước V24.** Báo cáo được giữ để đối chiếu các phương án thiết kế; không phải schema đã triển khai. Danh mục hiện hành có 34 bài; log giữ tên `learning_attempts`/`learning_interactions`. Schema V24 có 22 bảng nghiệp vụ, bao gồm profile trong `app_users`; xem [DATABASE.md](DATABASE.md) và [README.md](README.md).
+
 ## Scope and main conclusion
 
 Unity currently has three playable algorithm lessons: Bubble Sort, Selection Sort, and Insertion Sort. It also has a curriculum map, account profile, streak, progress, medals, classroom assignments, quizzes, and an adaptive Bubble-practice flow.

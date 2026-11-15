@@ -1,6 +1,7 @@
 package edu.algoventure.dto.request;
 
 import edu.algoventure.domain.game.bubble.BubbleTrace;
+import edu.algoventure.domain.game.LessonConfiguration;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -27,7 +28,7 @@ public class BubbleEventRequest {
     @NotNull
     private Instant occurredAt;
     @Min(0)
-    @Max(3600000)
+    @Max(LessonConfiguration.MAX_TIME_SECONDS * 1000)
     private int elapsedMs;
     private Integer itemId;
     private Integer targetIndex;

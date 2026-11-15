@@ -1,10 +1,15 @@
 package edu.algoventure.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -16,7 +21,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest
@@ -25,6 +33,10 @@ class FlywayCompatibilityIntegrationTest {
   private static final String SCRIPT = "V1__portal.sql";
   private static final int LEGACY = -194258262;
   private static final int CANONICAL = 1969684267;
+  private static final String OLD_CONSOLIDATION = "V24__consolidate_game_persistence.sql";
+  private static final String CONSOLIDATION = "V28__consolidate_game_persistence.sql";
+  private static final List<String> AUTH_TABLES = List.of("email_registrations",
+      "email_registration_rate_limits", "password_reset_otps", "password_reset_rate_limits");
 
   @Autowired DataSource dataSource;
   @Autowired JdbcTemplate db;
@@ -59,6 +71,7 @@ class FlywayCompatibilityIntegrationTest {
           + ".app_users WHERE id='existing-admin'", String.class));
       assertEquals("existing-admin", db.queryForObject("SELECT instructor_id FROM " + schema
           + ".classrooms WHERE id='existing-class'", String.class));
+      assertNoClassroomTopicColumns(schema);
       strategy.migrate(upgrade);
       assertEquals(0, upgrade.migrate().migrationsExecuted);
     } finally {
@@ -83,6 +96,351 @@ class FlywayCompatibilityIntegrationTest {
     } finally {
       db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void upgradesHistoricalConsolidationAndResumesAfterHistoryRemapWithoutChangingData(
+      boolean historyAlreadyRemapped) throws Exception {
+    String schema = newSchema();
+    try {
+      historicalConsolidation(schema);
+      var beforeData = tableRows(schema);
+      beforeData.put("algorithms", algorithmRowsWithoutTopic(schema));
+      beforeData.put("classrooms", classroomRowsWithoutTopics(schema));
+      var beforeHistory = historyRow(schema, "24");
+      assertFalse(tableExists(schema, "email_registrations"));
+      if (historyAlreadyRemapped) {
+        // Reproduce interruption after the narrowly scoped history update, before auth migrations.
+        db.update("UPDATE " + schema + ".custom_history SET version='28',script=? WHERE version='24'",
+            CONSOLIDATION);
+      }
+
+      var v30 = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("30").load();
+      strategy.migrate(v30);
+      assertEquals("{sorting}", db.queryForObject("SELECT topic_ids::text FROM " + schema
+          + ".classrooms WHERE id='class'", String.class));
+      var beforeV31 = tableRows(schema);
+      beforeV31.put("classrooms", classroomRowsWithoutTopics(schema));
+
+      var upgrade = flyway(schema);
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      upgrade.validate();
+      assertNoClassroomTopicColumns(schema);
+      assertEquals(beforeV31, tableRows(schema));
+
+      var expectedHistory = new LinkedHashMap<>(beforeHistory);
+      expectedHistory.put("version", "28");
+      expectedHistory.put("script", CONSOLIDATION);
+      assertEquals(expectedHistory, historyRow(schema, "28"));
+      assertEquals("V24__registration_email_verification.sql", historyRow(schema, "24").get("script"));
+      var afterData = tableRows(schema, beforeData.keySet());
+      afterData.put("algorithms", algorithmRowsWithoutTopic(schema));
+      afterData.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
+      assertEquals(beforeData, afterData);
+      assertEquals("V29__snapshot_game_challenge_time_limit.sql", historyRow(schema, "29").get("script"));
+      assertEquals("V29_1__add_classroom_topic_ids.sql", historyRow(schema, "29.1").get("script"));
+      assertEquals("V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql", historyRow(schema, "30").get("script"));
+      assertEquals("V31__drop_classroom_topic_columns.sql", historyRow(schema, "31").get("script"));
+      assertEquals(List.of("array"), db.queryForList("SELECT DISTINCT topic_id FROM " + schema + ".algorithms", String.class));
+      assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + schema
+          + ".game_challenges WHERE time_limit_seconds IS NOT NULL", Integer.class));
+      for (String table : AUTH_TABLES) assertTrue(tableExists(schema, table), table);
+      assertEquals(26, tableRows(schema).size());
+      assertEquals("data:image/png;base64,original-image-evidence", db.queryForObject(
+          "SELECT avatar_image FROM " + schema + ".app_users WHERE id='u1'", String.class));
+      assertEquals(1000000901L, db.queryForObject(
+          "SELECT nextval('" + schema + ".app_users_game_id_seq')", Long.class));
+
+      var completeHistory = allHistory(schema);
+      strategy.migrate(upgrade);
+      assertEquals(completeHistory, allHistory(schema));
+      var rerunData = tableRows(schema, beforeData.keySet());
+      rerunData.put("algorithms", algorithmRowsWithoutTopic(schema));
+      rerunData.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
+      assertEquals(beforeData, rerunData);
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"29", "30", "31"})
+  void remapsLocalClassroomV29AndAppliesSharedTimerMigration(String target) throws Exception {
+    String schema = newSchema();
+    try {
+      Path oldSql = copyMigrationSql(false, true);
+      for (String name : List.of(CONSOLIDATION, "V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql",
+          "V31__drop_classroom_topic_columns.sql")) {
+        try (var input = new ClassPathResource("db/migration/" + name).getInputStream()) {
+          Files.copy(input, oldSql.resolve(name));
+        }
+      }
+      try (var input = new ClassPathResource("db/migration/V29_1__add_classroom_topic_ids.sql").getInputStream()) {
+        Files.copy(input, oldSql.resolve("V29__add_classroom_topic_ids.sql"));
+      }
+      historicalFlyway(schema, oldSql, "23").migrate();
+      seedConsolidationFixture(schema);
+      historicalFlyway(schema, oldSql, target).migrate();
+      var priorTopics = new LinkedHashMap<>(historyRow(schema, "29"));
+      var priorAssignments = tableRows(schema, List.of("assignments", "assignment_lessons"));
+      var upgrade = flyway(schema);
+      strategy.migrate(upgrade);
+      upgrade.validate();
+      priorTopics.put("version", "29.1");
+      priorTopics.put("script", "V29_1__add_classroom_topic_ids.sql");
+      assertEquals(priorTopics, historyRow(schema, "29.1"));
+      assertEquals("V29__snapshot_game_challenge_time_limit.sql", historyRow(schema, "29").get("script"));
+      assertEquals(0, db.queryForObject("SELECT count(*) FROM " + schema + ".game_challenges WHERE time_limit_seconds IS NOT NULL", Integer.class));
+      assertEquals(priorAssignments, tableRows(schema, priorAssignments.keySet()));
+      assertNoClassroomTopicColumns(schema);
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @Test
+  void preservesAlreadyAppliedRegistrationHistoryWhileConsolidating() throws Exception {
+    String schema = newSchema();
+    try {
+      var prior = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history")
+          .target("24").load();
+      prior.migrate();
+      seedConsolidationFixture(schema);
+      db.update("INSERT INTO " + schema + ".email_registrations "
+          + "(id,email,otp_mac,link_hash,issued_at,expires_at,failed_attempts) "
+          + "VALUES (?::uuid,'retained@example.test','retained-otp','retained-link',"
+          + "'2021-01-01T01:02:03Z','2021-01-01T01:17:03Z',2)", UUID.randomUUID().toString());
+      var registration = historyRow(schema, "24");
+      var registrations = tableRows(schema, List.of("email_registrations"));
+
+      var upgrade = flyway(schema);
+      strategy.migrate(upgrade);
+      upgrade.validate();
+      assertEquals(registration, historyRow(schema, "24"));
+      assertEquals(registrations, tableRows(schema, List.of("email_registrations")));
+      assertEquals("retained-hash-one", db.queryForObject(
+          "SELECT password_hash FROM " + schema + ".app_users WHERE id='u1'", String.class));
+      assertTrue(tableExists(schema, "completion_records"));
+      assertEquals(CONSOLIDATION, historyRow(schema, "28").get("script"));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @Test
+  void preservesExistingPasswordResetTokensAndDefaultsThemToNonOtpGrants() throws Exception {
+    String schema = newSchema();
+    try {
+      historicalConsolidation(schema);
+      db.update("INSERT INTO " + schema + ".password_reset_tokens "
+          + "(id,user_id,token_hash,account_version,created_at,expires_at,used_at) VALUES "
+          + "(?::uuid,'u1','original-unused-token-hash',7,'2026-01-01T01:02:03.123456Z',"
+          + "'2099-01-01T01:32:03.123456Z',NULL),"
+          + "(?::uuid,'u2','original-used-token-hash',9,'2021-01-01T01:02:03.123456Z',"
+          + "'2021-01-01T01:32:03.123456Z','2021-01-01T01:12:03.123456Z')",
+          UUID.randomUUID().toString(), UUID.randomUUID().toString());
+      var originalTokens = db.queryForList("SELECT to_jsonb(entry)::text FROM " + schema
+          + ".password_reset_tokens entry ORDER BY id", String.class);
+
+      var upgrade = flyway(schema);
+      strategy.migrate(upgrade);
+      upgrade.validate();
+
+      assertEquals(originalTokens, db.queryForList("SELECT (to_jsonb(entry)-'otp_grant')::text FROM "
+          + schema + ".password_reset_tokens entry ORDER BY id", String.class));
+      assertEquals(2, db.queryForObject("SELECT count(*) FROM " + schema
+          + ".password_reset_tokens WHERE otp_grant=false", Integer.class));
+      // An insert that omits the new column must retain the historical link-token semantics.
+      db.update("INSERT INTO " + schema + ".password_reset_tokens "
+          + "(id,user_id,token_hash,account_version,created_at,expires_at) VALUES "
+          + "(?::uuid,'u1','new-link-token-hash',7,'2026-01-01T02:00:00Z','2099-01-01T02:30:00Z')",
+          UUID.randomUUID().toString());
+      assertEquals(Boolean.FALSE, db.queryForObject("SELECT otp_grant FROM " + schema
+          + ".password_reset_tokens WHERE token_hash='new-link-token-hash'", Boolean.class));
+      assertThrows(DataIntegrityViolationException.class, () -> db.update("INSERT INTO " + schema
+          + ".password_reset_tokens (id,user_id,token_hash,account_version,created_at,expires_at,otp_grant) "
+          + "VALUES (?::uuid,'u1','invalid-null-grant',7,'2026-01-01T02:00:00Z','2099-01-01T02:30:00Z',NULL)",
+          UUID.randomUUID().toString()));
+      assertEquals(3, db.queryForObject("SELECT count(*) FROM " + schema
+          + ".password_reset_tokens", Integer.class));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @Test
+  void upgradesPasswordResetHistoryThatPredatesRegistration() throws Exception {
+    String schema = newSchema();
+    try {
+      Path priorSql = copyMigrationSql(false, false);
+      historicalFlyway(schema, priorSql, "27").migrate();
+      seedConsolidationFixture(schema);
+      var otpHistory = historyRow(schema, "25");
+      var rateHistory = historyRow(schema, "27");
+      assertFalse(tableExists(schema, "email_registrations"));
+
+      var upgrade = flyway(schema);
+      strategy.migrate(upgrade);
+      upgrade.validate();
+      assertEquals(otpHistory, historyRow(schema, "25"));
+      assertEquals(rateHistory, historyRow(schema, "27"));
+      assertEquals("V24__registration_email_verification.sql", historyRow(schema, "24").get("script"));
+      assertEquals(CONSOLIDATION, historyRow(schema, "28").get("script"));
+      for (String table : AUTH_TABLES) assertTrue(tableExists(schema, table), table);
+      assertEquals("retained-hash-one", db.queryForObject(
+          "SELECT password_hash FROM " + schema + ".app_users WHERE id='u1'", String.class));
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"checksum", "script", "type", "failed", "existing28"})
+  void refusesUnknownOrConflictingConsolidationHistoryWithoutRewritingIt(String problem) throws Exception {
+    String schema = newSchema();
+    try {
+      historicalConsolidation(schema);
+      switch (problem) {
+        case "checksum" -> db.update("UPDATE " + schema + ".custom_history SET checksum=42 WHERE version='24'");
+        case "script" -> db.update("UPDATE " + schema
+            + ".custom_history SET script='V24__unknown_consolidation.sql' WHERE version='24'");
+        case "type" -> db.update("UPDATE " + schema + ".custom_history SET type='JDBC' WHERE version='24'");
+        case "failed" -> db.update("UPDATE " + schema + ".custom_history SET success=false WHERE version='24'");
+        case "existing28" -> db.update("INSERT INTO " + schema + ".custom_history "
+            + "(installed_rank,version,description,type,script,checksum,installed_by,installed_on,execution_time,success) "
+            + "SELECT installed_rank+1,'28',description,type,?,checksum,installed_by,installed_on,execution_time,success "
+            + "FROM " + schema + ".custom_history WHERE version='24'", CONSOLIDATION);
+        default -> throw new AssertionError(problem);
+      }
+      var beforeHistory = allHistory(schema);
+      var beforeData = tableRows(schema);
+
+      assertThrows(RuntimeException.class, () -> strategy.migrate(flyway(schema)));
+
+      assertEquals(beforeHistory, allHistory(schema));
+      assertEquals(beforeData, tableRows(schema));
+      assertFalse(tableExists(schema, "email_registrations"));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @Test
+  void refusesToRemapWhenResolvedConsolidationHasChanged() throws Exception {
+    String schema = newSchema();
+    try {
+      historicalConsolidation(schema);
+      var beforeHistory = allHistory(schema);
+      var beforeData = tableRows(schema);
+      Path changedSql = copyMigrationSql(false, true);
+      Files.writeString(changedSql.resolve(CONSOLIDATION),
+          new ClassPathResource("db/migration/" + CONSOLIDATION)
+              .getContentAsString(java.nio.charset.StandardCharsets.UTF_8) + "\n-- unexpected alteration\n");
+      var changed = historicalFlyway(schema, changedSql, "latest");
+
+      assertThrows(RuntimeException.class, () -> strategy.migrate(changed));
+
+      assertEquals(beforeHistory, allHistory(schema));
+      assertEquals(beforeData, tableRows(schema));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  private void historicalConsolidation(String schema) throws Exception {
+    Path priorSql = copyMigrationSql(true, false);
+    historicalFlyway(schema, priorSql, "23").migrate();
+    seedConsolidationFixture(schema);
+    historicalFlyway(schema, priorSql, "24").migrate();
+    assertEquals(OLD_CONSOLIDATION, historyRow(schema, "24").get("script"));
+  }
+
+  private Path copyMigrationSql(boolean oldConsolidation, boolean includeRegistration) throws Exception {
+    Path directory = Files.createDirectory(temp.resolve("sql-" + UUID.randomUUID()));
+    for (var resource : new PathMatchingResourcePatternResolver().getResources("classpath:db/migration/V*.sql")) {
+      String name = resource.getFilename();
+      String versionText = name.substring(1, name.indexOf("__"));
+      if (versionText.contains("_")) continue;
+      int version = Integer.parseInt(versionText);
+      if (version <= 23 || (!oldConsolidation && (version == 25 || version == 27
+          || includeRegistration && version == 24))) {
+        try (var input = resource.getInputStream()) { Files.copy(input, directory.resolve(name)); }
+      }
+    }
+    if (oldConsolidation) {
+      try (var input = new ClassPathResource("db/migration/" + CONSOLIDATION).getInputStream()) {
+        Files.copy(input, directory.resolve(OLD_CONSOLIDATION));
+      }
+    }
+    return directory;
+  }
+
+  private Flyway historicalFlyway(String schema, Path directory, String target) {
+    return Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).table("custom_history")
+        .locations("filesystem:" + directory.toAbsolutePath()).target(target)
+        .javaMigrations(new db.migration.V9__Retire_combined_stack_queue(),
+            new db.migration.V10__Split_tree_traversal(),
+            new db.migration.V14__migrate_user_role_and_status_to_codes()).load();
+  }
+
+  private void seedConsolidationFixture(String schema) throws Exception {
+    try (var connection = dataSource.getConnection()) {
+      connection.setSchema(schema);
+      ScriptUtils.executeSqlScript(connection, new ClassPathResource("fixtures/consolidation-v23.sql"));
+    }
+  }
+
+  private Map<String, Object> historyRow(String schema, String version) {
+    return db.queryForMap("SELECT * FROM " + schema + ".custom_history WHERE version=?", version);
+  }
+
+  private List<Map<String, Object>> allHistory(String schema) {
+    return db.queryForList("SELECT * FROM " + schema + ".custom_history ORDER BY installed_rank");
+  }
+
+  private boolean tableExists(String schema, String table) {
+    return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS (SELECT 1 FROM information_schema.tables "
+        + "WHERE table_schema=? AND table_name=?)", Boolean.class, schema, table));
+  }
+
+  private Map<String, List<String>> tableRows(String schema) {
+    return tableRows(schema, db.queryForList("SELECT table_name FROM information_schema.tables "
+        + "WHERE table_schema=? AND table_type='BASE TABLE' AND table_name <> 'custom_history' ORDER BY table_name",
+        String.class, schema));
+  }
+
+  private List<String> algorithmRowsWithoutTopic(String schema) {
+    return db.queryForList("SELECT (to_jsonb(entry) - 'topic_id')::text FROM " + schema
+        + ".algorithms entry ORDER BY 1", String.class);
+  }
+
+  private List<String> gameChallengeRowsWithoutTimer(String schema) {
+    return db.queryForList("SELECT (to_jsonb(entry) - 'time_limit_seconds')::text FROM " + schema
+        + ".game_challenges entry ORDER BY 1", String.class);
+  }
+
+  private List<String> classroomRowsWithoutTopics(String schema) {
+    return db.queryForList("SELECT (to_jsonb(entry) - 'topic_id' - 'topic_ids')::text FROM " + schema
+        + ".classrooms entry ORDER BY 1", String.class);
+  }
+
+  private void assertNoClassroomTopicColumns(String schema) {
+    assertEquals(List.of(), db.queryForList("SELECT column_name FROM information_schema.columns "
+        + "WHERE table_schema=? AND table_name='classrooms' AND column_name IN ('topic_id', 'topic_ids')",
+        String.class, schema));
+  }
+
+  private Map<String, List<String>> tableRows(String schema, Iterable<String> tables) {
+    var rows = new LinkedHashMap<String, List<String>>();
+    for (String table : tables) {
+      rows.put(table, db.queryForList("SELECT to_jsonb(entry)::text FROM " + schema + "." + table
+          + " entry ORDER BY 1", String.class));
+    }
+    return rows;
   }
 
   private Flyway flyway(String schema) {

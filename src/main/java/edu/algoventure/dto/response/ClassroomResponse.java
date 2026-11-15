@@ -10,7 +10,6 @@ public class ClassroomResponse {
   String instructorId;
   String name;
   String description;
-  String topicId;
   String level;
   String createdAt;
   @JsonInclude(JsonInclude.Include.NON_NULL)

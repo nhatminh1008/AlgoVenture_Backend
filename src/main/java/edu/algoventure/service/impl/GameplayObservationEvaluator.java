@@ -1,0 +1,511 @@
+package edu.algoventure.service.impl;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.GraphTrace;
+import edu.algoventure.domain.game.LinkedStructureTrace;
+import edu.algoventure.domain.game.MatrixTrace;
+import edu.algoventure.domain.game.SearchTrace;
+import edu.algoventure.domain.game.SortTrace;
+import edu.algoventure.domain.game.TreeWorkTrace;
+import edu.algoventure.dto.request.GameplayActionRequest;
+import edu.algoventure.dto.request.GameplayEventRequest;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+/** Replays reported actions independently of clientOutcome. This never awards lesson completion. */
+@Service
+@RequiredArgsConstructor
+public class GameplayObservationEvaluator {
+  public static final String ENCODING = "game-state-v1";
+  public static final String TARGET = "next_action";
+  private final ObjectMapper json;
+
+  public Session start(String lessonId, int stage, JsonNode input, boolean serverInput) {
+    return new Session(lessonId, stage, input, serverInput);
+  }
+
+  public static String kcId(String lessonId) { return lessonId + ".next_action.v1"; }
+
+  public final class Session {
+    private final String lesson;
+    private final boolean serverInput;
+    private final int stage;
+    private JsonNode input;
+    private String unavailable;
+    private boolean paused;
+    private boolean reportedContextSet;
+    private final List<GameplayActionRequest> accepted = new ArrayList<>();
+    private final Set<String> answered = new HashSet<>();
+    private final Map<String, Integer> opportunities = new LinkedHashMap<>();
+
+    private Session(String lesson, int stage, JsonNode input, boolean serverInput) {
+      this.lesson = lesson;
+      this.stage = stage;
+      this.serverInput = serverInput;
+      setInput(input);
+    }
+
+    private void setInput(JsonNode snapshot) {
+      try {
+        this.input = normalizedInput(lesson, stage, snapshot);
+        unavailable = this.input == null ? "missing_or_invalid_initial_state" : null;
+      } catch (RuntimeException ex) {
+        input = null;
+        unavailable = "missing_or_invalid_initial_state";
+      }
+    }
+
+    /** Keep a contradictory raw report, but never grade it as if the learner saw the issued board. */
+    public void checkReportedInput(JsonNode snapshot) {
+      if (!serverInput || snapshot == null) return;
+      try {
+        JsonNode reported = normalizedInput(lesson, stage, snapshot);
+        if (!Objects.equals(input, reported) && !sameFullCourse(lesson, input, reported))
+          unavailable = "reported_state_differs_from_server_challenge";
+        else if (!reportedContextSet) {
+          input = reported;
+          reportedContextSet = true;
+        }
+      } catch (RuntimeException invalid) {
+        unavailable = "reported_state_differs_from_server_challenge";
+      }
+    }
+
+    public Map<String, Object> evaluate(GameplayEventRequest event) {
+      Map<String, Object> result = new LinkedHashMap<>();
+      result.put("schemaVersion", 1);
+      result.put("lessonId", lesson);
+      result.put("sequence", event.getSequence());
+      result.put("eventId", event.getEventId());
+      result.put("kind", event.getKind());
+      result.put("encodingVersion", ENCODING);
+      result.put("predictionTarget", TARGET);
+      result.put("kcId", kcId(lesson));
+      result.put("serverVerified", false);
+      result.put("inputVerified", serverInput);
+      result.put("inputProvenance", serverInput ? "server_challenge" : input == null ? "unverified_client_snapshot" : "validated_client_snapshot");
+      result.put("firstResponse", false);
+      if (!"action".equals(event.getKind())) {
+        if (serverInput && Set.of("started", "stage").contains(event.getKind())) checkReportedInput(event.getInputSnapshot());
+        if (!serverInput && Set.of("started", "stage").contains(event.getKind()) && event.getInputSnapshot() != null) {
+          JsonNode previous = input;
+          setInput(event.getInputSnapshot());
+          if (sameFullCourse(lesson, previous, input)) input = previous;
+          else if (!Objects.equals(previous, input)) accepted.clear();
+        }
+        if ("pause".equals(event.getKind())) paused = true;
+        if ("resume".equals(event.getKind())) paused = false;
+        result.put("reason", "lifecycle_event");
+        if ("completed".equals(event.getKind())) result.put("completionVerified", unavailable == null && input != null && complete(lesson, stage, input, accepted));
+        return result;
+      }
+      if (unavailable != null) return unavailable(result, unavailable);
+      if (paused) return unavailable(result, "action_while_paused");
+      Integer index = integer(event.getIndex(), event.getDetails(), "index");
+      Integer target = Set.of("selection", "insertion").contains(lesson) ? null
+          : integer(event.getTarget(), event.getDetails(), "target");
+      if ("undone".equals(event.getClientOutcome()) || "undo".equals(event.getAction())) {
+        int removed = -1;
+        for (int i = accepted.size() - 1; i >= 0; i--) {
+          var previous = accepted.get(i);
+          if (!"round".equals(previous.action()) && ("undo".equals(event.getAction())
+              || Objects.equals(previous.action(), event.getAction()) && Objects.equals(previous.index(), index))) {
+            removed = i;
+            break;
+          }
+          if (!Set.of("quick", "merge", "graph-basics").contains(lesson)) break;
+        }
+        var remaining = new ArrayList<>(accepted);
+        if (removed >= 0) remaining.remove(removed);
+        boolean matches = removed >= 0 && validPrefix(lesson, stage, input, remaining);
+        if (matches) { accepted.clear(); accepted.addAll(remaining); }
+        result.put("stateChanged", matches);
+        return unavailable(result, matches ? "undo_control" : "undo_without_matching_action");
+      }
+      if (Set.of("hint", "inspect", "reveal", "settings", "reset", "restart").contains(Objects.toString(event.getAction(), "")))
+        return unavailable(result, "non_decision_action");
+      if (index == null || event.getAction() == null) return unavailable(result, "missing_action_coordinates");
+      if (CollectionTrace.supports(lesson) && lesson.endsWith("peek") && "peek".equals(event.getAction())
+          && !accepted.isEmpty() && "peek".equals(accepted.getLast().action()) && Objects.equals(accepted.getLast().index(), index))
+        return unavailable(result, "repeated_read_control");
+
+      var action = new GameplayActionRequest(event.getAction(), index, target);
+      var next = new ArrayList<>(accepted);
+      next.add(action);
+      boolean correct = validPrefix(lesson, stage, input, next) && validGesture(lesson, input, accepted, event);
+      if ("round".equals(action.action())) {
+        if (correct) accepted.add(action);
+        result.put("stateChanged", correct);
+        return unavailable(result, correct ? "round_control" : "invalid_round_control");
+      }
+      if ("tree-basics".equals(lesson) && "remove".equals(action.action())) {
+        if (correct) accepted.add(action);
+        result.put("stateChanged", correct);
+        return unavailable(result, correct ? "remove_control" : "invalid_remove_control");
+      }
+      String question = questionId(lesson, stage, input, accepted);
+      int opportunity = opportunities.computeIfAbsent(question, ignored -> opportunities.size() + 1);
+      result.put("questionId", question);
+      result.put("stage", stage);
+      result.put("inputSnapshot", input.deepCopy());
+      result.put("acceptedActions", List.copyOf(accepted));
+      result.put("serverVerified", true);
+      result.put("correct", correct);
+      result.put("firstResponse", answered.add(question));
+      result.put("opportunity", opportunity);
+      result.put("reason", "server_replayed_action");
+      result.put("acceptedPrefixLength", accepted.size());
+      if (event.getClientOutcome() != null)
+        result.put("clientOutcomeMatches", correct == "accepted".equals(event.getClientOutcome()));
+      if (correct) accepted.add(action);
+      return result;
+    }
+
+    private Map<String, Object> unavailable(Map<String, Object> result, String reason) {
+      result.put("reason", reason);
+      return result;
+    }
+  }
+
+  private Integer integer(Integer explicit, Map<String, JsonNode> details, String name) {
+    if (explicit != null) return explicit;
+    JsonNode value = details == null ? null : details.get(name);
+    return value != null && value.isIntegralNumber() && value.canConvertToInt() ? value.intValue() : null;
+  }
+
+  private boolean validGesture(String lesson, JsonNode input, List<GameplayActionRequest> prefix, GameplayEventRequest event) {
+    Integer drop = integer(event.getTarget(), event.getDetails(), "target");
+    if (drop != null && "selection".equals(lesson)) return drop == selectionDrop(input.path("input"), prefix);
+    if (drop != null && "insertion".equals(lesson)) return drop == insertionDrop(input.path("input"), prefix.size());
+    Integer slot = integer(null, event.getDetails(), "slot");
+    if ("merge".equals(lesson) && slot != null) return event.getIndex() != null && event.getTarget() != null
+        && SortTrace.validateMergeSlot(integers(input.path("input"), 2, 32), prefix, event.getAction(), event.getIndex(), event.getTarget(), slot);
+    Integer concept = integer(null, event.getDetails(), "concept");
+    if ("linked-list".equals(lesson) && "label".equals(event.getAction()) && concept != null)
+      return Objects.equals(event.getIndex(), concept);
+    return true;
+  }
+
+  private int selectionDrop(JsonNode values, List<GameplayActionRequest> prefix) {
+    var cards = new ArrayList<Integer>();
+    for (int i = 0; i < values.size(); i++) cards.add(i);
+    int consumed = 0;
+    for (int first = 0; first < cards.size() - 1; first++) {
+      int minimum = Integer.MAX_VALUE;
+      for (int i = first; i < cards.size(); i++) minimum = Math.min(minimum, values.get(cards.get(i)).asInt());
+      if (values.get(cards.get(first)).asInt() == minimum) continue;
+      if (consumed == prefix.size()) return first;
+      Collections.swap(cards, first, cards.indexOf(prefix.get(consumed++).index()));
+    }
+    return -1;
+  }
+
+  private int insertionDrop(JsonNode values, int consumed) {
+    var cards = new ArrayList<Integer>();
+    for (int i = 0; i < values.size(); i++) cards.add(i);
+    int step = 0;
+    for (int cursor = 1; cursor < cards.size(); cursor++) {
+      int key = cards.get(cursor);
+      if (values.get(cards.get(cursor - 1)).asInt() <= values.get(key).asInt()) continue;
+      if (step++ == consumed) return -1;
+      int hole = cursor;
+      while (hole > 0 && values.get(cards.get(hole - 1)).asInt() > values.get(key).asInt()) {
+        if (step++ == consumed) return hole;
+        cards.set(hole, cards.get(hole - 1));
+        hole--;
+      }
+      if (step++ == consumed) return hole;
+      cards.set(hole, key);
+    }
+    return -2;
+  }
+
+  /** The current answer, timestamps, identity, and future actions are deliberately absent. */
+  public String questionId(String lesson, int stage, JsonNode input, List<GameplayActionRequest> prefix) {
+    var context = json.createObjectNode();
+    context.put("lessonId", lesson);
+    context.put("stage", stage);
+    context.set("inputSnapshot", input);
+    context.set("acceptedActions", json.valueToTree(prefix));
+    try {
+      String canonical = json.writeValueAsString(canonical(context));
+      return ENCODING + ":" + HexFormat.of().formatHex(
+          MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));
+    } catch (Exception ex) { throw new IllegalStateException("Cannot encode observation state", ex); }
+  }
+
+  private JsonNode canonical(JsonNode value) {
+    if (value.isObject()) {
+      ObjectNode result = json.createObjectNode();
+      var names = new ArrayList<String>();
+      value.fieldNames().forEachRemaining(names::add);
+      Collections.sort(names);
+      names.forEach(name -> result.set(name, canonical(value.get(name))));
+      return result;
+    }
+    if (value.isArray()) {
+      ArrayNode result = json.createArrayNode();
+      value.forEach(item -> result.add(canonical(item)));
+      return result;
+    }
+    return value;
+  }
+
+  private boolean sameFullCourse(String lesson, JsonNode first, JsonNode second) {
+    if (first == null || second == null || !first.isObject() || !second.isObject()) return false;
+    String field = TreeWorkTrace.supports(lesson) ? "rounds" : Set.of("tree-dfs", "tree-bfs").contains(lesson) ? "sizes" : null;
+    if (field == null || first.path(field).size() != 3 || second.path(field).size() != 3) return false;
+    ObjectNode a = first.deepCopy(), b = second.deepCopy();
+    a.remove("roundIndex"); b.remove("roundIndex");
+    return a.equals(b);
+  }
+
+  private JsonNode normalizedInput(String lesson, int stage, JsonNode value) {
+    if (value == null || value.isNull() || stage < 1 || stage > 3) return null;
+    ObjectNode normalized = json.createObjectNode();
+    if (SortTrace.supports(lesson)) {
+      List<Integer> values = integers(value.path("input"), 2, 32);
+      if (values == null) return null;
+      normalized.set("input", json.valueToTree(values));
+    } else if ("linear".equals(lesson) || "binary".equals(lesson)) {
+      List<Integer> values = integers(value.path("values"), 1, 64);
+      JsonNode target = value.path("target");
+      if (values == null || !target.isIntegralNumber() || !target.canConvertToInt() || !values.contains(target.intValue())) return null;
+      if ("binary".equals(lesson))
+        for (int i = 1; i < values.size(); i++) if (values.get(i - 1) > values.get(i)) return null;
+      normalized.set("values", json.valueToTree(values));
+      normalized.put("target", target.intValue());
+    } else if (CollectionTrace.supports(lesson)) {
+      List<Integer> values = integers(value.isArray() ? value : value.path("input"), 1, 64);
+      if (values == null) return null;
+      normalized.set("input", json.valueToTree(values));
+    } else if (GraphTrace.supports(lesson)) {
+      var board = json.convertValue(value, GraphTrace.Board.class);
+      if (board.edges() == null || board.edges().size() > 128) return null;
+      var edges = board.edges().stream().sorted(Comparator.comparingInt(GraphTrace.Edge::from).thenComparingInt(GraphTrace.Edge::to)).toList();
+      for (int level = 0; level <= 2; level++) {
+        var preset = GraphTrace.board(lesson, level);
+        var ordered = preset.edges().stream().sorted(Comparator.comparingInt(GraphTrace.Edge::from).thenComparingInt(GraphTrace.Edge::to)).toList();
+        if (board.budget() == preset.budget() && edges.equals(ordered)) return json.valueToTree(new GraphTrace.Board(ordered, preset.budget()));
+      }
+      return null;
+    } else if (LinkedStructureTrace.supports(lesson)) {
+      if (value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
+      List<Integer> preset = switch (lesson) {
+        case "linked-list" -> List.of(List.of(8, 3, 6, 1), List.of(5, 9, 2, 7, 4), List.of(5, 9, 2, 7, 4, 8)).get(stage - 1);
+        case "linked-reversal" -> List.of(8, 3, 6, 1, 5).subList(0, stage + 2);
+        default -> List.of(8, 1, 3, 6);
+      };
+      // Issued linked challenges identify the fixed preset by stage and serialize values=[];
+      // client snapshots with actual values/links must agree with that preset.
+      if (value.has("values") && (!value.path("values").isArray() || !value.path("values").isEmpty()
+          && !preset.equals(integers(value.path("values"), 1, 64)))) return null;
+      if (value.has("head") && value.path("head").asInt(-1) != preset.getFirst()) return null;
+      if (value.has("links")) {
+        var links = value.path("links");
+        if (!links.isObject() || links.size() != preset.size()) return null;
+        for (int i = 0; i < preset.size(); i++) {
+          JsonNode next = links.get(preset.get(i).toString());
+          int expected = i == preset.size() - 1 ? 0 : preset.get(i + 1);
+          if (next == null || !(next.isNull() && expected == 0)
+              && (!next.isIntegralNumber() || next.asInt() != expected)) return null;
+        }
+      }
+      if (value.has("supply")) {
+        var expected = "linked-insertion".equals(lesson) ? List.of(2, 5, 9).subList(0, stage) : List.<Integer>of();
+        if (!expected.equals(integers(value.path("supply"), 0, 3))) return null;
+      }
+      if (value.has("removalTargets")) {
+        var expected = "linked-deletion".equals(lesson) ? List.of(8, 1, 3).subList(0, stage) : List.<Integer>of();
+        if (!expected.equals(integers(value.path("removalTargets"), 0, 3))) return null;
+      }
+      normalized.put("stage", stage);
+    } else if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson)) {
+      List<Integer> expected = "linked-traversal".equals(lesson)
+          ? List.of(8, 3, 6, 1, 2, 5, 9).subList(0, stage + 4)
+          : List.of(List.of(8, 3, 6, 1, 2), List.of(8, 3, 5, 6, 1, 2), List.of(8, 3, 5, 9, 6, 1, 2)).get(stage - 1);
+      if (!expected.equals(integers(value.path("values"), 1, 64))) return null;
+      if ("linked-search".equals(lesson) && value.path("target").asInt(Integer.MIN_VALUE) != 6) return null;
+      if (value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
+      normalized.put("stage", stage);
+      normalized.set("values", json.valueToTree(expected));
+      if ("linked-search".equals(lesson)) normalized.put("target", 6);
+    } else if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) {
+      boolean breadth = "tree-bfs".equals(lesson);
+      List<Integer> sizes = integers(value.path("sizes"), 1, 3);
+      int offset = value.path("roundIndex").asInt(0);
+      if (sizes == null || offset < 0 || offset > 2 || sizes.size() < 3 && offset + sizes.size() > 3
+          || value.path("breadthFirst").asBoolean(!breadth) != breadth) return null;
+      for (int i = 0; i < sizes.size(); i++) if (sizes.get(i) != (breadth ? 3 + 2 * (sizes.size() == 3 ? i : offset + i) : 7)) return null;
+      normalized.put("breadthFirst", breadth);
+      normalized.put("flexibleWithinLevel", breadth && value.path("flexibleWithinLevel").asBoolean(false));
+      normalized.put("roundIndex", offset);
+      normalized.set("sizes", json.valueToTree(sizes));
+    } else if (TreeWorkTrace.supports(lesson)) {
+      if (!value.path("rounds").isArray() || value.path("rounds").isEmpty() || value.path("rounds").size() > 3) return null;
+      var rounds = json.convertValue(value.path("rounds"), new TypeReference<List<TreeWorkTrace.Round>>() {});
+      int offset = value.path("roundIndex").asInt(0);
+      if (offset < 0 || offset > 2 || rounds.size() < 3 && offset + rounds.size() > 3) return null;
+      for (var round : rounds) if (!validTreeRound(lesson, round)) return null;
+      normalized.put("roundIndex", offset);
+      normalized.set("rounds", json.valueToTree(rounds));
+    } else if (lesson.startsWith("matrix")) {
+      for (String name : List.of("rows", "columns", "phase", "targets", "holes", "walls"))
+        if (value.has(name)) normalized.set(name, value.get(name));
+      if (value.has("stage")) {
+        JsonNode round = value.path("stage");
+        if (!round.isIntegralNumber() || round.intValue() < 1 || round.intValue() > 3) return null;
+        normalized.put("stage", round.intValue());
+      }
+      if (!MatrixTrace.validatePrefix(lesson, normalized, List.of())) return null;
+    } else return null;
+    return normalized;
+  }
+
+  private List<Integer> integers(JsonNode value, int min, int max) {
+    if (!value.isArray() || value.size() < min || value.size() > max) return null;
+    var result = new ArrayList<Integer>();
+    for (JsonNode item : value) {
+      if (!item.isIntegralNumber() || !item.canConvertToInt() || item.intValue() < -1_000_000 || item.intValue() > 1_000_000) return null;
+      result.add(item.intValue());
+    }
+    return result;
+  }
+
+  private boolean validTreeRound(String lesson, TreeWorkTrace.Round round) {
+    if (round.nodes() == null || round.nodes().isEmpty() || round.nodes().size() > 64 || round.tasks() == null
+        || round.tasks().size() > 8 || round.layoutSlots() == null || round.layoutSlots().size() > 127) return false;
+    var values = new HashSet<Integer>();
+    for (var node : round.nodes().entrySet()) {
+      Integer slot = node.getKey(), value = node.getValue();
+      if (slot == null || slot < 0 || slot > 126 || value == null || value < 1 || value > 99 || !values.add(value)) return false;
+      int at = slot;
+      while (at > 0) {
+        int parent = (at - 1) / 2;
+        Integer ancestor = round.nodes().get(parent);
+        if (ancestor == null || ((at & 1) == 1 ? value >= ancestor : value <= ancestor)) return false;
+        at = parent;
+      }
+    }
+    for (Integer task : round.tasks()) if (task == null || task < 1 || task > 99) return false;
+    for (Integer slot : round.layoutSlots()) if (slot == null || slot < 0 || slot > 126) return false;
+    if ("tree-basics".equals(lesson)) return round.tasks().isEmpty();
+    if (round.tasks().isEmpty()) return false;
+    return "bst-insert".equals(lesson) ? round.tasks().stream().noneMatch(values::contains)
+        : round.tasks().stream().allMatch(values::contains);
+  }
+
+  private boolean validPrefix(String lesson, int stage, JsonNode input, List<GameplayActionRequest> actions) {
+    try {
+      if (actions.stream().anyMatch(action -> action.index() == null || action.index() < 0 || action.index() > 126
+          || action.target() != null && (action.target() < 0 || action.target() > 126))) return false;
+      if (SortTrace.supports(lesson)) return SortTrace.validatePrefix(lesson, integers(input.path("input"), 2, 32), actions);
+      if ("linear".equals(lesson)) return SearchTrace.validateLinearPrefix(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
+      if ("binary".equals(lesson)) return SearchTrace.validateBinaryPrefix(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
+      if (CollectionTrace.supports(lesson)) return CollectionTrace.validatePrefix(lesson, input.path("input").size(), actions);
+      if (GraphTrace.supports(lesson)) return GraphTrace.validatePrefix(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
+      if ("linked-reversal".equals(lesson)) return LinkedStructureTrace.validateReversalTelemetryPrefix(stage, actions);
+      if (LinkedStructureTrace.supports(lesson)) return LinkedStructureTrace.validatePrefix(lesson, stage, actions);
+      if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson)) return linkedPrefix(input, actions, false);
+      if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) return treeTraversalPrefix(input, actions, false);
+      if (TreeWorkTrace.supports(lesson)) return treeWorkPrefix(lesson, input, actions, false);
+      if (lesson.startsWith("matrix")) return MatrixTrace.validatePrefix(lesson, input, actions);
+      return false;
+    } catch (RuntimeException ex) { return false; }
+  }
+
+  private boolean complete(String lesson, int stage, JsonNode input, List<GameplayActionRequest> actions) {
+    try {
+      if (SortTrace.supports(lesson)) return SortTrace.verifies(lesson, integers(input.path("input"), 2, 32), actions);
+      if ("linear".equals(lesson)) return SearchTrace.verifiesLinear(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
+      if ("binary".equals(lesson)) return SearchTrace.verifiesBinary(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
+      if (CollectionTrace.supports(lesson)) return CollectionTrace.verifies(lesson, input.path("input").size(), actions);
+      if (GraphTrace.supports(lesson)) return GraphTrace.verifies(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
+      if ("linked-reversal".equals(lesson)) return LinkedStructureTrace.verifiesReversalTelemetry(stage, actions);
+      if (LinkedStructureTrace.supports(lesson)) return LinkedStructureTrace.verifies(lesson, stage, actions);
+      if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson)) return linkedPrefix(input, actions, true);
+      if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) return treeTraversalPrefix(input, actions, true);
+      if (TreeWorkTrace.supports(lesson)) return treeWorkPrefix(lesson, input, actions, true);
+      if (lesson.startsWith("matrix")) return MatrixTrace.verifies(lesson, input, actions);
+      return false;
+    } catch (RuntimeException ex) { return false; }
+  }
+
+  private boolean linkedPrefix(JsonNode input, List<GameplayActionRequest> actions, boolean requireComplete) {
+    List<Integer> values = integers(input.path("values"), 1, 64);
+    boolean search = input.has("target");
+    int endpoint = search ? values.indexOf(input.path("target").asInt()) : values.size() - 1;
+    int required = endpoint + 1 + (search ? 1 : 0);
+    if (actions.size() > required || requireComplete && actions.size() != required) return false;
+    for (int i = 0; i < actions.size(); i++) {
+      var action = actions.get(i);
+      boolean claim = search && i == endpoint + 1;
+      if (!Objects.equals(action.action(), claim ? "claim" : "visit")
+          || action.index() != (claim ? endpoint : i) || action.target() != null) return false;
+    }
+    return true;
+  }
+
+  private boolean treeWorkPrefix(String lesson, JsonNode input, List<GameplayActionRequest> actions, boolean complete) {
+    var rounds = json.convertValue(input.path("rounds"), new TypeReference<List<TreeWorkTrace.Round>>() {});
+    int offset = input.path("roundIndex").asInt(0), current = 0;
+    if (rounds.size() == 3) rounds = rounds.subList(offset, rounds.size());
+    var segment = new ArrayList<GameplayActionRequest>();
+    for (var action : actions) {
+      if ("round".equals(action.action()) && !segment.isEmpty()) {
+        if (!TreeWorkTrace.verifiesRound(lesson, offset + current, rounds.get(current), segment)) return false;
+        current++;
+        segment.clear();
+      }
+      if (current >= rounds.size() || "round".equals(action.action()) && action.index() != offset + current) return false;
+      segment.add(action);
+    }
+    return complete ? current == rounds.size() - 1
+        && TreeWorkTrace.verifiesRound(lesson, offset + current, rounds.get(current), segment)
+        : TreeWorkTrace.validateRoundPrefix(lesson, offset + current, rounds.get(current), segment);
+  }
+
+  private boolean treeTraversalPrefix(JsonNode input, List<GameplayActionRequest> actions, boolean requireComplete) {
+    List<Integer> sizes = integers(input.path("sizes"), 1, 3);
+    int roundOffset = input.path("roundIndex").asInt(0);
+    if (sizes.size() == 3) sizes = sizes.subList(roundOffset, sizes.size());
+    int required = sizes.stream().mapToInt(Integer::intValue).sum();
+    if (actions.size() > required || requireComplete && actions.size() != required) return false;
+    int cursor = 0;
+    for (int round = 0; round < sizes.size(); round++) {
+      int count = sizes.get(round), actualRound = round + roundOffset;
+      List<Integer> expected = new ArrayList<>();
+      if (input.path("breadthFirst").asBoolean()) for (int i = 0; i < count; i++) expected.add(i);
+      else visit(0, count, actualRound, expected);
+      Set<Integer> seen = new HashSet<>();
+      for (int step = 0; step < count && cursor < actions.size(); step++) {
+        var action = actions.get(cursor++);
+        int slot = action.index();
+        if (!"visit".equals(action.action()) || !Objects.equals(action.target(), actualRound)
+            || slot >= count || !seen.add(slot)) return false;
+        if (input.path("flexibleWithinLevel").asBoolean()
+            ? depth(slot) != depth(expected.get(step)) : slot != expected.get(step)) return false;
+      }
+      if (cursor == actions.size()) return true;
+    }
+    return true;
+  }
+
+  private int depth(int slot) { return 31 - Integer.numberOfLeadingZeros(slot + 1); }
+  private void visit(int slot, int count, int order, List<Integer> result) {
+    if (slot >= count) return;
+    if (order == 0) result.add(slot);
+    visit(2 * slot + 1, count, order, result);
+    if (order == 1) result.add(slot);
+    visit(2 * slot + 2, count, order, result);
+    if (order == 2) result.add(slot);
+  }
+}

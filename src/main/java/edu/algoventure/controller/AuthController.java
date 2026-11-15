@@ -6,16 +6,19 @@ import edu.algoventure.dto.response.CsrfTokenResponse;
 import edu.algoventure.dto.response.HealthResponse;
 
 import edu.algoventure.dto.request.LoginRequest;
+import edu.algoventure.dto.request.ChangePasswordRequest;
 import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
 
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.service.AuthService;
+import edu.algoventure.service.PasswordChangeService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.*;
 
@@ -25,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
+    private final PasswordChangeService passwordChange;
 
     @GetMapping("/health")
     public ResponseEntity<HealthResponse> health() {
@@ -58,5 +62,13 @@ public class AuthController {
     @GetMapping("/auth/me")
     public ResponseEntity<AccountResponse> getCurrentUser(Authentication authentication) {
         return ResponseEntity.ok(authService.me(authentication));
+    }
+
+    @PostMapping("/auth/change-password")
+    public ResponseEntity<Void> changePassword(Authentication authentication,
+            @Valid @RequestBody ChangePasswordRequest body, HttpServletRequest request, HttpServletResponse response) {
+        passwordChange.change(authentication, body);
+        new SecurityContextLogoutHandler().logout(request, response, authentication);
+        return ResponseEntity.noContent().build();
     }
 }

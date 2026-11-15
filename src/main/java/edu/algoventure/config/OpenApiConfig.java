@@ -24,7 +24,11 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class OpenApiConfig {
   private static final Set<String> PUBLIC_PATHS = Set.of("/api/health", "/api/auth/csrf", "/api/auth/login",
-      "/api/game/auth/login", "/api/game/auth/register");
+            "/api/auth/password-reset-requests", "/api/auth/password-resets",
+            "/api/auth/password-reset-otp-requests", "/api/auth/password-reset-otp-resends",
+            "/api/auth/password-reset-otp-verifications",
+      "/api/auth/registrations", "/api/auth/registrations/verify", "/api/auth/registrations/{id}/resend",
+            "/api/game/auth/login", "/api/game/auth/register");
 
   @Bean
   public OpenAPI portalApi() {

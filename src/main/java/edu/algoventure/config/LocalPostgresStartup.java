@@ -9,12 +9,13 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.boot.context.event.ApplicationEnvironmentPreparedEvent;
 import org.springframework.context.ApplicationListener;
 
-/** Optional local-only convenience: IDE Run also starts an already initialized PostgreSQL cluster. */
+/** Local-only convenience: IDE Run prepares a fresh checkout and starts its PostgreSQL cluster. */
 public final class LocalPostgresStartup
     implements ApplicationListener<ApplicationEnvironmentPreparedEvent> {
   @Override
   public void onApplicationEvent(ApplicationEnvironmentPreparedEvent event) {
     var env = event.getEnvironment();
+    new LocalDevelopmentBootstrap().prepare(env);
     if (!env.getProperty("app.local-postgres.enabled", Boolean.class, false)) return;
     String url = env.getRequiredProperty("spring.datasource.url");
     var match = java.util.regex.Pattern
@@ -24,12 +25,8 @@ public final class LocalPostgresStartup
       throw new IllegalStateException("Local PostgreSQL startup requires a 127.0.0.1 JDBC URL.");
     }
     int port = Integer.parseInt(match.group(1));
-    try (var socket = new Socket()) {
-      socket.connect(new InetSocketAddress("127.0.0.1", port), 500);
-      return;
-    } catch (IOException unavailable) {
-      // Start only an existing, explicitly configured local cluster; never initialize or reset data.
-    }
+    if (isListening(port)) return;
+    // Start only an existing, explicitly configured local cluster; never initialize or reset data.
     Path data = Path.of(env.getRequiredProperty("app.local-postgres.data-directory"))
         .toAbsolutePath().normalize();
     Path executable = Path.of(env.getRequiredProperty("app.local-postgres.pg-ctl"))
@@ -48,14 +45,29 @@ public final class LocalPostgresStartup
         process.destroy();
         throw new IllegalStateException("Local PostgreSQL startup timed out; see " + log);
       }
-      if (process.exitValue() != 0) {
-        throw new IllegalStateException("Local PostgreSQL could not start; see " + log);
+      // Some Windows pg_ctl builds report a non-zero exit even when the server
+      // has started. Check readiness, as the PowerShell bootstrap does, instead
+      // of making IDE Run fail while its database is already accepting connections.
+      for (int attempt = 0; attempt < 20; attempt++) {
+        if (isListening(port)) return;
+        TimeUnit.MILLISECONDS.sleep(100);
       }
+      throw new IllegalStateException("Local PostgreSQL is not listening on port " + port
+          + " (pg_ctl exit " + process.exitValue() + "); see " + log);
     } catch (InterruptedException ex) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Local PostgreSQL startup interrupted", ex);
     } catch (IOException ex) {
       throw new IllegalStateException("Could not start local PostgreSQL", ex);
+    }
+  }
+
+  private static boolean isListening(int port) {
+    try (var socket = new Socket()) {
+      socket.connect(new InetSocketAddress("127.0.0.1", port), 500);
+      return true;
+    } catch (IOException unavailable) {
+      return false;
     }
   }
 }

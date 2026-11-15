@@ -6,14 +6,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
-import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import com.fasterxml.jackson.databind.JsonNode;
 
 public interface PracticeCatalogService {
   @Getter
   @NoArgsConstructor
-  @AllArgsConstructor
   class Exercise {
     private String id;
     private int version;
@@ -23,9 +22,37 @@ public interface PracticeCatalogService {
     private String description;
     private String difficulty;
     private List<Integer> input;
+    private String questionId;
+    private String candidateKind = "playable_exercise";
+    private Integer stage;
+    private JsonNode inputSnapshot;
+    private JsonNode acceptedActions;
+    private String inputProvenance;
+    private Boolean inputVerified;
+
+    public Exercise(String id, int version, String lessonId, String kcId, String title,
+        String description, String difficulty, List<Integer> input) {
+      this.id=id; this.version=version; this.lessonId=lessonId; this.kcId=kcId;
+      this.title=title; this.description=description; this.difficulty=difficulty; this.input=input;
+    }
+
+    public static Exercise reviewState(String lessonId, String lessonName, JsonNode evaluation) {
+      String question = evaluation.path("questionId").asText();
+      var exercise = new Exercise("review-" + question.substring(question.indexOf(':') + 1), 1,
+          lessonId, evaluation.path("kcId").asText(), lessonName + " · Ôn trạng thái",
+          "Ước lượng khả năng chọn đúng thao tác tiếp theo ở trạng thái đã ghi nhận.", null, null);
+      exercise.questionId=question;
+      exercise.candidateKind="review_state";
+      exercise.stage=evaluation.path("stage").asInt(1);
+      exercise.inputSnapshot=evaluation.path("inputSnapshot").deepCopy();
+      exercise.acceptedActions=evaluation.path("acceptedActions").deepCopy();
+      exercise.inputProvenance=evaluation.path("inputProvenance").asText("not_recorded");
+      exercise.inputVerified=evaluation.path("inputVerified").asBoolean(false);
+      return exercise;
+    }
 
     public String getQuestionId() {
-      return PracticeCatalogService.questionId(new BubbleTrace(input).snapshot());
+      return questionId == null ? PracticeCatalogService.questionId(new BubbleTrace(input).snapshot()) : questionId;
     }
   }
 

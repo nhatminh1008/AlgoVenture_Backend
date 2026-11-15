@@ -90,7 +90,7 @@ public class InstructorServiceImpl implements InstructorService {
 
   @Transactional(readOnly = true)
   public JsonNode curriculum() {
-    return store.catalog().topics();
+        return store.catalog().algorithmTopics();
   }
 
   @Transactional(readOnly = true)

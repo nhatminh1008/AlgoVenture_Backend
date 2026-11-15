@@ -27,6 +27,8 @@ public class GlobalExceptionHandler {
             case RESOURCE_CONFLICT -> HttpStatus.CONFLICT;
             case AUTHENTICATION_FAILED -> HttpStatus.UNAUTHORIZED;
             case ACCESS_DENIED -> HttpStatus.FORBIDDEN;
+            case RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS;
+            case SERVICE_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
         };
         String code = exception instanceof AccountStatusException accountStatus ? accountStatus.getCode() : null;
         return ResponseEntity.status(status)

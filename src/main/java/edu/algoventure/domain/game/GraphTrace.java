@@ -61,6 +61,22 @@ public final class GraphTrace {
     };
   }
 
+  public static boolean validatePrefix(String lessonId, Board board, List<GameplayActionRequest> actions) {
+    if (!supports(lessonId) || board == null || board.edges() == null || board.edges().isEmpty()
+        || actions == null || actions.stream().anyMatch(a -> a == null || a.index() == null
+            || a.index() < 0 || a.target() != null)) return false;
+    try {
+      return switch (lessonId) {
+        case "graph-basics" -> roads(board, actions, false);
+        case "bfs", "dfs" -> traversal(board, actions, "dfs".equals(lessonId), false);
+        case "dijkstra" -> shortestPath(board, actions, false);
+        default -> false;
+      };
+    } catch (IndexOutOfBoundsException | IllegalArgumentException invalid) {
+      return false;
+    }
+  }
+
   private static int vertices(Board board) {
     var seen = new HashSet<Integer>();
     for (var edge : board.edges()) {
@@ -71,6 +87,10 @@ public final class GraphTrace {
   }
 
   private static boolean roads(Board board, List<GameplayActionRequest> actions) {
+    return roads(board, actions, true);
+  }
+
+  private static boolean roads(Board board, List<GameplayActionRequest> actions, boolean requireComplete) {
     var selected = new ArrayList<Edge>();
     int cost = 0;
     for (var action : actions) {
@@ -92,11 +112,15 @@ public final class GraphTrace {
         if (next >= 0 && reached.add(next)) pending.add(next);
       }
     }
-    return reached.size() == vertices(board);
+    return !requireComplete || reached.size() == vertices(board);
   }
 
   private static boolean traversal(Board board, List<GameplayActionRequest> actions, boolean depthFirst) {
-    if (actions.size() != vertices(board)) return false;
+    return traversal(board, actions, depthFirst, true);
+  }
+
+  private static boolean traversal(Board board, List<GameplayActionRequest> actions, boolean depthFirst, boolean requireComplete) {
+    if (actions.size() > vertices(board) || requireComplete && actions.size() != vertices(board)) return false;
     var visited = new HashSet<Integer>();
     var pending = new ArrayDeque<Integer>();
     pending.add(0);
@@ -117,6 +141,10 @@ public final class GraphTrace {
   }
 
   private static boolean shortestPath(Board board, List<GameplayActionRequest> actions) {
+    return shortestPath(board, actions, true);
+  }
+
+  private static boolean shortestPath(Board board, List<GameplayActionRequest> actions, boolean requireComplete) {
     final int unreachable = Integer.MAX_VALUE;
     final int target = 'G' - 'A';
     int[] distances = new int[7];
@@ -140,6 +168,6 @@ public final class GraphTrace {
         }
       }
     }
-    return false;
+    return !requireComplete;
   }
 }

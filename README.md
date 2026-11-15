@@ -2,23 +2,111 @@
 
 Backend Spring Boot độc lập cho Admin, Instructor, Learner và Game. Java 21, Maven, Spring MVC, Spring Security, Spring Data JPA/Hibernate, Flyway và PostgreSQL.
 
-## Chạy bằng nút Run trong IDE — không cần terminal
+## Máy mới: mở project và bấm Run
 
-1. Mở **thư mục AlgoVenture_Backend** bằng IntelliJ IDEA (Open → chọn `pom.xml` → Open as Project).
-2. Chọn Project SDK **JDK 21** và chờ Maven tải dependencies.
-3. Vào **Run → Edit Configurations**, chọn `AlgoVentureApplication`; nếu chưa có, bấm **+ → Application**, đặt main class `edu.algoventure.AlgoVentureApplication`, module `algoventure-api` và Working directory `$PROJECT_DIR$`.
-4. Bỏ chọn **Store as project file** để lưu cấu hình riêng trong IntelliJ. Trong **Environment variables**, đặt `DB_URL=jdbc:postgresql://127.0.0.1:55433/algoventure`, `DB_USER=algoventure` và `DB_PASSWORD` bằng mật khẩu PostgreSQL của tài khoản này.
-5. Bấm **Apply → Run**. Dừng bằng nút Stop trong IDE. Không chạy backend cũ cùng lúc ở cổng 8081.
+Trên Windows, **clone repo, mở project bằng JDK 21 rồi Run `AlgoVentureApplication`**. Lần chạy đầu tự tạo cấu hình local, database và mật khẩu riêng của máy, sau đó khởi động API trong cùng lần Run. Repo chứa mã nguồn và migration; dữ liệu, mật khẩu và `.runtime` được tạo tại máy đang chạy. Không cần sao chép cấu hình từ máy người khác hoặc clone AdminUI để chạy API.
 
-VS Code cũng có cấu hình **Run AlgoVentureApplication** trong Run and Debug.
+Yêu cầu:
 
-Trên máy hiện tại, cấu hình Run dùng biến môi trường để kết nối database AlgoVenture cũ ở **127.0.0.1:55433/algoventure**; không cần tạo file `.env` hoặc `.runtime/application-local.properties`. Dịch vụ PostgreSQL ở cổng 5432 là một cluster khác. Cấu hình riêng của IntelliJ nằm trong `.idea/workspace.xml`, được loại khỏi Git. Tài khoản, lớp và lịch sử dùng database hiện có. Source code không phụ thuộc thư mục AdminUI.
+- **JDK 21 đầy đủ**, gồm `java` và `javac`. Chọn JDK 21 trong IDE; nếu chạy từ terminal, đặt `JAVA_HOME` tới thư mục JDK 21 hoặc đưa `java`/`javac` vào `PATH`.
+- **PostgreSQL 18**. Với cách Windows bên dưới, cần bộ công cụ `initdb`, `pg_ctl`, `psql`, `createdb` từ bộ cài PostgreSQL; không cần dùng database mặc định của bộ cài.
+- Git và Internet trong lần tải dependency đầu tiên. Maven Wrapper đã có trong repo; không cần cài Maven riêng.
 
-Cấu hình Run trên máy hiện tại bật `APP_LOCAL_POSTGRES_ENABLED=true`, `APP_LOCAL_POSTGRES_PG_CTL` trỏ tới `pg_ctl.exe` và `APP_LOCAL_POSTGRES_DATA_DIRECTORY` trỏ tới cluster AlgoVenture đã khởi tạo. Khi bấm Run, backend tự bật cluster này nếu cổng chưa lắng nghe; không khởi tạo lại database. Khi deploy hoặc kết nối database bên ngoài, quản lý PostgreSQL bằng dịch vụ hạ tầng.
+### Cách 1 — Windows, bấm Run trong IDE
+
+1. Cài JDK 21 và PostgreSQL 18 với bộ công cụ ở trên, rồi clone repo. Backend sử dụng các công cụ đã cài trên máy; không tự cài JDK/PostgreSQL.
+2. Mở project trong một trong hai IDE:
+   - **IntelliJ IDEA:** Open `pom.xml` → Open as Project; chọn Project SDK và Maven Runner **JDK 21**, chờ Maven đồng bộ; Run `AlgoVentureApplication.main()`. Đặt working directory của cấu hình Run ở thư mục repo.
+   - **VS Code:** cài Extension Pack for Java, chọn JDK 21, mở thư mục repo và chọn **Run AlgoVentureApplication** trong Run and Debug.
+3. Chờ thông báo Backend đã khởi động, rồi mở [API health](http://127.0.0.1:8081/api/health).
+
+Lần Run đầu tìm PostgreSQL trên máy, tạo database `algoventure` trong cluster riêng `.runtime/postgres`, sinh mật khẩu và ghi `.runtime/application-local.properties`. Bootstrap dùng cổng PostgreSQL `55433`; nếu cổng đó bận khi tạo runtime mới, nó chọn cổng trống tiếp theo và lưu lại để các lần sau dùng đúng database. Flyway tạo bảng và seed tạo tài khoản Portal, rồi API chạy tại `127.0.0.1:8081`. Các lần Run sau giữ nguyên cấu hình/mật khẩu/dữ liệu và bật lại PostgreSQL local nếu đang dừng.
+
+Nếu PostgreSQL ở vị trí tùy chỉnh, đặt `POSTGRES_BIN` tới thư mục `bin` của bộ cài trong **Environment variables của Run Configuration**, rồi Run lại. Backend dùng chính JDK của IDE cho bước chuẩn bị. Working directory phải là thư mục gốc `AlgoVenture_Backend`.
+
+Bootstrap tự động chỉ áp dụng cho source checkout trên Windows, với profile mặc định, `dev` hoặc `local`, khi chưa có cấu hình local/database riêng. Cấu hình datasource, config import/location do người chạy cung cấp được giữ nguyên. Muốn tự quản lý database, dùng Cách 2 hoặc tắt bootstrap bằng `app.dev-bootstrap.enabled=false` (biến môi trường `APP_DEV_BOOTSTRAP_ENABLED=false`).
+
+**Chạy bằng terminal (tùy chọn):** mở PowerShell tại thư mục gốc repo và dùng lệnh dưới đây. Script tự chuẩn bị database, build bằng Maven Wrapper rồi giữ Backend ở terminal hiện tại; dừng bằng `Ctrl+C`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1
+```
+
+Không chạy IDE và terminal Backend cùng lúc trên cổng 8081. `-SkipBuild` chỉ dùng khi đã có JAR được build từ source hiện tại.
+
+Sau khi pull bản có migration được đổi tên, dừng Backend và chạy `.\mvnw.cmd clean` rồi **Build → Rebuild Project** trong IntelliJ trước khi Run. Script chạy terminal tự `clean package` để SQL cũ trong `target/classes` không còn nằm trong JAR mới.
+
+**Tài khoản portal ban đầu:** `admin@algoventure.edu` và `instructor@algoventure.edu`. Mật khẩu được sinh riêng trong `.runtime/dev-secrets.json`, tương ứng khóa `adminPassword` và `instructorPassword`; mở file trên máy của bạn để xem. `databasePassword` là mật khẩu PostgreSQL, không phải mật khẩu đăng nhập portal. Seed không đổi mật khẩu tài khoản đã tồn tại. Sau lần khởi tạo đầu, có thể đặt `app.seed.enabled=false` trong file cấu hình local.
+
+Dừng Backend bằng nút Stop trong IDE hoặc `Ctrl+C` ở terminal. Khi muốn dừng cả PostgreSQL local:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop-dev-database.ps1
+```
+
+Script chỉ dừng cluster của repo. Dữ liệu vẫn giữ trong `.runtime/postgres`.
+
+**Chuẩn bị thủ công (tùy chọn):** lệnh `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -PrepareOnly` vẫn dùng được khi muốn chuẩn bị database mà chưa chạy API. Với script, có thể chọn cổng trống bằng `-DatabasePort 55434`; cổng đã chọn được lưu cho các lần chạy sau. Khi dùng `-DatabaseRuntimeDirectory`, cấu hình nằm trong thư mục runtime được chọn; muốn chạy IDE với thư mục tùy chỉnh, đặt `SPRING_CONFIG_IMPORT=optional:file:/duong/dan/application-local.properties` trong Run Configuration. Script không ghi đè cấu hình local đã có.
+
+### Cách 2 — PostgreSQL có sẵn, dùng được trên Windows/macOS/Linux
+
+1. Cài JDK 21, khởi động PostgreSQL 18 và kết nối bằng tài khoản quản trị PostgreSQL qua `psql` hoặc pgAdmin. Tạo role và database riêng; thay mật khẩu ví dụ bằng mật khẩu bạn chọn:
+
+```sql
+CREATE ROLE algoventure LOGIN PASSWORD 'choose-your-own-database-password';
+CREATE DATABASE algoventure OWNER algoventure;
+```
+
+2. Từ thư mục repo, tạo `.runtime` và sao chép file mẫu:
+
+```powershell
+# Windows PowerShell
+New-Item -ItemType Directory -Force .runtime
+Copy-Item config/application-local.example.properties .runtime/application-local.properties
+```
+
+```sh
+# macOS / Linux
+mkdir -p .runtime
+cp config/application-local.example.properties .runtime/application-local.properties
+```
+
+3. Sửa `.runtime/application-local.properties`: URL/cổng database, username, mật khẩu vừa tạo và hai mật khẩu seed Admin/Instructor (ít nhất 10 ký tự). Thay toàn bộ giá trị `CHANGE_ME_...`; giữ `app.local-postgres.enabled=false` vì PostgreSQL do bạn quản lý. Không copy đè file nếu đã có cấu hình cần giữ.
+4. Chạy `AlgoVentureApplication.main()` trong IDE với JDK 21, hoặc dùng Maven Wrapper từ thư mục repo:
+
+```powershell
+# Windows
+.\mvnw.cmd spring-boot:run
+```
+
+```sh
+# macOS / Linux
+./mvnw spring-boot:run
+```
+
+Flyway tự tạo các bảng; không cần import SQL dump. File `.env.example` chỉ là danh sách biến tham khảo: **Spring Boot không tự đọc `.env`**. Có thể cấu hình bằng biến môi trường `DB_URL`, `DB_USER`, `DB_PASSWORD` và `SEED_*` thay cho file local. Biến môi trường của terminal chỉ có hiệu lực với tiến trình chạy từ terminal đó; IDE cần cấu hình môi trường riêng.
+
+### Kiểm tra sau khi chạy
 
 - Health: http://127.0.0.1:8081/api/health
 - Swagger: http://127.0.0.1:8081/swagger-ui/index.html
 - OpenAPI: http://127.0.0.1:8081/v3/api-docs
+
+Health phải trả HTTP 200. Database mới chỉ có nội dung/cấu hình khởi tạo và tài khoản seed nếu đã bật; không tự có lớp học hoặc tiến độ của máy khác. SMTP/AI là tùy chọn: xem các mục bên dưới để bật gửi email hoặc đề xuất AI. Đăng ký email/đặt lại bằng OTP cần cấu hình SMTP và khóa OTP; khởi động API thành công không đồng nghĩa đã bật các tính năng đó.
+
+### Lỗi thiết lập thường gặp
+
+| Lỗi | Cách xử lý |
+| --- | --- |
+| `JAVA_HOME`, `release version 21 not supported`, không có `javac` | Cài JDK 21 đầy đủ; kiểm tra JDK của terminal, Project SDK và Maven Runner trong IDE |
+| Không tìm thấy `initdb`/`pg_ctl`/`psql` | Cài công cụ PostgreSQL 18 hoặc đặt `POSTGRES_BIN` tới thư mục `bin` của bộ cài trong Run Configuration rồi Run lại |
+| Không tìm thấy `DB_PASSWORD` / không kết nối được database | Trên Windows, chọn đúng JDK 21 và working directory ở thư mục gốc repo; xem log bootstrap. Nếu đã cung cấp datasource/profile/config riêng, kiểm tra cấu hình đó theo Cách 2 |
+| Port 8081 đang được sử dụng | Dừng Backend cũ; nếu đổi `PORT` thì đổi cả proxy AdminUI và URL Unity |
+| PostgreSQL port đang được sử dụng | Dùng cổng của database bạn cấu hình hoặc chọn `-DatabasePort` khác cho cluster mới; không dùng nhầm mật khẩu giữa các cluster |
+| Đăng nhập HTTP local rồi mất phiên | `COOKIE_SECURE=false` cho local HTTP; khi deploy HTTPS dùng `true`; giữ cùng hostname trong cả phiên |
+| `TEST_DB_URL` khi chạy `test`/`verify` | Chuẩn bị database test riêng theo mục Kiểm thử; `package` mặc định cũng chạy test |
+| Flyway checksum/version không khớp | Pull đủ source/migration cùng phiên bản; giữ database và backup để đối chiếu, không sửa checksum hoặc xóa lịch sử tùy ý |
+| `Found more than one migration with version 24` sau khi pull bản V28 | Dừng Backend, chạy Maven `clean` và rebuild; kiểm tra đã pull đủ bản sửa V28. File SQL cũ có thể còn trong `target/classes` của lần build trước |
 
 ## Cấu trúc MVC
 
@@ -44,7 +132,19 @@ Luồng xử lý đi từ Controller qua Service và Spring Data JPA đến Post
 
 `model/converter` chứa các JPA `AttributeConverter`. Chẳng hạn, Hibernate ghi `UserStatus.DEACTIVATED` thành `SMALLINT 3` và đọc `3` về cùng enum. Jackson vẫn trả `"Deactive"` theo hợp đồng API. Các converter dùng mã lưu trữ cố định nên thứ tự khai báo enum có thể thay đổi an toàn.
 
-Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặc `AccountStatusException`. `GlobalExceptionHandler` chuyển lỗi nghiệp vụ thành HTTP status và `ApiErrorResponse` tại biên REST. Game xác thực bằng JWT và tạo hồ sơ learner ở lần gọi API game đầu tiên.
+Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặc `AccountStatusException`. `GlobalExceptionHandler` chuyển lỗi nghiệp vụ thành HTTP status và `ApiErrorResponse` tại biên REST. Game xác thực bằng JWT và khởi tạo các trường hồ sơ game trong `app_users` ở lần gọi API game đầu tiên.
+
+## Database V31
+
+Schema hiện hành của mã nguồn có **26 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê đầy đủ các bảng, ánh xạ dữ liệu trước/sau V28 và điều kiện truy vấn để giữ đúng phạm vi hoàn thành.
+
+V30 chuẩn hóa `algorithms.topic_id` theo sáu chủ đề trên bản đồ Unity. `curriculum.json` cung cấp cùng danh mục cho database mới. V31 xóa `classrooms.topic_id` và `classrooms.topic_ids`. Instructor chọn chủ đề và các bài cần giao khi tạo bộ thử thách. Danh sách bài được lưu trong `assignment_lessons` và trả qua `lessonIds`.
+
+V28 gộp hồ sơ game vào `app_users`, đề Bubble vào `game_challenges`, biên nhận/lịch sử thực hành vào `accepted_attempts`, và kết quả hoàn thành vào `completion_records`. `assignment_lessons` trở thành nguồn duy nhất của danh sách/cấu hình bài giao; API `lessonIds`/`lessonConfigs` giữ nguyên. Log của cả 34 bài vẫn ở `learning_attempts` và `learning_interactions`; phản hồi AI ở `adaptive_recommendations`. Các migration xác thực giữ nguyên: V24 tạo `email_registrations` và `email_registration_rate_limits`, V25 tạo `password_reset_otps` và thêm `password_reset_tokens.otp_grant`, V27 tạo `password_reset_rate_limits`.
+
+Tên tài khoản và tên game vẫn tách riêng; ID game, ảnh, lịch sử và các thời điểm gốc được giữ. Auth/danh sách tài khoản không tải ảnh avatar. Những bảng tương thích cũ chỉ được bỏ sau khi V28 kiểm tra dữ liệu tương đương hoặc rỗng. Sao lưu và chạy thử trên database phục hồi riêng trước khi nâng database đang sử dụng. Dùng backend và frontend cùng bản khi thử lớp nhiều chủ đề.
+
+Database đã chạy bản hợp nhất mang số V24 cũ được nhận diện bằng đúng script và checksum đã biết. Khi khởi động, backend chuyển riêng bản ghi lịch sử đó sang V28, giữ nguyên dữ liệu đã hợp nhất rồi áp dụng các migration xác thực còn thiếu. Lịch sử không khớp phải được đối chiếu riêng; cơ chế này không bỏ qua validate và không chạy `flyway repair` tổng quát.
 
 ## Kết nối Admin UI và Game
 
@@ -56,15 +156,27 @@ Backend vẫn lắng nghe `127.0.0.1:8081`. Proxy `/api` trong Admin UI và Game
 
 AI service là dịch vụ tùy chọn bên ngoài, không được chuyển vào dự án Java này. Cấu hình `AI_SERVICE_URL` nếu sử dụng; khi không cấu hình, API trả trạng thái mô hình chưa sẵn sàng như trước.
 
+Nhật ký của 33 bài ngoài Bubble dùng `gameplay-v1`: `inputSnapshot` lưu trạng thái đầu, `serverChallengeId` liên kết đề server khi có, còn `events` giữ thao tác, đúng/sai phía client, hoàn tác, chuyển màn và vòng đời lượt chơi. Mỗi lần PUT gửi toàn bộ chuỗi tích lũy; backend chỉ nối phần mới và từ chối sửa sự kiện đã nhận. Log nằm trong `learning_attempts` và `learning_interactions`, không cần thêm bảng.
+
+Backend tự phát lại quy tắc để chấm thao tác; `clientOutcome` chỉ là phản hồi của game. `serverVerified` xác nhận việc chấm, còn `inputVerified` và `inputProvenance` phân biệt đề server với trạng thái do client cung cấp. Chỉ lần trả lời đầu tiên tại một trạng thái được dùng làm observation. Log chưa đủ trạng thái vẫn được lưu nhưng không được coi là nhãn huấn luyện hợp lệ. Ghi log không tự cấp hoàn thành bài học.
+
+`GET /api/game/me/learning-attempts/{attemptId}/observations` trả đầu vào học máy, không chạy mô hình. Các API practice nhận thêm `lessonId` (mặc định `bubble`); 33 bài còn lại dùng contract `game-state-v1` / `next_action`. Candidate `review_state` là trạng thái đã chơi để đánh giá lại, chưa phải bài luyện mới có thể khởi chạy. Dịch vụ AI cần model và vocabulary phù hợp từng contract; thu được log không đồng nghĩa model đã được huấn luyện hoặc kiểm định. Model giả lập chỉ được chấp nhận trong môi trường kiểm thử có `app.ai.allow-test-artifacts=true`; mặc định backend chặn kết quả này.
+
 ## Cấu hình máy khác hoặc triển khai
 
-Dùng PostgreSQL riêng và cung cấp `DB_URL`, `DB_USER`, `DB_PASSWORD` trong Environment variables của cấu hình Run trong IDE. Tham khảo `.env.example`; Spring không tự đọc `.env`. Không commit file `.runtime/application-local.properties` hoặc mật khẩu thật. Có thể tạo file local này thủ công thay cho biến môi trường.
+Làm theo một trong hai cách thiết lập ở đầu README. Khi triển khai, đặt `APP_DEV_BOOTSTRAP_ENABLED=false`, cung cấp `DB_URL`, `DB_USER`, `DB_PASSWORD` qua môi trường và dùng PostgreSQL do hạ tầng quản lý. Không commit `.runtime/application-local.properties`, `.runtime/dev-secrets.json`, dữ liệu PostgreSQL hoặc mật khẩu thật.
 
 Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEED_ENABLED=true`, `SEED_ADMIN_PASSWORD` và `SEED_INSTRUCTOR_PASSWORD` (ít nhất 10 ký tự), rồi tắt seed sau lần chạy đầu tiên. Dữ liệu tài khoản cũ không bị đổi mật khẩu.
 
-Các script PowerShell trong `scripts/` là tiện ích tùy chọn để khởi tạo database portable. Database portable mới mặc định dùng cổng **55433**. `-PrepareOnly` chuẩn bị DB và file cấu hình để chạy main từ IDE. Nếu dùng `-DatabaseRuntimeDirectory`, truyền đúng thư mục runtime và `-DatabasePort` của cluster tương ứng.
+Bootstrap tự động và các script PowerShell là tiện ích phát triển Windows. Database local mặc định bắt đầu tìm cổng ở **55433** khi bootstrap tự động; PostgreSQL có sẵn thường dùng **5432**. URL trong cấu hình local xác định database thực tế. Production cần HTTPS, `COOKIE_SECURE=true`, seed tắt sau bootstrap và reverse proxy `/api` cùng origin với frontend.
+
+## Đổi mật khẩu khi đã đăng nhập
+
+Portal gửi `POST /api/auth/change-password` cùng cookie phiên và CSRF. Unity gửi `POST /api/game/auth/change-password` cùng JWT. Cả hai nhận `currentPassword` và `newPassword`. Khi đổi thành công, API trả `204` và các phiên cũ hết hiệu lực.
 
 ## Quên mật khẩu qua SMTP
+
+Luồng khôi phục mật khẩu đang tắt mặc định và không xuất hiện trên màn hình đăng nhập. Bộ kiểm thử SMTP bật riêng `app.auth.password-reset.enabled=true` trong môi trường test.
 
 Đặt `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` và `PUBLIC_WEB_URL` trong môi trường của backend. `PUBLIC_WEB_URL` là URL HTTPS của Web Game, ví dụ `https://game.example.com/`. HTTP chỉ được chấp nhận với địa chỉ loopback để phát triển. Web Game cần truy cập `/api` qua proxy cùng origin để cookie CSRF được gửi cùng yêu cầu. SMTP mặc định dùng xác thực và STARTTLS bắt buộc trên cổng 587. Khi `SMTP_HOST` trống, backend vẫn khởi động và yêu cầu đặt lại trả thông báo chung.
 
@@ -73,6 +185,20 @@ Các script PowerShell trong `scripts/` là tiện ích tùy chọn để khởi
 - `POST /api/auth/password-resets` nhận `{"token":"…","newPassword":"…"}` và trả `204` sau khi đổi mật khẩu thành công.
 
 Flyway V21 tạo bảng lưu hash token. Token mặc định hết hạn sau 30 phút và dùng một lần. Mỗi tài khoản đang hoạt động có tối đa 5 lượt phát hành trong 30 phút. Link mới thay thế link cũ. Đổi mật khẩu thành công thu hồi phiên portal và JWT cũ. Gửi email chạy sau khi DB commit trong hàng đợi của backend. Nếu gửi lỗi, người dùng có thể yêu cầu link mới trong giới hạn lượt.
+
+## Đăng ký Learner và xác thực email
+
+Các API dưới đây dùng cookie CSRF và header từ `GET /api/auth/csrf`. Đặt SMTP như phần trên, `REGISTRATION_OTP_SECRET` là khóa ngẫu nhiên Base64 từ ít nhất 32 byte, và `REGISTRATION_VERIFICATION_URL` là URL của màn hình xác thực. URL dùng HTTPS hoặc HTTP loopback khi phát triển. Backend đính kèm `#registrationId=…&token=…` vào link. Đặt URL trỏ tới màn hình /verify-email của ADMIN_UI, kể cả khi người dùng đăng ký từ Unity.
+
+| API | Request | Kết quả |
+| --- | --- | --- |
+| `POST /api/auth/registrations` | `{email}` | `202` với `registrationId`, `maskedEmail`, `expiresAt` và `resendAfterSeconds` |
+| `POST /api/auth/registrations/{id}/resend` | Không cần body | `202` với thông tin mã mới. Mã và link trước đó hết hiệu lực |
+| `POST /api/auth/registrations/verify` | `{registrationId, otp, fullName, password}` hoặc dùng `token` thay `otp` | `201` với `userId` và `role: "learner"` |
+
+Người dùng đặt họ tên và mật khẩu ở bước xác thực để người chỉ biết địa chỉ email không thể đặt sẵn thông tin đăng nhập. OTP và link có hạn 15 phút, tối đa 5 lần thử sai mỗi mã và chờ 60 giây giữa hai lần gửi. Tài khoản được tạo sau khi xác thực và có thể đăng nhập qua Game. API trả `409` nếu email đã thuộc một tài khoản, `429` khi vượt giới hạn gửi, và `503` khi chưa cấu hình xác thực.
+
+Khi chưa đặt khóa OTP, `/api/game/auth/register` vẫn phục vụ Unity và Web Game hiện tại. Khi đặt khóa OTP, API đăng ký cũ mặc định bị khóa để yêu cầu xác thực email. Chỉ bật khóa khi đã có màn hình nhận link và client mới sẵn sàng. Có thể cấu hình `LEGACY_GAME_REGISTRATION_ENABLED=false` để khóa rõ ràng hoặc `true` để giữ tương thích trong thời gian chuyển tiếp. Tài khoản đã có tiếp tục dùng API đăng nhập hiện tại.
 
 ## Tương thích migration cũ
 
@@ -84,14 +210,32 @@ Giữ các migration đã phát hành để cài database mới và nâng cấp 
 
 ## Kiểm thử
 
-GitHub Actions chạy `mvn verify` với JDK 21 và PostgreSQL 18 trên push và pull request. Flyway khởi tạo schema trên database test của từng job.
+GitHub Actions dùng Maven Wrapper, JDK 21 và PostgreSQL 18 trên push/pull request, chạy `verify` rồi khởi động JAR để kiểm tra HTTP health từ checkout không có cấu hình cá nhân.
 
-Để chạy local, đặt `TEST_DB_URL`, `TEST_DB_USER` và `TEST_DB_PASSWORD` trỏ tới database PostgreSQL test riêng.
-
-Các lệnh tương đương (tùy chọn):
+Nếu đã Run Backend hoặc chuẩn bị database bằng script Windows ở Cách 1:
 
 ```powershell
-.\mvnw.cmd test
-.\mvnw.cmd -DskipTests package
-.\mvnw.cmd spring-boot:run
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-backend.ps1
 ```
+
+Script dùng database riêng `algoventure_test`, không chạy bộ test lên `algoventure`. Nếu đã chọn runtime/cổng khác, truyền cùng `-DatabaseRuntimeDirectory` và `-DatabasePort`. Các cluster đã dừng cần được chuẩn bị/khởi động lại bằng `start-backend.ps1 -PrepareOnly` trước.
+
+Với PostgreSQL do bạn quản lý, tạo database **riêng dành cho test** (ví dụ `algoventure_test`, owner `algoventure`), rồi đặt biến trước khi chạy:
+
+```powershell
+# Windows PowerShell — điền đúng thông tin database test của bạn
+$env:TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/algoventure_test'
+$env:TEST_DB_USER = 'algoventure'
+$env:TEST_DB_PASSWORD = 'your-test-database-password'
+.\mvnw.cmd clean verify
+```
+
+```sh
+# macOS / Linux
+export TEST_DB_URL='jdbc:postgresql://127.0.0.1:5432/algoventure_test'
+export TEST_DB_USER='algoventure'
+export TEST_DB_PASSWORD='your-test-database-password'
+./mvnw clean verify
+```
+
+Test profile không dùng cấu hình PostgreSQL portable của IDE. Nếu muốn build JAR để chạy API mà chưa chuẩn bị database test, dùng `.\mvnw.cmd -DskipTests clean package` (Windows) hoặc `./mvnw -DskipTests clean package` (macOS/Linux); sau đó `java -jar target/algoventure-api-0.1.0.jar`. Bỏ qua test khi đóng gói không thay thế bước `verify` trước khi gửi thay đổi lên GitHub.

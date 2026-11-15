@@ -1,5 +1,7 @@
 # BACKEND ARCHITECTURE REVIEW - ALGOVENTURE
 
+> **Báo cáo lịch sử ngày 06/11/2026.** Giữ nguyên nội dung đánh giá tại thời điểm lập báo cáo. Kiến trúc hiện hành dùng Spring Data JPA/Hibernate, JWT cho Game và Flyway V24; xem [README.md](README.md) và [DATABASE.md](DATABASE.md) cho 22 bảng nghiệp vụ. Các số lượng file/bảng và đoạn mã bên dưới không phải mô tả hiện hành.
+
 **Ngày tạo:** 2026-11-06  
 **Root package:** `edu.algoventure`  
 **Framework:** Spring Boot 3.5, Java 21, Spring MVC, Spring Security, JdbcTemplate, PostgreSQL, Flyway

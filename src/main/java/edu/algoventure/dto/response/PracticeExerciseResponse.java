@@ -2,6 +2,7 @@ package edu.algoventure.dto.response;
 
 import java.util.List;
 import lombok.Value;
+import com.fasterxml.jackson.databind.JsonNode;
 
 @Value
 public class PracticeExerciseResponse {
@@ -14,4 +15,10 @@ public class PracticeExerciseResponse {
   String difficulty;
   List<Integer> input;
   String questionId;
+  String candidateKind;
+  Integer stage;
+  JsonNode inputSnapshot;
+  JsonNode acceptedActions;
+  String inputProvenance;
+  Boolean inputVerified;
 }

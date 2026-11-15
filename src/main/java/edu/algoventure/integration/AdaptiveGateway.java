@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Component
 public class AdaptiveGateway {
@@ -23,6 +24,11 @@ public class AdaptiveGateway {
     private String encodingVersion;
     private List<Observation> history;
     private List<Candidate> candidates;
+    private String lessonId;
+    public Request(int schemaVersion, String predictionTarget, String encodingVersion,
+        List<Observation> history, List<Candidate> candidates) {
+      this(schemaVersion, predictionTarget, encodingVersion, history, candidates, "bubble");
+    }
   }
 
   @Getter @Setter @NoArgsConstructor @AllArgsConstructor @EqualsAndHashCode
@@ -30,6 +36,12 @@ public class AdaptiveGateway {
     private String status; private String exerciseId; private Double predictedCorrectness; private String modelVersion;
     private String policyVersion; private String reasonCode; private Integer historyUsed; private Integer historySkipped;
     private String predictionTarget; private String encodingVersion;
+    private String lessonId; private String modelId; private Boolean testOnly;
+    public Result(String status,String exerciseId,Double predictedCorrectness,String modelVersion,String policyVersion,String reasonCode,
+                  Integer historyUsed,Integer historySkipped,String predictionTarget,String encodingVersion) {
+      this(status,exerciseId,predictedCorrectness,modelVersion,policyVersion,reasonCode,historyUsed,historySkipped,
+          predictionTarget,encodingVersion,null,null,null);
+    }
     public Result(String status,String exerciseId,Double predictedCorrectness,String modelVersion,String policyVersion,String reasonCode) {
       this(status,exerciseId,predictedCorrectness,modelVersion,policyVersion,reasonCode,null,null,null,null);
     }
@@ -42,8 +54,15 @@ public class AdaptiveGateway {
   public final String url;
 
   public final ObjectMapper json;
+  private final boolean allowTestArtifacts;
 
-  public AdaptiveGateway(@Value("${app.ai.url:}") String url,ObjectMapper json) { this.url=url; this.json=json; }
+  public AdaptiveGateway(String url,ObjectMapper json) { this(url, json, false); }
+
+  @Autowired
+  public AdaptiveGateway(@Value("${app.ai.url:}") String url,ObjectMapper json,
+      @Value("${app.ai.allow-test-artifacts:false}") boolean allowTestArtifacts) {
+    this.url=url; this.json=json; this.allowTestArtifacts=allowTestArtifacts;
+  }
 
   public Result recommend(Request input) {
     if (input == null || input.getSchemaVersion() != 1 || input.getPredictionTarget() == null
@@ -63,6 +82,9 @@ public class AdaptiveGateway {
       try(var stream=connection.getInputStream()) { body=stream.readNBytes(16385); }
       if(body.length>16384) return unavailable("temporarily_unavailable","invalid_model_response");
       var result=json.readValue(new String(body,StandardCharsets.UTF_8),Result.class);
+      if (!allowTestArtifacts && (Boolean.TRUE.equals(result.getTestOnly())
+          || "synthetic_transport_test".equals(result.getReasonCode())))
+        return unavailable("model_not_ready", "test_artifact_not_allowed");
       if(!Set.of("ready","model_not_ready","insufficient_history","temporarily_unavailable").contains(Objects.toString(result.getStatus(),"")))
         return unavailable("temporarily_unavailable","invalid_model_response");
       if(result.getStatus().equals("ready") && (result.getPredictedCorrectness()==null
@@ -70,8 +92,10 @@ public class AdaptiveGateway {
           || result.getModelVersion()==null || result.getModelVersion().isBlank()
           || !input.getPredictionTarget().equals(result.getPredictionTarget())
           || !input.getEncodingVersion().equals(result.getEncodingVersion())
+          || (input.getLessonId() != null && (!"bubble".equals(input.getLessonId()) || result.getLessonId() != null)
+              && !input.getLessonId().equals(result.getLessonId()))
           || !"target-correctness-v1:0.70".equals(result.getPolicyVersion())
-          || ("experimental_target_correctness".equals(result.getReasonCode()) &&
+          || (("experimental_target_correctness".equals(result.getReasonCode()) || Boolean.TRUE.equals(result.getTestOnly())) &&
               (result.getHistoryUsed()==null || result.getHistoryUsed()<1 || result.getHistoryUsed()>input.getHistory().size()
                || result.getHistorySkipped()==null || result.getHistorySkipped()<0 || result.getHistorySkipped()>input.getHistory().size()
                || result.getHistoryUsed()+result.getHistorySkipped()>input.getHistory().size()))

@@ -46,7 +46,7 @@ class BubbleInteractionIntegrationTest {
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   @Autowired AccountService accounts;
   @Autowired JdbcTemplate jdbc;
-  @Autowired LessonCompletionRepository lessonCompletions;
+  @Autowired CompletionRecordRepository lessonCompletions;
   @Autowired TransactionTemplate transaction;
   String register(String name) throws Exception {
     var result=mvc.perform(post("/api/game/auth/register").contentType("application/json").content(json.writeValueAsString(Map.of("email",name+"@example.test","password","Learner@12345","fullName","Log Learner")))).andExpect(status().isCreated()).andReturn();
@@ -103,7 +103,7 @@ class BubbleInteractionIntegrationTest {
     String token=register("bubble.custom"), stranger=register("bubble.custom-other");
     String owner=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
     String uid=fixtures.scalar("SELECT id FROM app_users WHERE email='bubble.custom@example.test'",String.class);
-    var c=classrooms.save(owner,null,new SaveClassroomRequest("Custom","","sorting",ClassroomLevel.BASIC));
+    var c=classrooms.save(owner,null,new SaveClassroomRequest("Custom","", ClassroomLevel.BASIC));
     var a=assignments.save(owner,null,new SaveAssignmentRequest(c.getId(),"Custom","",AssignmentStatus.ACTIVE,LocalDate.now().plusDays(1),List.of("bubble"),Map.of("bubble",new AssignmentLessonConfigRequest(60,GameDifficulty.EASY,List.of(3,-1,2)))));
     String assignment=a.getId();
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),c.getId(),uid);
@@ -124,10 +124,10 @@ class BubbleInteractionIntegrationTest {
         AssignmentStatus.ACTIVE, LocalDate.now().plusDays(1), List.of("bubble")));
     submitBubble(token, id, otherAssignment.getId()).andExpect(status().isBadRequest());
     for(int i=0;i<2;i++) mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(json.writeValueAsString(claim))).andExpect(status().isOk()).andExpect(jsonPath("$.completed.bubble").doesNotExist());
-    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=?",Integer.class,assignment));
-    assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM lesson_completion_receipts WHERE user_id=? AND assignment_id=?",
+    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=?",Integer.class,assignment));
+    assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE receipt_recorded AND user_id=? AND assignment_id=?",
         Integer.class, uid, assignment));
-    assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM practice_events WHERE user_id=?", Integer.class, uid));
+    assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?", Integer.class, uid));
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(json.writeValueAsString(Map.of("clientAttemptId",id,"lessonId","bubble","stage",1)))).andExpect(status().isBadRequest());
     var timeout=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",token)).andReturn().getResponse().getContentAsString());
     var end=event(1,"timed_out",60000);end.put("reason","timeout");
@@ -140,7 +140,7 @@ class BubbleInteractionIntegrationTest {
     String uid = accounts.byEmail("bubble.closed@example.test").id();
     String teacher = accounts.byEmail("instructor@algoventure.edu").id();
     var classroom = classrooms.save(teacher, null,
-        new SaveClassroomRequest("Closed custom Bubble", "", "sorting", ClassroomLevel.BASIC));
+        new SaveClassroomRequest("Closed custom Bubble", "", ClassroomLevel.BASIC));
     var input = List.of(3, -1, 2);
     String assignment = assignments.save(teacher, null,
         new SaveAssignmentRequest(classroom.getId(), "Custom", "", AssignmentStatus.ACTIVE,
@@ -169,7 +169,7 @@ class BubbleInteractionIntegrationTest {
     upload(token, accepted, complete).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("completed"));
     upload(token, pending, complete).andExpect(status().isConflict());
     upload(token, pending, prefix).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
-    assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=?", Integer.class, assignment));
+    assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=?", Integer.class, assignment));
   }
 
   private UUID issueAssignedBubble(String token, String assignment) throws Exception {
@@ -205,7 +205,30 @@ class BubbleInteractionIntegrationTest {
     mvc.perform(post("/api/game/me/completions").header("Authorization",other).contentType("application/json").content(body))
       .andExpect(status().isBadRequest());
     for(int i=0;i<2;i++) mvc.perform(claim).andExpect(status().isOk()).andExpect(jsonPath("$.completed.bubble").value(true));
-    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM practice_events WHERE client_id=?",Integer.class,id.toString()));
+    assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND client_attempt_id=?",Integer.class,id.toString()));
+  }
+
+  @Test void configuredChallengeTimerIsKeptWhenAnAdminEditsTheLessonDuringPlay() throws Exception {
+    String token = register("bubble.timer-snapshot");
+    fixtures.update("UPDATE algorithms SET config=? WHERE id='bubble'", "{\"timeLimit\":137}");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").header("Authorization", token))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(137))
+        .andReturn().getResponse().getContentAsString());
+    var input = new ArrayList<Integer>();
+    issued.path("input").forEach(value -> input.add(value.asInt()));
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+
+    fixtures.update("UPDATE algorithms SET config=? WHERE id='bubble'", "{\"timeLimit\":95}");
+    var timeout = event(1, "timed_out", 137000);
+    timeout.put("reason", "timeout");
+    var log = header(input, List.of(timeout));
+    log.put("difficulty", "hard");
+    log.put("timeLimitSeconds", 95);
+    upload(token, id, log).andExpect(status().isBadRequest());
+    log.put("timeLimitSeconds", 137);
+    upload(token, id, log).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("timed_out"));
+    mvc.perform(post("/api/game/me/bubble-challenges").header("Authorization", token))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(95));
   }
 
   @Test
@@ -217,7 +240,7 @@ class BubbleInteractionIntegrationTest {
     String learner = accounts.byEmail(name + "@example.test").id();
     String instructor = accounts.byEmail("instructor@algoventure.edu").id();
     var classroom = classrooms.save(instructor, null,
-        new SaveClassroomRequest("Concurrent Bubble " + suffix, "", "sorting", ClassroomLevel.BASIC));
+        new SaveClassroomRequest("Concurrent Bubble " + suffix, "", ClassroomLevel.BASIC));
     try {
       mvc.perform(post("/api/learner/classes/join").header("Authorization", token).contentType("application/json")
           .content(json.writeValueAsString(Map.of("code", classroom.getInviteCode())))).andExpect(status().isCreated());
@@ -231,23 +254,20 @@ class BubbleInteractionIntegrationTest {
 
       submitConcurrently(token, mapAttempt, classAttempt, assignmentId);
 
-      assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM lesson_completion_receipts WHERE user_id=?", Integer.class, learner));
-      assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM practice_events WHERE user_id=?", Integer.class, learner));
+      assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE receipt_recorded AND user_id=?", Integer.class, learner));
+      assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?", Integer.class, learner));
       assertEquals(1, lessonCompletions.findLeaderboardCompletions(List.of(learner)).size());
-      assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM assignment_completions WHERE assignment_id=? AND user_id=?",
+      assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",
           Integer.class, assignmentId, learner));
-      assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM assignment_progress WHERE assignment_id=? AND user_id=?",
+      assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND progress_recorded AND assignment_id=? AND user_id=?",
           Integer.class, assignmentId, learner));
       submitBubble(token, mapAttempt, assignmentId).andExpect(status().isBadRequest());
     } finally {
       transaction.executeWithoutResult(status -> {
-        jdbc.update("DELETE FROM lesson_completion_receipts WHERE user_id=?", learner);
-        jdbc.update("DELETE FROM assignment_completions WHERE user_id=?", learner);
-        jdbc.update("DELETE FROM practice_events WHERE user_id=?", learner);
-        jdbc.update("DELETE FROM lesson_completions WHERE user_id=?", learner);
+        jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", learner);
+        jdbc.update("DELETE FROM completion_records WHERE user_id=?", learner);
         jdbc.update("DELETE FROM learning_attempts WHERE user_id=?", learner);
-        jdbc.update("DELETE FROM bubble_challenges WHERE user_id=?", learner);
-        jdbc.update("DELETE FROM learner_profiles WHERE user_id=?", learner);
+        jdbc.update("DELETE FROM game_challenges WHERE user_id=?", learner);
         jdbc.update("DELETE FROM audit_events WHERE actor_id=?", learner);
         jdbc.update("DELETE FROM classrooms WHERE id=?", classroom.getId());
         jdbc.update("DELETE FROM app_users WHERE id=?", learner);
@@ -263,17 +283,17 @@ class BubbleInteractionIntegrationTest {
     String token = register(name);
     String learner = accounts.byEmail(name + "@example.test").id();
     String fault = "receipt_fault_" + suffix;
-    var tables = List.of("lesson_completion_receipts", "practice_events", "lesson_completions",
+    var tables = List.of("accepted_attempts", "completion_records",
         "lesson_progress", "learner_activity_days");
     try {
       UUID attempt = verifiedHardAttempt(token, null);
       // Fail the final insert using PostgreSQL itself, after Hibernate has flushed earlier writes.
-      jdbc.execute("ALTER TABLE lesson_completion_receipts ADD CONSTRAINT " + fault
+      jdbc.execute("ALTER TABLE accepted_attempts ADD CONSTRAINT " + fault
           + " CHECK (client_attempt_id <> '" + attempt + "') NOT VALID");
       try {
         submitBubble(token, attempt, null).andExpect(status().isConflict());
       } finally {
-        jdbc.execute("ALTER TABLE lesson_completion_receipts DROP CONSTRAINT " + fault);
+        jdbc.execute("ALTER TABLE accepted_attempts DROP CONSTRAINT " + fault);
       }
       for (String table : tables) {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE user_id=?",
@@ -296,8 +316,7 @@ class BubbleInteractionIntegrationTest {
       transaction.executeWithoutResult(status -> {
         for (String table : tables) jdbc.update("DELETE FROM " + table + " WHERE user_id=?", learner);
         jdbc.update("DELETE FROM learning_attempts WHERE user_id=?", learner);
-        jdbc.update("DELETE FROM bubble_challenges WHERE user_id=?", learner);
-        jdbc.update("DELETE FROM learner_profiles WHERE user_id=?", learner);
+        jdbc.update("DELETE FROM game_challenges WHERE user_id=?", learner);
         jdbc.update("DELETE FROM audit_events WHERE actor_id=?", learner);
         jdbc.update("DELETE FROM app_users WHERE id=?", learner);
       });
@@ -389,7 +408,7 @@ class BubbleInteractionIntegrationTest {
     assertEquals(1,observations.path("observations").get(1).path("response").asInt());
     assertEquals("checkpoint_not_configured",observations.path("modelStatus").asText());
     assertTrue(observations.path("mastery").isNull());
-    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM practice_events",Integer.class));
+    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL",Integer.class));
   }
   @Test void rejectsChangedMetadataEventsGapsAndImpossibleCompletionsAtomically() throws Exception {
     String token=register("bubble.invalid"); UUID id=UUID.randomUUID();

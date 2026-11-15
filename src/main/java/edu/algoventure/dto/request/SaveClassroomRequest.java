@@ -20,8 +20,6 @@ public class SaveClassroomRequest {
     @NotNull
     @Size(max = 500)
     private String description;
-    @NotBlank
-    private String topicId;
     @NotNull
     private ClassroomLevel level;
 }
