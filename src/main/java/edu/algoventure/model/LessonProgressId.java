@@ -1,6 +1,7 @@
 package edu.algoventure.model;
 
 import java.io.Serializable;
+
 import lombok.AllArgsConstructor;
 import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
@@ -9,6 +10,6 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @EqualsAndHashCode
 public class LessonProgressId implements Serializable {
-  private String userId;
-  private String lessonId;
+    private String userId;
+    private String lessonId;
 }

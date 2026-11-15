@@ -1,5 +1,7 @@
 package edu.algoventure.controller;
 
+import edu.algoventure.enums.UserRole;
+import jakarta.validation.constraints.NotNull;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
@@ -10,6 +12,7 @@ import edu.algoventure.dto.response.AdminAnalyticsResponse;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
+
 import java.util.List;
 
 import edu.algoventure.dto.request.CreateUserRequest;
@@ -41,9 +44,14 @@ public class AdminController {
         return ResponseEntity.ok(adminService.allUsers());
     }
 
+    @GetMapping("/users/access-actions")
+    public ResponseEntity<Void> accountAccessActions() {
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/users")
     public ResponseEntity<AccountResponse> createUser(Authentication authentication,
-                                        @Valid @RequestBody CreateUserRequest createUser) {
+                                                      @Valid @RequestBody CreateUserRequest createUser) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(adminService.createUser(authentication, createUser));
     }
@@ -54,9 +62,23 @@ public class AdminController {
         return ResponseEntity.noContent().build();
     }
 
+    @PutMapping("/users/{userId}/unlock")
+    public ResponseEntity<Void> unlockUser(Authentication authentication, @PathVariable String userId) {
+        adminService.unlockUser(authentication, userId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/users/{userId}/role")
+    public AccountResponse changeUserRole(Authentication authentication, @PathVariable String userId,
+                                          @Valid @RequestBody RoleChange request) {
+        return adminService.changeUserRole(authentication, userId, request.role());
+    }
+
+    public record RoleChange(@NotNull UserRole role) {}
+
     @PutMapping("/me/profile")
     public ResponseEntity<AccountResponse> updateMyProfile(Authentication authentication,
-                                             @Valid @RequestBody UpdateAdminProfileRequest profile) {
+                                                           @Valid @RequestBody UpdateAdminProfileRequest profile) {
         return ResponseEntity.ok(adminService.updateMyProfile(authentication, profile));
     }
 
@@ -67,8 +89,8 @@ public class AdminController {
 
     @PutMapping("/algorithms/{algorithmId}")
     public ResponseEntity<List<AlgorithmResponse>> configureAlgorithm(Authentication authentication,
-                                                 @PathVariable String algorithmId,
-                                                 @Valid @RequestBody UpdateAlgorithmRequest algorithm) {
+                                                                      @PathVariable String algorithmId,
+                                                                      @Valid @RequestBody UpdateAlgorithmRequest algorithm) {
         return ResponseEntity.ok(adminService.configure(authentication, algorithmId, algorithm));
     }
 
@@ -79,8 +101,8 @@ public class AdminController {
 
     @PutMapping("/features/{featureId}")
     public ResponseEntity<List<FeatureResponse>> toggleFeature(Authentication authentication,
-                                           @PathVariable String featureId,
-                                           @Valid @RequestBody UpdateFeatureRequest feature) {
+                                                               @PathVariable String featureId,
+                                                               @Valid @RequestBody UpdateFeatureRequest feature) {
         return ResponseEntity.ok(adminService.toggle(authentication, featureId, feature));
     }
 
@@ -91,7 +113,7 @@ public class AdminController {
 
     @PutMapping("/settings")
     public ResponseEntity<SystemSettingsResponse> updateSettings(Authentication authentication,
-                                            @Valid @RequestBody UpdateSettingsRequest settings) {
+                                                                 @Valid @RequestBody UpdateSettingsRequest settings) {
         return ResponseEntity.ok(adminService.settings(authentication, settings));
     }
 
@@ -117,7 +139,7 @@ public class AdminController {
 
     @PutMapping("/classes/{classId}/lock")
     public ResponseEntity<ClassroomResponse> setClassLocked(Authentication authentication, @PathVariable String classId,
-            @Valid @RequestBody SetClassroomLockRequest lock) {
+                                                            @Valid @RequestBody SetClassroomLockRequest lock) {
         return ResponseEntity.ok(adminService.setClassLocked(authentication, classId, lock.locked()));
     }
 

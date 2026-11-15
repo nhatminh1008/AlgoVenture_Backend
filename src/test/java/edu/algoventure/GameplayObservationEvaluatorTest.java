@@ -3,9 +3,12 @@ package edu.algoventure;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.dto.request.GameplayEventRequest;
 import edu.algoventure.service.impl.GameplayObservationEvaluator;
+import edu.algoventure.domain.game.GraphTrace;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -93,7 +96,7 @@ class GameplayObservationEvaluatorTest {
     merge.evaluate(event("split", 1, 2, "accepted"));
     assertEquals(true, merge.evaluate(event("split", 0, 0, "undone")).get("stateChanged"));
     assertEquals(true, merge.evaluate(event("split", 0, 1, "accepted")).get("correct"));
-    var roads = evaluator.start("graph-basics", 1, json.valueToTree(edu.algoventure.domain.game.GraphTrace.board("graph-basics", 0)), false);
+    var roads = evaluator.start("graph-basics", 1, json.valueToTree(GraphTrace.board("graph-basics", 0)), false);
     roads.evaluate(event("build", 0, null, "accepted"));
     roads.evaluate(event("build", 2, null, "accepted"));
     assertEquals(true, roads.evaluate(event("build", 0, null, "undone")).get("stateChanged"));
@@ -200,25 +203,25 @@ class GameplayObservationEvaluatorTest {
     var input = json.readTree("{\"rows\":2,\"columns\":2,\"stage\":2,\"phase\":\"traverse\",\"walls\":[false,false,false,false]}");
     var session = evaluator.start("matrix-bfs", 1, input, false);
     var previous = session.evaluate(event("select", 0, null, "accepted"));
-    var next = input.deepCopy(); ((com.fasterxml.jackson.databind.node.ObjectNode) next).put("stage", 3);
+    var next = input.deepCopy(); ((ObjectNode) next).put("stage", 3);
     var change = event(null, null, null, null); change.setKind("stage"); change.setInputSnapshot(next);
     session.evaluate(change);
     var first = session.evaluate(event("select", 0, null, "accepted"));
     assertEquals(true, first.get("correct"));
     assertEquals(true, first.get("firstResponse"));
     assertNotEquals(previous.get("questionId"), first.get("questionId"));
-    assertEquals(3, ((com.fasterxml.jackson.databind.JsonNode) first.get("inputSnapshot")).path("stage").asInt());
+    assertEquals(3, ((JsonNode) first.get("inputSnapshot")).path("stage").asInt());
   }
 
   @Test void treeRetryStartsAtReportedRoundAndLaterStagesKeepItsPrefix() throws Exception {
     var deck = json.readTree("{\"breadthFirst\":true,\"flexibleWithinLevel\":true,\"sizes\":[3,5,7]}");
-    var reported = deck.deepCopy(); ((com.fasterxml.jackson.databind.node.ObjectNode) reported).put("roundIndex", 1);
+    var reported = deck.deepCopy(); ((ObjectNode) reported).put("roundIndex", 1);
     for (boolean issued : List.of(false, true)) {
       var session = evaluator.start("tree-bfs", 1, issued ? deck : reported, issued);
       if (issued) session.checkReportedInput(reported);
       for (int node = 0; node < 5; node++) assertEquals(true, session.evaluate(event("visit", node, 1, "accepted")).get("correct"));
       var stage = event(null, null, null, null); stage.setKind("stage");
-      var third = reported.deepCopy(); ((com.fasterxml.jackson.databind.node.ObjectNode) third).put("roundIndex", 2);
+      var third = reported.deepCopy(); ((ObjectNode) third).put("roundIndex", 2);
       stage.setInputSnapshot(third); session.evaluate(stage);
       var first = session.evaluate(event("visit", 0, 2, "accepted"));
       assertEquals(true, first.get("correct"));

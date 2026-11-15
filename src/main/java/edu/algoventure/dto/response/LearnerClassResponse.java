@@ -5,10 +5,10 @@ import lombok.Value;
 
 @Value
 public class LearnerClassResponse {
-  String id;
-  String title;
-  String instructorName;
-  String joinedAt;
-  @JsonInclude(JsonInclude.Include.NON_NULL)
-  String archivedAt;
+    String id;
+    String title;
+    String instructorName;
+    String joinedAt;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    String archivedAt;
 }

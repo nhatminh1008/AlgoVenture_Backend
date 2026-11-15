@@ -2,6 +2,7 @@ package edu.algoventure.model;
 
 import java.io.Serializable;
 import java.time.LocalDate;
+
 import lombok.AllArgsConstructor;
 import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
@@ -10,6 +11,6 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @EqualsAndHashCode
 public class LearnerActivityDayId implements Serializable {
-  private String userId;
-  private LocalDate activityDate;
+    private String userId;
+    private LocalDate activityDate;
 }

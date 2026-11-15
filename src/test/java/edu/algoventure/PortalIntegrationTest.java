@@ -23,6 +23,7 @@ import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.StreamSupport;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -38,6 +39,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import org.hamcrest.Matchers;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.web.servlet.MvcResult;
 
 @Import(PersistenceFixture.class)
 @SpringBootTest
@@ -55,8 +59,8 @@ class PortalIntegrationTest {
   @Autowired TransactionTemplate transaction;
 
   @Test
-  @org.springframework.test.annotation.DirtiesContext(
-      methodMode = org.springframework.test.annotation.DirtiesContext.MethodMode.BEFORE_METHOD)
+  @DirtiesContext(
+      methodMode = DirtiesContext.MethodMode.BEFORE_METHOD)
   void swaggerDocumentsApiAndSupportsCookieCsrfLogin() throws Exception {
     mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
     mvc.perform(get("/v3/api-docs"))
@@ -71,7 +75,7 @@ class PortalIntegrationTest {
         .andExpect(jsonPath("$.components.securitySchemes.session.name").value("JSESSIONID"));
     mvc.perform(get("/swagger-ui/swagger-initializer.js"))
         .andExpect(status().isOk())
-        .andExpect(content().string(org.hamcrest.Matchers.containsString("X-XSRF-TOKEN")));
+        .andExpect(content().string(Matchers.containsString("X-XSRF-TOKEN")));
     var csrfResult = mvc.perform(get("/api/auth/csrf")).andExpect(status().isOk()).andReturn();
     var result =
         mvc.perform(
@@ -111,7 +115,7 @@ class PortalIntegrationTest {
     return (MockHttpSession) result.getRequest().getSession(false);
   }
 
-  JsonNode body(org.springframework.test.web.servlet.MvcResult result) throws Exception {
+  JsonNode body(MvcResult result) throws Exception {
     return json.readTree(result.getResponse().getContentAsString());
   }
 
@@ -201,8 +205,8 @@ class PortalIntegrationTest {
     var instructor = login("instructor");
     var topics = body(mvc.perform(get("/api/admin/curriculum").session(admin))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$[*].id").value(org.hamcrest.Matchers.contains("array", "linked", "stack", "queue", "tree", "graph")))
-        .andExpect(jsonPath("$[*].label").value(org.hamcrest.Matchers.contains("Array", "Linked List", "Stack", "Queue", "Tree", "Graph")))
+        .andExpect(jsonPath("$[*].id").value(Matchers.contains("array", "linked", "stack", "queue", "tree", "graph")))
+        .andExpect(jsonPath("$[*].label").value(Matchers.contains("Array", "Linked List", "Stack", "Queue", "Tree", "Graph")))
         .andReturn());
     Map<String, List<String>> byTopic = new LinkedHashMap<>();
     topics.forEach(topic -> {
@@ -238,7 +242,7 @@ class PortalIntegrationTest {
     mvc.perform(get("/api/admin/classes").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[?(@.id == '%s')].instructorId", classId)
-            .value(org.hamcrest.Matchers.contains(users.byEmail("instructor@algoventure.edu").id())));
+            .value(Matchers.contains(users.byEmail("instructor@algoventure.edu").id())));
     mvc.perform(put(path + "/instructor").session(admin).with(csrf()).contentType("application/json")
             .content(json.writeValueAsString(Map.of("instructorId", learnerId))))
         .andExpect(status().isNotFound());
@@ -312,7 +316,7 @@ class PortalIntegrationTest {
     mvc.perform(get("/api/admin/algorithms").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[?(@.id == 'bubble')].name")
-            .value(org.hamcrest.Matchers.contains("Bubble API")));
+            .value(Matchers.contains("Bubble API")));
     mvc.perform(get("/api/admin/features").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[?(@.id == 'leaderboard')]").isNotEmpty());
@@ -960,7 +964,7 @@ class PortalIntegrationTest {
       var rules = body(mvc.perform(get("/api/game/lesson-rules")).andExpect(status().isOk())
           .andExpect(header().string("Cache-Control", "no-store")).andReturn());
       assertTrue(rules.isArray());
-      var bubble = java.util.stream.StreamSupport.stream(rules.spliterator(), false)
+      var bubble = StreamSupport.stream(rules.spliterator(), false)
           .filter(rule -> "bubble".equals(rule.path("id").asText())).findFirst().orElseThrow();
       assertTrue(bubble.path("published").isBoolean());
       assertEquals("Publish".equals(publication), bubble.path("published").asBoolean());

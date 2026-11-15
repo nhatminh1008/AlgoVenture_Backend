@@ -33,7 +33,7 @@ public class PasswordResetController {
 
     @PostMapping({"/password-reset-otp-requests", "/password-reset-otp-resends"})
     public ResponseEntity<Accepted> requestOtp(@Valid @RequestBody PasswordResetEmailRequest body,
-            HttpServletRequest request) {
+                                               HttpServletRequest request) {
         otps.request(body.email(), request.getRemoteAddr());
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
                 .body(new Accepted("Nếu tài khoản có thể đặt lại mật khẩu, mã xác thực sẽ được gửi qua email."));
@@ -41,7 +41,7 @@ public class PasswordResetController {
 
     @PostMapping("/password-reset-otp-verifications")
     public ResponseEntity<PasswordResetOtpService.Verified> verifyOtp(@Valid @RequestBody PasswordResetOtpRequest body,
-            HttpServletRequest request) {
+                                                                      HttpServletRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(otps.verify(body.email(), body.otp(), request.getRemoteAddr()));
     }

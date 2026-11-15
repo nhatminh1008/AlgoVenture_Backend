@@ -6,13 +6,13 @@ import jakarta.persistence.Converter;
 
 @Converter(autoApply = true)
 public class AttemptStatusConverter implements AttributeConverter<AttemptStatus, String> {
-  @Override
-  public String convertToDatabaseColumn(AttemptStatus value) {
-    return value == null ? null : value.value();
-  }
+    @Override
+    public String convertToDatabaseColumn(AttemptStatus value) {
+        return value == null ? null : value.value();
+    }
 
-  @Override
-  public AttemptStatus convertToEntityAttribute(String value) {
-    return value == null ? null : AttemptStatus.fromValue(value);
-  }
+    @Override
+    public AttemptStatus convertToEntityAttribute(String value) {
+        return value == null ? null : AttemptStatus.fromValue(value);
+    }
 }

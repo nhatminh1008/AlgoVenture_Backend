@@ -1,10 +1,11 @@
 package edu.algoventure.dto.response;
 
 import lombok.Value;
+import java.util.Map;
 
 @Value
 public class SystemSettingsResponse {
     String platformName;
     boolean maintenance;
-    java.util.Map<String, String> topicNames;
+    Map<String, String> topicNames;
 }

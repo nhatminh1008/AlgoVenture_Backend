@@ -4,11 +4,11 @@ import lombok.Value;
 
 @Value
 public class AnalyticsCountsResponse {
-  long users;
-  long classrooms;
-  long assignments;
-  long quizzes;
-  long materials;
-  long enrollments;
-  long algorithms;
+    long users;
+    long classrooms;
+    long assignments;
+    long quizzes;
+    long materials;
+    long enrollments;
+    long algorithms;
 }

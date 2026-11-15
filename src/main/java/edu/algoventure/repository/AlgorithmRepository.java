@@ -2,8 +2,10 @@ package edu.algoventure.repository;
 
 import edu.algoventure.enums.AlgorithmStatus;
 import jakarta.persistence.LockModeType;
+
 import java.util.List;
 import java.util.Optional;
+
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
@@ -11,12 +13,13 @@ import edu.algoventure.model.Algorithm;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface AlgorithmRepository extends JpaRepository<Algorithm, String> {
-  Optional<Algorithm> findByIdAndStatus(String id, AlgorithmStatus status);
-  List<Algorithm> findAllByStatusNotOrderByTopicIdAscNameAsc(AlgorithmStatus status);
+    Optional<Algorithm> findByIdAndStatus(String id, AlgorithmStatus status);
 
-  @Lock(LockModeType.PESSIMISTIC_WRITE)
-  List<Algorithm> findAllByStatusNotOrderById(AlgorithmStatus status);
+    List<Algorithm> findAllByStatusNotOrderByTopicIdAscNameAsc(AlgorithmStatus status);
 
-  @Query("select algorithm from Algorithm algorithm where algorithm.status <> :retired order by algorithm.id")
-  List<Algorithm> findCurrent(AlgorithmStatus retired);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<Algorithm> findAllByStatusNotOrderById(AlgorithmStatus status);
+
+    @Query("select algorithm from Algorithm algorithm where algorithm.status <> :retired order by algorithm.id")
+    List<Algorithm> findCurrent(AlgorithmStatus retired);
 }

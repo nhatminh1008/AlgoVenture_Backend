@@ -4,6 +4,6 @@ import lombok.Value;
 
 @Value
 public class RoleCountResponse {
-  String name;
-  long value;
+    String name;
+    long value;
 }

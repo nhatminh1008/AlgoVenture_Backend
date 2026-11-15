@@ -3,6 +3,7 @@ package edu.algoventure.service.impl;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.LessonConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.core.type.TypeReference;
 import edu.algoventure.dto.request.AccountProfileFields;
 import edu.algoventure.dto.request.CreateUserRequest;
 import edu.algoventure.dto.request.UpdateAlgorithmRequest;
@@ -118,6 +119,39 @@ public class AdminServiceImpl implements AdminService {
         auditService.logAccountChange(auditActor, "user.lock", id, List.of("status"));
     }
 
+    public void unlockUser(Authentication a, String id) {
+        var user = users.byIdForUpdate(id);
+        if (UserStatus.ACTIVE.value().equals(user.status())) return;
+        if (!UserStatus.SUSPENDED.value().equals(user.status())) {
+            throw ApplicationException.validationFailed("Chỉ có thể mở khóa tài khoản đang tạm khóa.");
+        }
+        users.updateStatus(id, UserStatus.ACTIVE);
+        auditService.logAccountChange(actor(a), "user.unlock", id, List.of("status"));
+    }
+
+    public AccountResponse changeUserRole(Authentication a, String id, UserRole role) {
+        long activeAdminCount = users.lockAndCountActiveAdmins();
+        var previous = users.byIdForUpdate(id);
+        if (role.value().equals(previous.role())) return previous;
+        String auditActor = actor(a);
+        if (auditActor.equals(id)) {
+            throw ApplicationException.validationFailed("Bạn không thể tự thay đổi vai trò của mình.");
+        }
+        if (UserRole.ADMIN.value().equals(previous.role()) &&
+                UserStatus.ACTIVE.value().equals(previous.status()) && activeAdminCount <= 1) {
+            throw ApplicationException.validationFailed("Phải giữ ít nhất một Admin đang hoạt động.");
+        }
+        if (role != UserRole.INSTRUCTOR && classrooms.existsByInstructorId(id)) {
+            throw ApplicationException.validationFailed("Hãy chuyển các lớp cho giảng viên khác trước khi đổi vai trò.");
+        }
+        if (role != UserRole.LEARNER && enrollments.existsByUserId(id)) {
+            throw ApplicationException.validationFailed("Hãy gỡ đăng ký lớp trước khi đổi vai trò học viên.");
+        }
+        var updated = users.changeRole(id, role);
+        auditService.logAccountChange(auditActor, "user.role_change", id, List.of("role"));
+        return updated;
+    }
+
     public AccountResponse updateMyProfile(Authentication a, UpdateAdminProfileRequest v) {
         String id = actor(a);
         var previous = users.byIdForUpdate(id);
@@ -214,7 +248,8 @@ public class AdminServiceImpl implements AdminService {
     public SystemSettingsResponse settings() {
         var setting = settings.findById(1).orElseThrow(ResourceNotFoundException::new);
         return new SystemSettingsResponse(setting.getPlatformName(), setting.isMaintenance(), store.decode(setting.getTopicNames(),
-                new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {}));
+                new TypeReference<Map<String, String>>() {
+                }));
     }
 
 

@@ -24,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.*;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,7 +58,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     var classroom = portal.ownedAssignmentClassForWrite(assignmentId, owner);
     var assignment = assignments.findByIdAndClassId(assignmentId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
     if (assignment.getArchivedAt() != null) return;
-    assignment.archive(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC));
+        assignment.archive(OffsetDateTime.now(ZoneOffset.UTC));
     auditService.log(owner, "assignment.archive");
   }
 

@@ -13,6 +13,7 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
 import java.io.IOException;
+import java.util.Arrays;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
@@ -51,7 +52,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain security(HttpSecurity http, AccountService users, ObjectMapper json,
-            @Value("${app.auth.password-reset.enabled:false}") boolean passwordResetEnabled) throws Exception {
+                                        @Value("${app.auth.password-reset.enabled:false}") boolean passwordResetEnabled) throws Exception {
         var csrf = CookieCsrfTokenRepository.withHttpOnlyFalse();
         http.csrf(
                         c ->
@@ -64,7 +65,12 @@ public class SecurityConfig {
                             else reset.denyAll();
                             a.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health")
                                         .permitAll()
+                                        .requestMatchers(HttpMethod.GET, "/api/auth/google", "/api/auth/google/callback",
+                                                "/api/auth/google/onboarding")
+                                        .permitAll()
                                         .requestMatchers(HttpMethod.POST,
+                                                "/api/auth/google/start",
+                                                "/api/auth/google/onboarding",
                                                 "/api/auth/registrations", "/api/auth/registrations/verify",
                                                 "/api/auth/registrations/{id}/resend")
                                         .permitAll()
@@ -111,7 +117,7 @@ public class SecurityConfig {
                                 }
                                 return ("GET".equals(request.getMethod()) && "/api/auth/csrf".equals(path))
                                         || (passwordResetEnabled && "POST".equals(request.getMethod())
-                                        && java.util.Arrays.asList(PASSWORD_RESET_PATHS).contains(path));
+                                        && Arrays.asList(PASSWORD_RESET_PATHS).contains(path));
                             }
 
                             @Override

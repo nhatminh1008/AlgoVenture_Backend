@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.sql.Timestamp;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
@@ -150,10 +151,25 @@ class LegacyFlywayIntegrationTest {
       flyway(schema, "28").validate();
       inSchema(schema, () -> {
         assertEquals(before, consolidatedHistory());
-        assertEquals(26, db.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? "
+        assertEquals(28, db.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? "
             + "AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history'", Integer.class, schema));
         assertEquals(CURRENT_LESSONS, assignedLessons());
         assertEquals(5, db.queryForObject("SELECT stage FROM completion_records WHERE id='partial-5'", Integer.class));
+        return null;
+      });
+
+      flyway(schema, "33").migrate();
+      var current = flyway(schema, null);
+      assertEquals(1, current.migrate().migrationsExecuted);
+      current.validate();
+      inSchema(schema, () -> {
+        assertEquals(CURRENT_LESSONS, db.queryForList("""
+            SELECT algorithm.algorithm_id FROM assignments assignment
+            JOIN assignment_template_algorithms algorithm ON algorithm.assignment_template_id = assignment.assignment_template_id
+            WHERE assignment.id = ? ORDER BY algorithm.sort_order
+            """, String.class, ASSIGNMENT));
+        assertEquals(List.of(LEARNER), db.queryForList(
+            "SELECT user_id FROM assignment_recipients WHERE assignment_id = ?", String.class, ASSIGNMENT));
         var state = game.state(learner);
         assertEquals(List.of(1, 2, 3), state.getLinkedLevels().get("linked-list"));
         assertEquals(List.of(1, 3), state.getLinkedLevels().get("linked-traversal"));
@@ -205,7 +221,7 @@ class LegacyFlywayIntegrationTest {
     var row = progress(lessonId);
     assertEquals(highestStage, row.get("highest_stage"));
     assertEquals(status, row.get("status"));
-    var timestamp = completedAt == null ? null : java.sql.Timestamp.from(completedAt.toInstant());
+    var timestamp = completedAt == null ? null : Timestamp.from(completedAt.toInstant());
     assertEquals(timestamp, row.get("first_completed_at"));
     assertEquals(timestamp, row.get("last_completed_at"));
   }

@@ -7,6 +7,7 @@ import jakarta.mail.internet.InternetAddress;
 import java.net.URI;
 import java.util.Set;
 import java.util.UUID;
+import java.util.Locale;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -153,7 +154,7 @@ public class PasswordResetMail {
         if (url != null && url.getHost() != null && url.getUserInfo() == null
                 && url.getRawQuery() == null && url.getRawFragment() == null
                 && ("https".equalsIgnoreCase(url.getScheme()) || "http".equalsIgnoreCase(url.getScheme())
-                && Set.of("localhost", "127.0.0.1", "[::1]").contains(url.getHost().toLowerCase(java.util.Locale.ROOT)))) {
+                && Set.of("localhost", "127.0.0.1", "[::1]").contains(url.getHost().toLowerCase(Locale.ROOT)))) {
             return;
         }
         throw new IllegalArgumentException(property + " must be an HTTPS URL or a local HTTP URL without a query or fragment.");

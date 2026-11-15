@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.HashMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -126,7 +127,7 @@ class LocalDevelopmentBootstrapTest {
     createCheckout();
     var environment = environment();
     var defaults = (OriginTrackedMapPropertySource) environment.getPropertySources().get("repoDefaults");
-    var edited = new java.util.HashMap<String, Object>(defaults.getSource());
+    var edited = new HashMap<String, Object>(defaults.getSource());
     edited.put(setting, OriginTrackedValue.of("custom-setting", new TextResourceOrigin(
         new ClassPathResource("application.properties"), new TextResourceOrigin.Location(0, 0))));
     environment.getPropertySources().replace("repoDefaults", new OriginTrackedMapPropertySource("repoDefaults", edited));

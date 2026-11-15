@@ -40,6 +40,7 @@ import edu.algoventure.service.SortChallengeService;
 import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
+
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -48,6 +49,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -136,7 +138,8 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
       completion.add(lessonId, stage, completedAt);
     }
     boolean finished = completion.isComplete(lessonId);
-    if (linked) progress.recordAcceptedLinkedAttempt(userId, lessonId, completion.linkedProgress(lessonId), completedAt);
+        if (linked)
+            progress.recordAcceptedLinkedAttempt(userId, lessonId, completion.linkedProgress(lessonId), completedAt);
     else progress.recordAcceptedAttempt(userId, lessonId, stage, finished, completedAt);
     return completedAt;
   }

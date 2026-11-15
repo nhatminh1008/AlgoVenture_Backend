@@ -14,6 +14,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +28,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import edu.algoventure.security.RegistrationProofs;
+import org.springframework.mock.web.MockHttpSession;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -78,7 +82,7 @@ class EmailRegistrationIntegrationTest {
         assertNotEquals(PASSWORD, jdbc.queryForObject("SELECT password_hash FROM app_users WHERE email=?", String.class, email));
         verify(challenge.id(), "otp", proof.otp()).andExpect(status().isBadRequest());
         verify(challenge.id(), "token", proof.token()).andExpect(status().isBadRequest());
-        var portalSession = (org.springframework.mock.web.MockHttpSession) postJson("/api/auth/login",
+        var portalSession = (MockHttpSession) postJson("/api/auth/login",
                 Map.of("email", email, "password", PASSWORD)).andExpect(status().isOk()).andReturn().getRequest().getSession(false);
         mvc.perform(get("/api/admin/users").session(portalSession)).andExpect(status().isForbidden());
         mvc.perform(get("/api/instructor/classes").session(portalSession)).andExpect(status().isForbidden());
@@ -141,7 +145,7 @@ class EmailRegistrationIntegrationTest {
         for (int i = 0; i < 5; i++) postJson(PATH, Map.of("email", email)).andExpect(status().isTooManyRequests());
         assertEquals(5, jdbc.queryForObject(
                 "SELECT attempts FROM email_registration_rate_limits WHERE bucket_key=? ORDER BY window_start DESC LIMIT 1",
-                Integer.class, "send-email:" + edu.algoventure.security.RegistrationProofs.hash(email)));
+                Integer.class, "send-email:" + RegistrationProofs.hash(email)));
         mvc.perform(post("/api/game/auth/register").contentType("application/json")
                         .content(json.writeValueAsString(Map.of("email", email, "fullName", "QA", "password", PASSWORD))))
                 .andExpect(status().isForbidden());
@@ -156,8 +160,8 @@ class EmailRegistrationIntegrationTest {
         try (var executor = Executors.newFixedThreadPool(2)) {
             var otp = executor.submit(() -> verify(challenge.id(), "otp", proof.otp()).andReturn().getResponse().getStatus());
             var link = executor.submit(() -> verify(challenge.id(), "token", proof.token()).andReturn().getResponse().getStatus());
-            assertEquals(java.util.List.of(201, 400),
-                    java.util.stream.Stream.of(otp.get(12, TimeUnit.SECONDS), link.get(12, TimeUnit.SECONDS)).sorted().toList());
+            assertEquals(List.of(201, 400),
+                    Stream.of(otp.get(12, TimeUnit.SECONDS), link.get(12, TimeUnit.SECONDS)).sorted().toList());
         }
         assertEquals(1, accountCount(email));
     }

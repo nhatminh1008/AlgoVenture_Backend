@@ -36,9 +36,9 @@ public class PasswordResetOtpService {
     private final OtpProofs proofs;
 
     public PasswordResetOtpService(AccountRepository accounts, PasswordResetOtpRepository codes,
-            PasswordResetTokenRepository tokens, PasswordResetRateLimiter rateLimiter, PasswordResetMail mail,
-            ApplicationEventPublisher events,
-            @Value("${app.auth.password-reset.otp-secret:}") String encodedKey) {
+                                   PasswordResetTokenRepository tokens, PasswordResetRateLimiter rateLimiter, PasswordResetMail mail,
+                                   ApplicationEventPublisher events,
+                                   @Value("${app.auth.password-reset.otp-secret:}") String encodedKey) {
         this.accounts = accounts;
         this.codes = codes;
         this.tokens = tokens;
@@ -50,8 +50,10 @@ public class PasswordResetOtpService {
 
     @Transactional
     public void request(String email, String source) {
+        if (!proofs.enabled() || !mail.enabled()) {
+            throw ApplicationException.serviceUnavailable("Dịch vụ gửi mã đặt lại mật khẩu chưa sẵn sàng. Vui lòng thử lại sau.");
+        }
         rateLimiter.check("reset-send-ip", source, SEND_LIMIT_PER_SOURCE);
-        if (!proofs.enabled() || !mail.enabled()) return;
 
         var account = lockEligibleAccount(email);
         if (account == null) return;

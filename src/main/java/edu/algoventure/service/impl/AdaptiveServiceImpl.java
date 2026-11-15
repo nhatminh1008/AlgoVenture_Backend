@@ -26,8 +26,10 @@ import edu.algoventure.service.AdaptiveService;
 import edu.algoventure.service.GameFeatures;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.PracticeCatalogService;
+
 import java.time.Instant;
 import java.util.*;
+
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -55,7 +57,9 @@ public class AdaptiveServiceImpl implements AdaptiveService {
   private final AdaptiveRecommendationRepository recommendations;
   private final TransactionTemplate transaction;
 
-  public String owner(Authentication auth) { return users.byEmail(auth.getName()).id(); }
+    public String owner(Authentication auth) {
+        return users.byEmail(auth.getName()).id();
+    }
 
   private Algorithm eligibleLesson(String uid, UUID assignmentId, String lessonId) {
     if (!s.catalog().isCurrent(lessonId)) throw new ResourceNotFoundException();
@@ -158,7 +162,9 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     return transaction.execute(status -> saveRecommendation(uid, clientRequestId, context, id, response, lessonId));
   }
 
-  /** Phase 1 data carrier — immutable snapshot of everything needed before the HTTP call. */
+    /**
+     * Phase 1 data carrier — immutable snapshot of everything needed before the HTTP call.
+     */
   @Getter
   @AllArgsConstructor
   private static class RecommendContext {
@@ -216,8 +222,10 @@ public class AdaptiveServiceImpl implements AdaptiveService {
       if (!Boolean.TRUE.equals(e.get("firstResponse"))) continue;
       var before = (Map<?, ?>) e.get("before");
       var items = ((List<?>) before.get("items")).stream()
-          .map(o -> { var item = (Map<?, ?>) o;
-            return new BubbleTrace.Item(((Number) item.get("id")).intValue(), ((Number) item.get("value")).intValue()); })
+                    .map(o -> {
+                        var item = (Map<?, ?>) o;
+                        return new BubbleTrace.Item(((Number) item.get("id")).intValue(), ((Number) item.get("value")).intValue());
+                    })
           .toList();
       var snapshot = new BubbleTrace.Snapshot(items,
           ((Number) before.get("pair")).intValue(),
@@ -278,7 +286,15 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     return List.copyOf(states.values());
   }
 
-  private static String normalizedLesson(String lessonId) { return lessonId == null ? "bubble" : lessonId; }
-  private static String encoding(String lessonId) { return "bubble".equals(lessonId) ? "bubble-board-v1" : "game-state-v1"; }
-  private static String target(String lessonId) { return "bubble".equals(lessonId) ? "first_swap_opportunity" : "next_action"; }
+    private static String normalizedLesson(String lessonId) {
+        return lessonId == null ? "bubble" : lessonId;
+    }
+
+    private static String encoding(String lessonId) {
+        return "bubble".equals(lessonId) ? "bubble-board-v1" : "game-state-v1";
+    }
+
+    private static String target(String lessonId) {
+        return "bubble".equals(lessonId) ? "first_swap_opportunity" : "next_action";
+    }
 }

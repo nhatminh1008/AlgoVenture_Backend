@@ -15,10 +15,12 @@ import edu.algoventure.repository.AcceptedAttemptRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.PortalService;
+
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.stream.Stream;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

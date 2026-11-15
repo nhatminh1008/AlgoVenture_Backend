@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import com.fasterxml.jackson.databind.*;
 import java.util.*;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -147,7 +148,7 @@ class LearnerIntegrationTest {
 
     var state = getJson("/api/game/me/state", student);
     var rules = state.path("lessonRules");
-    var rule = java.util.stream.StreamSupport.stream(rules.spliterator(), false)
+    var rule = StreamSupport.stream(rules.spliterator(), false)
         .filter(value -> value.path("id").asText().equals("matrix-dfs")).findFirst().orElseThrow();
     assertEquals(json.valueToTree(ids.subList(0, 4)), rule.path("prerequisites"));
 
@@ -163,7 +164,7 @@ class LearnerIntegrationTest {
     completed.forEach(item -> completedIds.add(item.asText()));
     assertEquals(Set.copyOf(ids), completedIds);
     var instructor = getJson("/api/instructor/state", teacher);
-    var row = java.util.stream.StreamSupport.stream(instructor.path("students").spliterator(), false)
+    var row = StreamSupport.stream(instructor.path("students").spliterator(), false)
         .filter(item -> item.path("email").asText().equals(learnerEmail)).findFirst().orElseThrow();
     assertEquals(5, row.path("completedLessons").asInt());
     assertEquals(5, row.path("assignedLessons").asInt());
@@ -183,7 +184,8 @@ class LearnerIntegrationTest {
     assertEquals(cid,getJson("/api/learner/classes",student).get(0).path("id").asText());
     assertTrue(getJson("/api/learner/classes",outsider).isEmpty());
     // Game profile fields are initialized lazily on first game API access (not at login).
-    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM app_users WHERE game_id IS NOT NULL",Integer.class));
+    assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM app_users WHERE game_id IS NOT NULL AND email IN (?, ?)",
+        Integer.class, "classroom-student@example.test", "classroom-outsider@example.test"));
     mvc.perform(get("/api/learner/classes").header("Authorization","Bearer expired")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",outsider)).andExpect(status().isNotFound());
     var q=Map.of("id","q1","prompt","Pick A","options",List.of(Map.of("id","a","text","A"),Map.of("id","b","text","B")),"correctOptionId","a","explanation","A is correct","points",3);
@@ -202,7 +204,9 @@ class LearnerIntegrationTest {
     mvc.perform(get("/api/learner/assignments/"+qid).header("Authorization",student)).andExpect(status().isNotFound());
     postJson("/api/learner/classes/join",student,Map.of("code",classroom.path("inviteCode").asText()));
     assertEquals(1,getJson("/api/learner/assignments/"+qid+"/attempts",student).size());
-    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NULL AND award_recorded",Integer.class));
-    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded",Integer.class));
+    assertEquals(0, fixtures.scalar("""
+        SELECT COUNT(*) FROM completion_records result JOIN app_users learner ON learner.id = result.user_id
+        WHERE learner.email = ? AND result.award_recorded
+        """, Integer.class, "classroom-student@example.test"));
   }
 }

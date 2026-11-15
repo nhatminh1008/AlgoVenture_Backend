@@ -1,13 +1,19 @@
 package edu.algoventure.repository;
+
 import jakarta.persistence.LockModeType;
+
 import java.time.OffsetDateTime;
+
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import edu.algoventure.model.Classroom;
+
 import java.util.List;
 import java.util.Optional;
+
 import org.springframework.data.jpa.repository.JpaRepository;
-public interface ClassroomRepository extends JpaRepository<Classroom,String> {
+
+public interface ClassroomRepository extends JpaRepository<Classroom, String> {
   @Lock(LockModeType.PESSIMISTIC_READ)
   Optional<Classroom> findByInviteCode(String inviteCode);
 
@@ -52,9 +58,11 @@ public interface ClassroomRepository extends JpaRepository<Classroom,String> {
   Optional<Classroom> lockForQuiz(String quizId, String userId);
 
   Optional<Classroom> findByIdAndInstructorId(String id, String instructorId);
+
   List<Classroom> findAllByInstructorIdOrderByCreatedAt(String instructorId);
 
   boolean existsByInstructorId(String instructorId);
+
   List<Classroom> findAllByOrderByCreatedAtDesc();
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -72,9 +80,13 @@ public interface ClassroomRepository extends JpaRepository<Classroom,String> {
 
   interface LearnerClass {
     String getId();
+
     String getTitle();
+
     String getInstructorName();
+
     OffsetDateTime getCreatedAt();
+
     OffsetDateTime getArchivedAt();
   }
 }

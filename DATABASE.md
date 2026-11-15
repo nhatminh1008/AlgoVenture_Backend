@@ -1,14 +1,15 @@
-# Database hiện hành — Flyway V32
+# Database hiện hành — Flyway V34
 
-Tài liệu mô tả schema sau khi áp dụng đến [V32__assignment_templates_and_recipients.sql](src/main/resources/db/migration/V32__assignment_templates_and_recipients.sql). Schema có **28 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway.
+Schema có **29 bảng nghiệp vụ và 1 bảng hạ tầng Flyway**. V28 hợp nhất dữ liệu game, V29 thêm giới hạn thời gian cho từng đề, V30 và V31 cập nhật chủ đề lớp học, V32 thêm liên kết Google, V33 thêm tên đăng nhập và phiên hoàn thiện tài khoản, V34 thêm đề dùng chung và danh sách người nhận. Dùng lịch sử Flyway để kiểm tra phiên bản của database đang triển khai.
 
 Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentTemplateAlgorithmId` là kiểu khóa Java. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học.
 
-## 28 bảng nghiệp vụ
+## 29 bảng nghiệp vụ
 
 | Nhóm | Bảng | Dữ liệu |
 | --- | --- | --- |
 | Tài khoản | `app_users` | Tài khoản, vai trò, trạng thái, thông tin cá nhân và hồ sơ game tùy chọn |
+| Tài khoản | `google_onboarding_grants` | Phiên hoàn thiện tài khoản Google, lưu hash token và thời hạn |
 | Tài khoản | `password_reset_tokens` | Hash token đặt lại mật khẩu, thời hạn và trạng thái sử dụng |
 | Xác thực | `email_registrations` | Email chờ xác thực, MAC của OTP, hash link, thời hạn và số lần thử sai |
 | Xác thực | `email_registration_rate_limits` | Bộ đếm yêu cầu đăng ký theo cửa sổ thời gian và khóa giới hạn |
@@ -56,6 +57,10 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 
 `app_users.id` là ID chuỗi UUID của tài khoản và là `userId` trong API đăng nhập. `game_id` là mã số game `BIGINT` duy nhất, không thay cho ID tài khoản. Các cột `game_id`, `display_name`, `avatar`, `avatar_image` cùng chưa được khởi tạo khi tài khoản chưa có hồ sơ game; đăng ký/đăng nhập không tự cấp mã game. Lần truy cập game đầu tiên khởi tạo hồ sơ dưới khóa tài khoản. Không có giá trị mặc định `nextval` trên cột `game_id`.
 
+`app_users.google_subject` có thể rỗng và có ràng buộc duy nhất. Backend điền mã Google subject khi đăng nhập Google lần đầu và xóa liên kết khi email AlgoVenture thay đổi.
+
+`app_users.username` có thể rỗng và có ràng buộc duy nhất. Username lưu chữ thường. Phiên hoàn thiện tài khoản Google chỉ cấp thông tin tạo Learner cho email đã xác thực.
+
 Tên tài khoản `name` và tên game `display_name` giữ ý nghĩa độc lập. Ảnh `avatar_image` không được ánh xạ vào entity `Account`; truy vấn profile lấy ảnh một cách tường minh. Đăng nhập và danh sách tài khoản vì thế không tải chuỗi ảnh. Leaderboard chỉ xét learner đang hoạt động và đã có `game_id`.
 
 Portal dùng cookie phiên và CSRF. Game/Learner dùng JWT; logout xóa token ở client, không ghi bảng phiên. Backend kiểm tra trạng thái tài khoản và `auth_version`. Đổi mật khẩu hoặc thay đổi tài khoản theo quy tắc thu hồi sẽ làm token cũ mất hiệu lực.
@@ -96,7 +101,7 @@ Với database đã chạy `V24__consolidate_game_persistence.sql` cũ, backend 
 
 V30 cập nhật `algorithms.topic_id` sang `array`, `linked`, `stack`, `queue`, `tree` hoặc `graph` theo ID bài. V31 xóa `topic_id` và `topic_ids` khỏi `classrooms`. Danh mục bộ thử thách nhóm các bài theo `algorithms.topic_id`.
 
-V32 chuyển nội dung từ `assignment_lessons` sang đề gốc và tạo danh sách người nhận bài cũ từ thành viên lớp tại thời điểm migration. Lượt nộp bài giao mới cập nhật kết quả và biên nhận của chính lần giao. Tiến độ, điểm xếp hạng và ngày hoạt động của bản đồ được cập nhật từ lượt chơi bản đồ.
+V34 chuyển nội dung từ `assignment_lessons` sang đề gốc và tạo danh sách người nhận bài cũ từ thành viên lớp tại thời điểm migration. Lượt nộp bài giao mới cập nhật kết quả và biên nhận của chính lần giao. Tiến độ, điểm xếp hạng và ngày hoạt động của bản đồ được cập nhật từ lượt chơi bản đồ.
 
 V29 thêm giới hạn thời gian đã cấp vào `game_challenges`. V29.1 giữ nội dung của migration chủ đề lớp từng mang số V29 ở bản local. Khi checksum và tên script cũ khớp, backend cập nhật bản ghi lịch sử đó sang V29.1 và áp dụng V29 giới hạn thời gian còn thiếu.
 

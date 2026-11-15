@@ -4,6 +4,6 @@ import lombok.Value;
 
 @Value
 public class CsrfTokenResponse {
-  String token;
-  String headerName;
+    String token;
+    String headerName;
 }

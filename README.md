@@ -134,13 +134,15 @@ Luồng xử lý đi từ Controller qua Service và Spring Data JPA đến Post
 
 Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặc `AccountStatusException`. `GlobalExceptionHandler` chuyển lỗi nghiệp vụ thành HTTP status và `ApiErrorResponse` tại biên REST. Game xác thực bằng JWT và khởi tạo các trường hồ sơ game trong `app_users` ở lần gọi API game đầu tiên.
 
-## Database V31
+## Database V34
 
-Schema hiện hành của mã nguồn có **26 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê đầy đủ các bảng, ánh xạ dữ liệu trước/sau V28 và điều kiện truy vấn để giữ đúng phạm vi hoàn thành.
+Schema hiện hành của mã nguồn có **29 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê các bảng và cách đối chiếu migration.
 
 V30 chuẩn hóa `algorithms.topic_id` theo sáu chủ đề trên bản đồ Unity. `curriculum.json` cung cấp cùng danh mục cho database mới. V31 xóa `classrooms.topic_id` và `classrooms.topic_ids`. Instructor chọn chủ đề và các bài cần giao khi tạo bộ thử thách. Danh sách bài được lưu trong `assignment_lessons` và trả qua `lessonIds`.
 
 V28 gộp hồ sơ game vào `app_users`, đề Bubble vào `game_challenges`, biên nhận/lịch sử thực hành vào `accepted_attempts`, và kết quả hoàn thành vào `completion_records`. `assignment_lessons` trở thành nguồn duy nhất của danh sách/cấu hình bài giao; API `lessonIds`/`lessonConfigs` giữ nguyên. Log của cả 34 bài vẫn ở `learning_attempts` và `learning_interactions`; phản hồi AI ở `adaptive_recommendations`. Các migration xác thực giữ nguyên: V24 tạo `email_registrations` và `email_registration_rate_limits`, V25 tạo `password_reset_otps` và thêm `password_reset_tokens.otp_grant`, V27 tạo `password_reset_rate_limits`.
+
+V29 lưu giới hạn thời gian của từng đề game. V32 thêm liên kết Google. V33 thêm tên đăng nhập và bảng phiên hoàn thiện tài khoản Google. V34 thêm đề dùng chung, danh sách người nhận và tiến độ theo từng lần giao.
 
 Tên tài khoản và tên game vẫn tách riêng; ID game, ảnh, lịch sử và các thời điểm gốc được giữ. Auth/danh sách tài khoản không tải ảnh avatar. Những bảng tương thích cũ chỉ được bỏ sau khi V28 kiểm tra dữ liệu tương đương hoặc rỗng. Sao lưu và chạy thử trên database phục hồi riêng trước khi nâng database đang sử dụng. Dùng backend và frontend cùng bản khi thử lớp nhiều chủ đề.
 
@@ -174,11 +176,26 @@ Bootstrap tự động và các script PowerShell là tiện ích phát triển 
 
 Portal gửi `POST /api/auth/change-password` cùng cookie phiên và CSRF. Unity gửi `POST /api/game/auth/change-password` cùng JWT. Cả hai nhận `currentPassword` và `newPassword`. Khi đổi thành công, API trả `204` và các phiên cũ hết hiệu lực.
 
+## Đăng nhập bằng Google
+
+Tạo OAuth clients trong [Google Cloud](https://console.cloud.google.com/auth/clients). Mỗi ứng dụng chỉ cần các scope OpenID Connect `openid email`. Nếu ứng dụng đang ở chế độ Testing, thêm tài khoản Google dùng để thử vào danh sách Test users.
+
+- **Portal** dùng client **Web application**. Đăng ký Authorized redirect URI `http://127.0.0.1:5174/api/auth/google/callback` cho local. Đặt `GOOGLE_PORTAL_CLIENT_ID`, `GOOGLE_PORTAL_CLIENT_SECRET` và `GOOGLE_PORTAL_REDIRECT_URI`. Khi triển khai, dùng cùng origin HTTPS với Portal và chuyển tiếp `/api` tới backend.
+- **Unity desktop** dùng client **Desktop app** với loopback trên cổng do Unity chọn. Đặt `GOOGLE_DESKTOP_CLIENT_ID` và `GOOGLE_DESKTOP_CLIENT_SECRET` ở backend. Unity mở trình duyệt mặc định và nhận callback qua `127.0.0.1`.
+
+Sau khi cấu hình, khởi động lại backend. Giữ Client Secret trong biến môi trường hoặc file local đã được Git bỏ qua. Nút **Đăng nhập bằng Google** xuất hiện sau khi client tương ứng được cấu hình.
+
+Google ghép với tài khoản AlgoVenture đang hoạt động qua email đã được Google xác minh và quản lý, như Gmail hoặc Google Workspace. Backend lưu Google subject và dùng lại ID tài khoản, quyền và tiến độ. Portal dành cho Admin và Instructor.
+
+Nếu email Google chưa có tài khoản, Portal và Unity desktop yêu cầu đặt tên đăng nhập, mật khẩu và họ tên. Ngày sinh, điện thoại và địa chỉ là tùy chọn. Sau khi lưu, tài khoản có vai trò Learner và có thể vào Unity. Phiên hoàn thiện hồ sơ hết hạn sau 10 phút.
+
+Người dùng có thể nhập email hoặc tên đăng nhập cùng mật khẩu. Tài khoản hiện có đặt tên đăng nhập trong hồ sơ. Luồng đăng ký Learner qua OTP hỗ trợ nhập tên đăng nhập tùy chọn.
+
 ## Quên mật khẩu qua SMTP
 
-Luồng khôi phục mật khẩu đang tắt mặc định và không xuất hiện trên màn hình đăng nhập. Bộ kiểm thử SMTP bật riêng `app.auth.password-reset.enabled=true` trong môi trường test.
+Portal và Unity mở luồng **Quên mật khẩu** từ màn hình đăng nhập. Để bật API khôi phục, đặt `PASSWORD_RESET_ENABLED=true` (hoặc `app.auth.password-reset.enabled=true`) và cấu hình SMTP cùng `PASSWORD_RESET_OTP_SECRET`.
 
-Đặt `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` và `PUBLIC_WEB_URL` trong môi trường của backend. `PUBLIC_WEB_URL` là URL HTTPS của Web Game, ví dụ `https://game.example.com/`. HTTP chỉ được chấp nhận với địa chỉ loopback để phát triển. Web Game cần truy cập `/api` qua proxy cùng origin để cookie CSRF được gửi cùng yêu cầu. SMTP mặc định dùng xác thực và STARTTLS bắt buộc trên cổng 587. Khi `SMTP_HOST` trống, backend vẫn khởi động và yêu cầu đặt lại trả thông báo chung.
+Đặt `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` và `PUBLIC_WEB_URL` trong môi trường của backend. `PUBLIC_WEB_URL` là URL HTTPS của Web Game, ví dụ `https://game.example.com/`. HTTP chỉ được chấp nhận với địa chỉ loopback để phát triển. Web Game cần truy cập `/api` qua proxy cùng origin để cookie CSRF được gửi cùng yêu cầu. SMTP mặc định dùng xác thực và STARTTLS bắt buộc trên cổng 587. Khi không có SMTP, backend vẫn khởi động và form OTP báo dịch vụ gửi mã chưa sẵn sàng.
 
 - `GET /api/auth/csrf` trả tên header và token CSRF. Gửi header đó và cookie CSRF khi gọi hai API POST.
 - `POST /api/auth/password-reset-requests` nhận `{"email":"user@example.com"}` và trả `202` với cùng thông báo cho mọi email hợp lệ.

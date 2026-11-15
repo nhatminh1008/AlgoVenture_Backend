@@ -7,7 +7,9 @@ import com.fasterxml.jackson.annotation.JsonValue;
  * Stable numeric role contract used by persistence; API responses keep readable names.
  */
 public enum UserRole {
-    ADMIN(0, "admin"), INSTRUCTOR(1, "instructor"), LEARNER(2, "learner");
+    ADMIN(0, "admin"),
+    INSTRUCTOR(1, "instructor"),
+    LEARNER(2, "learner");
 
     private final int code;
     private final String value;

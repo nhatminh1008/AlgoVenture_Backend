@@ -10,7 +10,9 @@ import edu.algoventure.dto.request.UploadGameplayAttemptRequest;
 
 import edu.algoventure.service.LearningLogService;
 import jakarta.validation.Valid;
+
 import java.util.UUID;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -25,27 +27,27 @@ public class LearningLogController {
 
     @PutMapping(value = "/{attemptId}", params = "!format")
     public ResponseEntity<LearningUploadResponse> uploadBubbleAttempt(Authentication authentication,
-                                                  @PathVariable UUID attemptId,
-                                                  @Valid @RequestBody UploadBubbleAttemptRequest uploadRequest) {
+                                                                      @PathVariable UUID attemptId,
+                                                                      @Valid @RequestBody UploadBubbleAttemptRequest uploadRequest) {
         return ResponseEntity.ok(learningLogService.upload(authentication, attemptId, uploadRequest));
     }
 
     @PutMapping(value = "/{attemptId}", params = "format=gameplay-v1")
     public ResponseEntity<LearningUploadResponse> uploadGameplayAttempt(Authentication authentication,
-                                                    @PathVariable UUID attemptId,
-                                                    @Valid @RequestBody UploadGameplayAttemptRequest uploadRequest) {
+                                                                        @PathVariable UUID attemptId,
+                                                                        @Valid @RequestBody UploadGameplayAttemptRequest uploadRequest) {
         return ResponseEntity.ok(learningLogService.uploadGameplay(authentication, attemptId, uploadRequest));
     }
 
     @GetMapping("/{attemptId}")
     public ResponseEntity<LearningAttemptResponse> getAttempt(Authentication authentication,
-                                        @PathVariable UUID attemptId) {
+                                                              @PathVariable UUID attemptId) {
         return ResponseEntity.ok(learningLogService.get(authentication, attemptId));
     }
 
     @GetMapping("/{attemptId}/observations")
     public ResponseEntity<LearningObservationsResponse> getObservations(Authentication authentication,
-                                             @PathVariable UUID attemptId) {
+                                                                        @PathVariable UUID attemptId) {
         return ResponseEntity.ok(learningLogService.observations(authentication, attemptId));
     }
 }

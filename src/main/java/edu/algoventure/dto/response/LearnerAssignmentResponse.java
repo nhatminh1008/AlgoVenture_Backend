@@ -1,8 +1,10 @@
 package edu.algoventure.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.List;
 import java.util.Map;
+
 import lombok.Value;
 
 @Value

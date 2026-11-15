@@ -20,5 +20,6 @@ public interface AssignmentService {
   AssignmentTemplateResponse duplicateTemplate(String instructorId, String assignmentTemplateId);
   AssignmentResponse deliver(String instructorId, String classroomId, DeliverAssignmentRequest request);
   void close(String owner, String assignmentId);
+
   void archive(String owner, String assignmentId);
 }

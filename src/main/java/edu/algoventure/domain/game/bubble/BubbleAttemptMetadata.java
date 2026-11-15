@@ -6,9 +6,11 @@ import edu.algoventure.enums.GameDifficulty;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.algoventure.dto.request.UploadBubbleAttemptRequest;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;

@@ -4,6 +4,6 @@ import lombok.Value;
 
 @Value
 public class KnowledgeComponentResponse {
-  String id;
-  String description;
+    String id;
+    String description;
 }

@@ -7,7 +7,9 @@ import edu.algoventure.dto.request.RecommendPracticeRequest;
 
 import edu.algoventure.service.AdaptiveService;
 import jakarta.validation.Valid;
+
 import java.util.UUID;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -22,14 +24,14 @@ public class AdaptiveController {
 
     @GetMapping("/exercises")
     public ResponseEntity<PracticeExercisesResponse> getEligibleExercises(Authentication authentication,
-                                                   @RequestParam(required = false) UUID assignmentId,
-                                                   @RequestParam(defaultValue = "bubble") String lessonId) {
+                                                                          @RequestParam(required = false) UUID assignmentId,
+                                                                          @RequestParam(defaultValue = "bubble") String lessonId) {
         return ResponseEntity.ok(adaptiveService.exercises(authentication, assignmentId, lessonId));
     }
 
     @PostMapping("/recommendations")
     public ResponseEntity<PracticeRecommendationResponse> getRecommendation(Authentication authentication,
-                                                @Valid @RequestBody RecommendPracticeRequest recommendRequest) {
+                                                                            @Valid @RequestBody RecommendPracticeRequest recommendRequest) {
         return ResponseEntity.ok(adaptiveService.recommend(authentication, recommendRequest));
     }
 }

@@ -3,6 +3,7 @@ package edu.algoventure.controller;
 import edu.algoventure.dto.response.LearnerClassResponse;
 import edu.algoventure.dto.response.LearnerAssignmentResponse;
 import edu.algoventure.dto.response.QuizSubmissionResponse;
+
 import java.util.List;
 
 import edu.algoventure.dto.request.JoinClassRequest;
@@ -30,7 +31,7 @@ public class LearnerController {
 
     @PostMapping("/classes/join")
     public ResponseEntity<LearnerClassResponse> joinClass(Authentication authentication,
-                                       @Valid @RequestBody JoinClassRequest joinRequest) {
+                                                          @Valid @RequestBody JoinClassRequest joinRequest) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(learnerService.join(authentication, joinRequest));
     }
@@ -44,27 +45,27 @@ public class LearnerController {
 
     @GetMapping("/classes/{classId}/assignments")
     public ResponseEntity<List<LearnerAssignmentResponse>> getClassAssignments(Authentication authentication,
-                                                  @PathVariable String classId) {
+                                                                               @PathVariable String classId) {
         return ResponseEntity.ok(learnerService.assignments(authentication, classId));
     }
 
     @GetMapping("/assignments/{assignmentId}")
     public ResponseEntity<LearnerAssignmentResponse> getAssignment(Authentication authentication,
-                                           @PathVariable String assignmentId) {
+                                                                   @PathVariable String assignmentId) {
         return ResponseEntity.ok(learnerService.assignment(authentication, assignmentId));
     }
 
     @PostMapping("/assignments/{assignmentId}/attempts")
     public ResponseEntity<QuizSubmissionResponse> submitQuiz(Authentication authentication,
-                                        @PathVariable String assignmentId,
-                                        @Valid @RequestBody SubmitQuizRequest submitRequest) {
+                                                             @PathVariable String assignmentId,
+                                                             @Valid @RequestBody SubmitQuizRequest submitRequest) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(learnerService.submit(authentication, assignmentId, submitRequest));
     }
 
     @GetMapping("/assignments/{assignmentId}/attempts")
     public ResponseEntity<List<QuizSubmissionResponse>> getAttempts(Authentication authentication,
-                                         @PathVariable String assignmentId) {
+                                                                    @PathVariable String assignmentId) {
         return ResponseEntity.ok(learnerService.attempts(authentication, assignmentId));
     }
 }

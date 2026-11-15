@@ -25,6 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 @Import(PersistenceFixture.class)
 @SpringBootTest
@@ -38,7 +39,7 @@ class ClassroomArchiveIntegrationTest {
   @Autowired DataSource dataSource;
 
   @Test
-  @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
   void migrationKeepsPopulatedClassAndGradedHistory() {
     String schema = "archive_" + UUID.randomUUID().toString().replace("-", "");
     var database = new JdbcTemplate(dataSource);

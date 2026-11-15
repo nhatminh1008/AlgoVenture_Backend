@@ -8,8 +8,10 @@ import edu.algoventure.service.AuditService;
 import edu.algoventure.exception.ApplicationException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.transaction.annotation.Transactional;
+
 import java.util.ArrayList;
 import java.util.Objects;
+
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.CsrfTokenResponse;
 import edu.algoventure.dto.response.HealthResponse;
@@ -19,12 +21,7 @@ import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.AuthorityUtils;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
-import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Service;
 
@@ -50,16 +47,8 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public AccountResponse login(
             LoginRequest body, HttpServletRequest request, HttpServletResponse response) {
-        var account = users.authenticate(body.getEmail(), body.getPassword());
-        if (request.getSession(false) != null) request.changeSessionId();
-        var context = SecurityContextHolder.createEmptyContext();
-        var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                account.email(), null, AuthorityUtils.createAuthorityList(UserRole.fromValue(account.role()).authority()));
-        authentication.setDetails(new PortalSession(account.id(), account.getAuthVersion()));
-        context.setAuthentication(authentication);
-        SecurityContextHolder.setContext(context);
-        new HttpSessionSecurityContextRepository().saveContext(context, request, response);
-        CookieCsrfTokenRepository.withHttpOnlyFalse().saveToken(null, request, response);
+        var account = users.authenticate(body.identifier(), body.getPassword());
+        PortalSession.establish(account, request, response);
         return account;
     }
 
@@ -79,6 +68,10 @@ public class AuthServiceImpl implements AuthService {
         var after = users.updatePersonal(before.id(), form.getEmail(), form.getName(), form.getDateOfBirth(),
                 form.getPhone(), form.getAddress());
         var changed = new ArrayList<String>();
+        if (form.getUsername() != null && !form.getUsername().equalsIgnoreCase(before.getUsername())) {
+            after = users.changeUsername(before.id(), form.getUsername());
+            changed.add("username");
+        }
         if (!Objects.equals(before.email(), after.email())) changed.add("email");
         if (!Objects.equals(before.name(), after.name())) changed.add("name");
         if (!Objects.equals(before.getDateOfBirth(), after.getDateOfBirth())) changed.add("dateOfBirth");
@@ -98,7 +91,8 @@ public class AuthServiceImpl implements AuthService {
             }
             after.setDisplayName(displayName);
         }
-        if (!changed.isEmpty()) audit.logAccountChange(before.id(), before.role() + ".profile.update", before.id(), changed);
+        if (!changed.isEmpty())
+            audit.logAccountChange(before.id(), before.role() + ".profile.update", before.id(), changed);
         return after;
     }
 

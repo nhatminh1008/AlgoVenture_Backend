@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.Session;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -27,6 +28,10 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
+import java.io.IOException;
+import java.util.Locale;
+import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,7 +106,7 @@ class PasswordResetIntegrationTest {
 
     var unknown = request("unknown-" + UUID.randomUUID() + "@example.test").andExpect(status().isAccepted())
         .andReturn().getResponse();
-    var known = request(" " + email.toUpperCase(java.util.Locale.ROOT) + " ")
+    var known = request(" " + email.toUpperCase(Locale.ROOT) + " ")
         .andExpect(status().isAccepted()).andReturn().getResponse();
     assertEquals(unknown.getContentAsString(), known.getContentAsString());
     assertEquals("no-store", known.getHeader("Cache-Control"));
@@ -172,7 +177,7 @@ class PasswordResetIntegrationTest {
         .andExpect(status().isForbidden());
 
     try (var executor = Executors.newFixedThreadPool(2)) {
-      var start = new java.util.concurrent.CountDownLatch(1);
+      var start = new CountDownLatch(1);
       var attempts = List.of(executor.submit(() -> {
         start.await();
         return reset(token, NEW_PASSWORD).andReturn().getResponse().getStatus();
@@ -397,7 +402,7 @@ class PasswordResetIntegrationTest {
     SmtpInbox() {
       try {
         listener = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
-      } catch (java.io.IOException e) {
+      } catch (IOException e) {
         throw new IllegalStateException("Could not start test SMTP server", e);
       }
       server = Thread.ofVirtual().start(() -> {
@@ -430,7 +435,7 @@ class PasswordResetIntegrationTest {
                 reply(output, "250 OK");
               }
             }
-          } catch (java.io.IOException e) {
+          } catch (IOException e) {
             if (!listener.isClosed()) throw new IllegalStateException("Test SMTP connection failed", e);
           }
         }
@@ -450,7 +455,7 @@ class PasswordResetIntegrationTest {
     private String receiveProof(String email, Pattern proof) throws Exception {
       byte[] mail = inbox.poll(8, TimeUnit.SECONDS);
       assertNotNull(mail, "Expected mail via loopback SMTP");
-      var message = new MimeMessage(jakarta.mail.Session.getInstance(new java.util.Properties()), new ByteArrayInputStream(mail));
+      var message = new MimeMessage(Session.getInstance(new Properties()), new ByteArrayInputStream(mail));
       assertEquals(email, message.getAllRecipients()[0].toString());
       assertEquals("no-reply@example.test", message.getFrom()[0].toString());
       var match = proof.matcher(message.getContent().toString());
@@ -458,7 +463,7 @@ class PasswordResetIntegrationTest {
       return match.group(1);
     }
 
-    private static void reply(OutputStream output, String line) throws java.io.IOException {
+    private static void reply(OutputStream output, String line) throws IOException {
       output.write((line + "\r\n").getBytes(StandardCharsets.US_ASCII));
       output.flush();
     }

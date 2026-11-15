@@ -8,6 +8,7 @@ import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.QuizResponse;
 import edu.algoventure.dto.response.MaterialResponse;
+
 import java.util.List;
 
 import edu.algoventure.dto.request.SaveAssignmentRequest;
@@ -17,7 +18,9 @@ import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
 
 import edu.algoventure.service.InstructorService;
 import jakarta.validation.Valid;
+
 import java.io.IOException;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,7 +37,7 @@ public class InstructorController {
 
     @PutMapping("/me/profile")
     public ResponseEntity<AccountResponse> updateMyProfile(Authentication authentication,
-                                             @Valid @RequestBody UpdatePersonalProfileRequest profile) {
+                                                           @Valid @RequestBody UpdatePersonalProfileRequest profile) {
         return ResponseEntity.ok(instructorService.updateMyProfile(authentication, profile));
     }
 
@@ -50,21 +53,21 @@ public class InstructorController {
 
     @GetMapping("/classes/{classId}/practice")
     public ResponseEntity<PracticeReportResponse> getPracticeReport(Authentication authentication,
-                                               @PathVariable String classId) {
+                                                                    @PathVariable String classId) {
         return ResponseEntity.ok(instructorService.practice(authentication, classId));
     }
 
     @PostMapping("/classes")
     public ResponseEntity<ClassroomResponse> createClass(Authentication authentication,
-                                         @Valid @RequestBody SaveClassroomRequest classroom) {
+                                                         @Valid @RequestBody SaveClassroomRequest classroom) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(instructorService.createClass(authentication, classroom));
     }
 
     @PutMapping("/classes/{classId}")
     public ResponseEntity<ClassroomResponse> updateClass(Authentication authentication,
-                                         @PathVariable String classId,
-                                         @Valid @RequestBody SaveClassroomRequest classroom) {
+                                                         @PathVariable String classId,
+                                                         @Valid @RequestBody SaveClassroomRequest classroom) {
         return ResponseEntity.ok(instructorService.updateClass(authentication, classId, classroom));
     }
 
@@ -82,15 +85,15 @@ public class InstructorController {
 
     @PostMapping("/assignments")
     public ResponseEntity<AssignmentResponse> createAssignment(Authentication authentication,
-                                              @Valid @RequestBody SaveAssignmentRequest assignment) {
+                                                               @Valid @RequestBody SaveAssignmentRequest assignment) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(instructorService.createAssignment(authentication, assignment));
     }
 
     @PutMapping("/assignments/{assignmentId}")
     public ResponseEntity<AssignmentResponse> updateAssignment(Authentication authentication,
-                                              @PathVariable String assignmentId,
-                                              @Valid @RequestBody SaveAssignmentRequest assignment) {
+                                                               @PathVariable String assignmentId,
+                                                               @Valid @RequestBody SaveAssignmentRequest assignment) {
         return ResponseEntity.ok(instructorService.updateAssignment(authentication, assignmentId, assignment));
     }
 
@@ -102,15 +105,15 @@ public class InstructorController {
 
     @PostMapping("/quizzes")
     public ResponseEntity<QuizResponse> createQuiz(Authentication authentication,
-                                        @Valid @RequestBody SaveQuizRequest quiz) {
+                                                   @Valid @RequestBody SaveQuizRequest quiz) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(instructorService.createQuiz(authentication, quiz));
     }
 
     @PutMapping("/quizzes/{quizId}")
     public ResponseEntity<QuizResponse> updateQuiz(Authentication authentication,
-                                        @PathVariable String quizId,
-                                        @Valid @RequestBody SaveQuizRequest quiz) {
+                                                   @PathVariable String quizId,
+                                                   @Valid @RequestBody SaveQuizRequest quiz) {
         return ResponseEntity.ok(instructorService.updateQuiz(authentication, quizId, quiz));
     }
 
@@ -123,16 +126,16 @@ public class InstructorController {
 
     @GetMapping("/classes/{classId}/materials")
     public ResponseEntity<List<MaterialResponse>> getMaterials(Authentication authentication,
-                                          @PathVariable String classId) {
+                                                               @PathVariable String classId) {
         return ResponseEntity.ok(instructorService.materials(authentication, classId));
     }
 
     @PostMapping("/classes/{classId}/materials")
     public ResponseEntity<MaterialResponse> uploadMaterial(Authentication authentication,
-                                            @PathVariable String classId,
-                                            @RequestParam MultipartFile file,
-                                            @RequestParam String title,
-                                            @RequestParam(defaultValue = "") String description)
+                                                           @PathVariable String classId,
+                                                           @RequestParam MultipartFile file,
+                                                           @RequestParam String title,
+                                                           @RequestParam(defaultValue = "") String description)
             throws IOException {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(instructorService.upload(authentication, classId, file, title, description));

@@ -27,6 +27,7 @@ import edu.algoventure.repository.QuizMaterialRepository;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.PortalService;
+
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Comparator;
@@ -36,6 +37,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.time.OffsetDateTime;
+
 import lombok.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,10 +73,34 @@ public class PortalServiceImpl implements PortalService {
     this.catalog = catalog;
   }
 
-  @Override public CatalogService catalog() { return catalog; }
-  @Override public String id() { return UUID.randomUUID().toString(); }
-  @Override public String encode(Object value) { try { return json.writeValueAsString(value); } catch (Exception exception) { throw new IllegalStateException(exception); } }
-  @Override public Object decode(String value) { try { return json.readValue(value, Object.class); } catch (Exception exception) { throw new IllegalStateException(exception); } }
+    @Override
+    public CatalogService catalog() {
+        return catalog;
+    }
+
+    @Override
+    public String id() {
+        return UUID.randomUUID().toString();
+    }
+
+    @Override
+    public String encode(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    @Override
+    public Object decode(String value) {
+        try {
+            return json.readValue(value, Object.class);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
   @Override
   public <T> T decode(String value, TypeReference<T> type) {
     try {
@@ -92,20 +119,26 @@ public class PortalServiceImpl implements PortalService {
     }
   }
 
-  @Override public Map<String, Object> map(Object... pairs) {
+    @Override
+    public Map<String, Object> map(Object... pairs) {
     Map<String, Object> result = new LinkedHashMap<>();
     for (int index = 0; index < pairs.length; index += 2) result.put((String) pairs[index], pairs[index + 1]);
     return result;
   }
-  @Override public ClassroomResponse classroom(Classroom value) {
+
+    @Override
+    public ClassroomResponse classroom(Classroom value) {
     return new ClassroomResponse(value.getId(), value.getInviteCode(), value.getInstructorId(), value.getName(),
         value.getDescription(), value.getLevel().value(),
         value.getCreatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
   }
-  @Override public ClassroomResponse ownedClass(String classId, String owner) {
+
+    @Override
+    public ClassroomResponse ownedClass(String classId, String owner) {
     return classroom(classrooms.findByIdAndInstructorId(classId, owner).orElseThrow(ResourceNotFoundException::new));
   }
-  private static String archiveTime(java.time.OffsetDateTime value) {
+
+    private static String archiveTime(OffsetDateTime value) {
     return value == null ? null : value.toInstant().toString();
   }
 
@@ -139,12 +172,14 @@ public class PortalServiceImpl implements PortalService {
     return classroom;
   }
 
-  @Override public AssignmentResponse assignment(Assignment value) {
+    @Override
+    public AssignmentResponse assignment(Assignment value) {
     return new AssignmentResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
         value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getLessonIds(), new TypeReference<>() {}),
         decode(value.getLessonConfigs(), new TypeReference<>() {}), archiveTime(value.getArchivedAt()),
         value.getAssignmentTemplate().getId(), value.getRecipientUserIds().size());
   }
+
   @Override
   public QuizResponse quiz(Quiz value) {
     return quiz(value, quizMaterials.findAllByQuizId(value.getId()).stream()
@@ -162,7 +197,8 @@ public class PortalServiceImpl implements PortalService {
 
   private QuizResponse quiz(Quiz value, List<String> materialIds) {
     return new QuizResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
-        value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getQuestions(), new TypeReference<>() {}),
+                value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getQuestions(), new TypeReference<>() {
+        }),
         value.getCreatedAt().toInstant().toString(), value.getUpdatedAt().toInstant().toString(), materialIds, archiveTime(value.getArchivedAt()));
   }
 
@@ -230,11 +266,13 @@ public class PortalServiceImpl implements PortalService {
         required == 0 ? null : Math.round(finished * 100.0 / required), userId);
   }
 
-  @Override public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId) {
+    @Override
+    public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId) {
     return learnerAssignment(userId, assignmentId, lessonId, true);
   }
 
-  @Override public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId, boolean requireOpen) {
+    @Override
+    public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId, boolean requireOpen) {
     // All write paths acquire the classroom before its assignment or quiz.
     Classroom classroom = classrooms.lockForAssignment(assignmentId, userId).orElseThrow(ResourceNotFoundException::new);
     Assignment assignment = assignments.lockForSubmission(assignmentId, userId)
@@ -248,7 +286,8 @@ public class PortalServiceImpl implements PortalService {
     if (assignment.getStatus() == AssignmentStatus.CLOSED)
       throw ApplicationException.resourceConflict("Bài giao đã đóng.");
     String due = value.getDue();
-    if (!due.isEmpty() && LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).isAfter(LocalDate.parse(due))) throw ApplicationException.validationFailed("Bài giao đã quá hạn.");
+        if (!due.isEmpty() && LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).isAfter(LocalDate.parse(due)))
+            throw ApplicationException.validationFailed("Bài giao đã quá hạn.");
     return value;
   }
 }

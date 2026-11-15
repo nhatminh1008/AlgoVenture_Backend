@@ -7,13 +7,13 @@ import lombok.Value;
 
 @Value
 public class QuizOptionResponse {
-  String id;
-  String text;
+    String id;
+    String text;
 
-  @JsonCreator
-  public QuizOptionResponse(@JsonProperty("id") String id,
-      @JsonProperty("text") String text) {
-    this.id = id;
-    this.text = text;
-  }
+    @JsonCreator
+    public QuizOptionResponse(@JsonProperty("id") String id,
+                              @JsonProperty("text") String text) {
+        this.id = id;
+        this.text = text;
+    }
 }

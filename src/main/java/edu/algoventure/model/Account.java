@@ -9,8 +9,11 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -31,90 +34,112 @@ import org.hibernate.annotations.DynamicUpdate;
 @NoArgsConstructor
 @AllArgsConstructor
 public class Account {
-  @Id
-  @Column(name = "id", nullable = false, length = 36)
-  private String id;
+    @Id
+    @Column(name = "id", nullable = false, length = 36)
+    private String id;
 
-  @Column(name = "email", nullable = false, unique = true, length = 254)
-  private String email;
+    @Column(name = "email", nullable = false, unique = true, length = 254)
+    private String email;
 
-  @Column(name = "name", nullable = false, length = 100)
-  private String name;
+    @Column(name = "name", nullable = false, length = 100)
+    private String name;
 
-  @Column(name = "password_hash", nullable = false, length = 100)
-  private String passwordHash;
+    @Column(name = "password_hash", nullable = false, length = 100)
+    private String passwordHash;
 
-  @Column(name = "role", nullable = false)
-  private UserRole role;
+    @Column(name = "google_subject", length = 255)
+    private String googleSubject;
 
-  @Column(name = "status", nullable = false)
-  private UserStatus status;
+    @Column(name = "username", length = 30)
+    private String username;
 
-  @Column(name = "auth_version", nullable = false)
-  private long authVersion;
+    @Column(name = "role", nullable = false)
+    private UserRole role;
 
-  @Column(name = "joined", nullable = false)
-  private OffsetDateTime joined;
+    @Column(name = "status", nullable = false)
+    private UserStatus status;
 
-  @Column(name = "date_of_birth")
-  private LocalDate dateOfBirth;
+    @Column(name = "auth_version", nullable = false)
+    private long authVersion;
 
-  @Column(name = "phone", length = 20)
-  private String phone;
+    @Column(name = "joined", nullable = false)
+    private OffsetDateTime joined;
 
-  @Column(name = "address", length = 255)
-  private String address;
+    @Column(name = "date_of_birth")
+    private LocalDate dateOfBirth;
 
-  // A null game ID means the user has never initialized a game profile. Profile writes use
-  // guarded repository updates so ordinary account edits cannot overwrite these fields.
-  @Column(name = "game_id", unique = true, insertable = false, updatable = false)
-  private Long gameId;
+    @Column(name = "phone", length = 20)
+    private String phone;
 
-  @Column(name = "display_name", length = 24, insertable = false, updatable = false)
-  private String displayName;
+    @Column(name = "address", length = 255)
+    private String address;
 
-  @Column(name = "avatar", length = 10, insertable = false, updatable = false)
-  private String avatar;
+    // A null game ID means the user has never initialized a game profile. Profile writes use
+    // guarded repository updates so ordinary account edits cannot overwrite these fields.
+    @Column(name = "game_id", unique = true, insertable = false, updatable = false)
+    private Long gameId;
 
-  // avatar_image deliberately has no entity property: authentication and account lists
-  // must not fetch the potentially large image. Game profile projections fetch it explicitly.
+    @Column(name = "display_name", length = 24, insertable = false, updatable = false)
+    private String displayName;
 
-  public Account(
-      String id,
-      String email,
-      String name,
-      String passwordHash,
-      UserRole role,
-      UserStatus status) {
-    this.id = id;
-    this.email = email;
-    this.name = name;
-    this.passwordHash = passwordHash;
-    this.role = role;
-    this.status = status;
-  }
+    @Column(name = "avatar", length = 10, insertable = false, updatable = false)
+    private String avatar;
 
-  public void updateStatus(UserStatus status) {
-    if (this.status != status) authVersion++;
-    this.status = status;
-  }
+    // avatar_image deliberately has no entity property: authentication and account lists
+    // must not fetch the potentially large image. Game profile projections fetch it explicitly.
 
-  public void resetPassword(String newHash) {
-    passwordHash = newHash;
-    authVersion++;
-  }
+    public Account(
+            String id,
+            String email,
+            String name,
+            String passwordHash,
+            UserRole role,
+            UserStatus status) {
+        this.id = id;
+        this.email = email;
+        this.name = name;
+        this.passwordHash = passwordHash;
+        this.role = role;
+        this.status = status;
+    }
 
-  public void updatePersonal(String email, String name, LocalDate dateOfBirth, String phone, String address) {
-    if (!this.email.equals(email)) authVersion++;
-    this.email = email;
-    this.name = name;
-    this.dateOfBirth = dateOfBirth;
-    this.phone = phone;
-    this.address = address;
-  }
+    public void updateStatus(UserStatus status) {
+        if (this.status != status) authVersion++;
+        this.status = status;
+    }
 
-  @PrePersist
-  void assignJoinedAt() {
-    if (joined == null) joined = OffsetDateTime.now(java.time.ZoneOffset.UTC);
-  }
+    public void changeRole(UserRole role) {
+        if (this.role != role) authVersion++;
+        this.role = role;
+    }
+
+    public void resetPassword(String newHash) {
+        passwordHash = newHash;
+        authVersion++;
+    }
+
+    public void updatePersonal(String email, String name, LocalDate dateOfBirth, String phone, String address) {
+        if (!this.email.equals(email)) {
+            authVersion++;
+            googleSubject = null;
+        }
+        this.email = email;
+        this.name = name;
+        this.dateOfBirth = dateOfBirth;
+        this.phone = phone;
+        this.address = address;
+    }
+
+    public void linkGoogle(String subject) {
+        googleSubject = subject;
+    }
+
+    public void changeUsername(String username) {
+        this.username = username;
+    }
+
+    @PrePersist
+    void assignJoinedAt() {
+        if (joined == null) joined = OffsetDateTime.now(ZoneOffset.UTC);
+    }
 }

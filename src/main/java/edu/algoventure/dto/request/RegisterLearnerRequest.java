@@ -10,13 +10,24 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-@Getter @Setter @Builder @NoArgsConstructor @AllArgsConstructor
+@Getter
+@Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class RegisterLearnerRequest {
-  @NotBlank @Email @Size(max=254) private String email;
-  @NotBlank @Size(min = PasswordPolicy.LEARNER_REGISTRATION_MIN, max = PasswordPolicy.BCRYPT_MAX_BYTES) private String password;
-  @NotBlank @Size(max=100) private String fullName;
+    @NotBlank
+    @Email
+    @Size(max = 254)
+    private String email;
+    @NotBlank
+    @Size(min = PasswordPolicy.LEARNER_REGISTRATION_MIN, max = PasswordPolicy.BCRYPT_MAX_BYTES)
+    private String password;
+    @NotBlank
+    @Size(max = 100)
+    private String fullName;
 
-  public void setEmail(String email) {
-    this.email = email == null ? null : email.trim();
-  }
+    public void setEmail(String email) {
+        this.email = email == null ? null : email.trim();
+    }
 }

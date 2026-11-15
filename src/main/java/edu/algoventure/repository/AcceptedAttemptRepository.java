@@ -2,7 +2,9 @@ package edu.algoventure.repository;
 
 import edu.algoventure.model.AcceptedAttempt;
 import edu.algoventure.model.AcceptedAttemptId;
+
 import java.util.List;
+
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 

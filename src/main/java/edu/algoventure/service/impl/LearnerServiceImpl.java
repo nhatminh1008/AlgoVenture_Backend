@@ -32,10 +32,12 @@ import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.LearnerService;
 import edu.algoventure.service.PortalService;
+
 import java.time.*;
 import java.util.*;
 import java.util.List;
 import java.util.stream.Collectors;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -63,37 +65,38 @@ public class LearnerServiceImpl implements LearnerService {
     return users.byEmail(a.getName()).id();
   }
 
-  public void enrolled(String uid,String cid) {
-    if(!enrollments.existsByUserIdAndClassId(uid, cid)) throw new ResourceNotFoundException();
+    public void enrolled(String uid, String cid) {
+        if (!enrollments.existsByUserIdAndClassId(uid, cid)) throw new ResourceNotFoundException();
   }
 
-  public LearnerClassResponse classroom(String uid,String cid) {
+    public LearnerClassResponse classroom(String uid, String cid) {
     return classrooms.findLearnerClasses(uid).stream().filter(row -> cid.equals(row.getId()))
         .findFirst().map(this::classroomResponse).orElseThrow(ResourceNotFoundException::new);
   }
 
    @Transactional(readOnly = true)
   public List<LearnerClassResponse> classes(Authentication a) {
-    String uid=user(a);
+        String uid = user(a);
     return classrooms.findLearnerClasses(uid).stream().map(this::classroomResponse).toList();
   }
 
     public LearnerClassResponse join(Authentication a,  JoinClassRequest v) {
-    String uid=user(a);
+        String uid = user(a);
     accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
     var classroom = classrooms.findByInviteCode(v.getCode().toUpperCase(Locale.ROOT))
         .orElseThrow(() -> ApplicationException.validationFailed("Mã mời không tồn tại."));
     if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
     String cid = classroom.getId();
-    if(enrollments.existsByUserIdAndClassId(uid,cid)) throw ApplicationException.validationFailed("Bạn đã tham gia lớp này.");
-    enrollments.saveAndFlush(new Enrollment(s.id(),cid,uid));
-    return classroom(uid,cid);
+        if (enrollments.existsByUserIdAndClassId(uid, cid))
+            throw ApplicationException.validationFailed("Bạn đã tham gia lớp này.");
+        enrollments.saveAndFlush(new Enrollment(s.id(), cid, uid));
+        return classroom(uid, cid);
   }
 
     public void leave(Authentication a, String cid) {
-    String uid=user(a);
+        String uid = user(a);
     accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
-    var enrollment = enrollments.findByUserIdAndClassId(uid,cid).orElseThrow(ResourceNotFoundException::new);
+        var enrollment = enrollments.findByUserIdAndClassId(uid, cid).orElseThrow(ResourceNotFoundException::new);
     s.activeClassForWrite(cid);
     enrollments.delete(enrollment);
     enrollments.flush();
@@ -106,8 +109,8 @@ public class LearnerServiceImpl implements LearnerService {
   }
 
   public String deadline(Object date) {
-    String text=Objects.toString(date,"");
-    return text.isEmpty()?"":LocalDate.parse(text).plusDays(1).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant().toString();
+        String text = Objects.toString(date, "");
+        return text.isEmpty() ? "" : LocalDate.parse(text).plusDays(1).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant().toString();
   }
 
   private void beforeDue(QuizResponse quiz) {
@@ -155,7 +158,8 @@ public class LearnerServiceImpl implements LearnerService {
 
   @Transactional(readOnly = true)
   public List<LearnerAssignmentResponse> assignments(Authentication a, String cid) {
-    String uid=user(a);enrolled(uid,cid);
+        String uid = user(a);
+        enrolled(uid, cid);
     var result = new ArrayList<LearnerAssignmentResponse>();
     String archivedAt = classArchivedAt(cid);
     if (archivedAt != null) {
@@ -196,8 +200,6 @@ public class LearnerServiceImpl implements LearnerService {
   }
 
 
-
-
   private String classArchivedAt(String classId) {
     var classroom = classrooms.findById(classId).orElseThrow(ResourceNotFoundException::new);
     return classroom.getArchivedAt() == null ? null : classroom.getArchivedAt().toInstant().toString();
@@ -233,7 +235,8 @@ public class LearnerServiceImpl implements LearnerService {
     }
     var old = attempts.findByUserIdAndClientId(uid, v.getClientAttemptId().toString());
     if (old.isPresent()) {
-      if (!id.equals(old.get().getQuizId())) throw ApplicationException.validationFailed("Mã lượt nộp đã được sử dụng.");
+            if (!id.equals(old.get().getQuizId()))
+                throw ApplicationException.validationFailed("Mã lượt nộp đã được sử dụng.");
       return s.decode(old.get().getResult(), QuizSubmissionResponse.class);
     }
     if (classroom.orElseThrow(ResourceNotFoundException::new).getArchivedAt() != null || quizRow.get().getArchivedAt() != null)
@@ -243,23 +246,31 @@ public class LearnerServiceImpl implements LearnerService {
     var quiz = s.quiz(quizRow.get());
     beforeDue(quiz);
     var questions = quiz.getQuestions();
-    Map<String,Integer> input=new HashMap<>();
+        Map<String, Integer> input = new HashMap<>();
     Set<String> ids = questions.stream().map(QuizQuestionResponse::getId).collect(Collectors.toSet());
-    Set<String> seen=new HashSet<>();
-    for(var answer:v.getAnswers()) {
-      if(!ids.contains(answer.getQuestionId())||!seen.add(answer.getQuestionId()))throw ApplicationException.validationFailed("Câu trả lời bị trùng hoặc không thuộc bài.");
-      input.put(answer.getQuestionId(),answer.getSelectedIndex());
+        Set<String> seen = new HashSet<>();
+        for (var answer : v.getAnswers()) {
+            if (!ids.contains(answer.getQuestionId()) || !seen.add(answer.getQuestionId()))
+                throw ApplicationException.validationFailed("Câu trả lời bị trùng hoặc không thuộc bài.");
+            input.put(answer.getQuestionId(), answer.getSelectedIndex());
     }
-    int correct=0,earned=0,totalPoints=0;var answers = new ArrayList<QuizSubmissionAnswerResponse>();
-    for(var question:questions) {
+        int correct = 0, earned = 0, totalPoints = 0;
+        var answers = new ArrayList<QuizSubmissionAnswerResponse>();
+        for (var question : questions) {
       var options = question.getOptions();
-      Integer index=input.get(question.getId());
-      if(index!=null&&index>=options.size())throw ApplicationException.validationFailed("Lựa chọn không hợp lệ.");
-      int points=question.getPoints();totalPoints+=points;
-      if(index!=null&&index == correctIndex(question)){correct++;earned+=points;}
+            Integer index = input.get(question.getId());
+            if (index != null && index >= options.size())
+                throw ApplicationException.validationFailed("Lựa chọn không hợp lệ.");
+            int points = question.getPoints();
+            totalPoints += points;
+            if (index != null && index == correctIndex(question)) {
+                correct++;
+                earned += points;
+            }
       answers.add(new QuizSubmissionAnswerResponse(question.getId(), index));
     }
-    int score=(int)Math.round(earned*100.0/totalPoints);String attempt=s.id();
+        int score = (int) Math.round(earned * 100.0 / totalPoints);
+        String attempt = s.id();
     var submittedAt = OffsetDateTime.now(ZoneOffset.UTC);
     var result = new QuizSubmissionResponse(attempt, id, submittedAt.toInstant().toString(),
         answers, correct, questions.size(), score);

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import java.util.List;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
 
 class SortTraceTest {
@@ -32,7 +33,7 @@ class SortTraceTest {
 
   @Test void mergeRequiresBothSplitAndLegalHeadsAtEachDepth() {
     var split = List.of(split(0, 1), split(1, 2), split(2, 2), split(1, 3), split(2, 4));
-    var trace = new java.util.ArrayList<>(split);
+    var trace = new ArrayList<>(split);
     trace.addAll(List.of(merge(1, 2), merge(2, 2), merge(1, 0), merge(2, 0), merge(0, 0)));
     assertTrue(SortTrace.verifies("merge", DECK, trace));
     trace.set(7, merge(0, 0));

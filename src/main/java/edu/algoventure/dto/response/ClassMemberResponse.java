@@ -4,7 +4,7 @@ import lombok.Value;
 
 @Value
 public class ClassMemberResponse {
-  String id;
-  String name;
-  String email;
+    String id;
+    String name;
+    String email;
 }
