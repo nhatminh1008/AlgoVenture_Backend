@@ -8,7 +8,11 @@ import edu.algoventure.dto.request.RegisterLearnerRequest;
 
 import edu.algoventure.service.GameAuthService;
 import edu.algoventure.service.PasswordChangeService;
+import edu.algoventure.service.AccountService;
+import edu.algoventure.security.UsernamePolicy;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +26,7 @@ public class GameAuthController {
 
     private final GameAuthService gameAuthService;
     private final PasswordChangeService passwordChange;
+    private final AccountService accounts;
 
     @PostMapping("/register")
     public ResponseEntity<GameTokenResponse> register(@Valid @RequestBody RegisterLearnerRequest registerRequest) {
@@ -46,4 +51,18 @@ public class GameAuthController {
         passwordChange.change(authentication, body);
         return ResponseEntity.noContent().build();
     }
+
+    @GetMapping("/username")
+    public Username currentUsername(Authentication authentication) {
+        return new Username(accounts.byEmail(authentication.getName()).getUsername());
+    }
+
+    @PutMapping("/username")
+    public Username changeUsername(Authentication authentication, @Valid @RequestBody UsernameChange body) {
+        var account = accounts.byEmail(authentication.getName());
+        return new Username(accounts.changeUsername(account.id(), body.username()).getUsername());
+    }
+
+    public record Username(String username) {}
+    public record UsernameChange(@NotBlank @Pattern(regexp = UsernamePolicy.PATTERN, message = UsernamePolicy.MESSAGE) String username) {}
 }

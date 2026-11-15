@@ -96,6 +96,7 @@ public class EmailRegistrationService {
         String userId = UUID.randomUUID().toString();
         accounts.create(userId, registration.getEmail(), request.fullName().strip(),
                 passwords.encode(request.password()), UserRole.LEARNER, UserStatus.ACTIVE);
+        if (request.username() != null) accounts.changeUsername(userId, request.username());
         registration.markVerified(now);
         audit.log(userId, "learner.register");
         return new Verified(userId, UserRole.LEARNER.value());

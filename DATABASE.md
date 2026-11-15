@@ -1,6 +1,10 @@
 # Database hiện hành — Flyway V31
 
+<<<<<<< Updated upstream
 Tài liệu mô tả schema sau khi áp dụng đến [V31__drop_classroom_topic_columns.sql](src/main/resources/db/migration/V31__drop_classroom_topic_columns.sql). Schema có **26 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway.
+=======
+Schema hiện hành có **27 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. V28 hợp nhất dữ liệu game, V29 thêm giới hạn thời gian cho từng đề, V30 thêm liên kết Google và V31 thêm tên đăng nhập cùng phiên hoàn thiện tài khoản. Dùng lịch sử Flyway để kiểm tra phiên bản của database đang triển khai.
+>>>>>>> Stashed changes
 
 Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentLessonId` là kiểu khóa Java, không phải bảng riêng. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học. Không có bảng `lessons` hoặc `topics` riêng.
 
@@ -9,6 +13,7 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 | Nhóm | Bảng | Dữ liệu |
 | --- | --- | --- |
 | Tài khoản | `app_users` | Tài khoản, vai trò, trạng thái, thông tin cá nhân và hồ sơ game tùy chọn |
+| Tài khoản | `google_onboarding_grants` | Phiên hoàn thiện tài khoản Google, lưu hash token và thời hạn |
 | Tài khoản | `password_reset_tokens` | Hash token đặt lại mật khẩu, thời hạn và trạng thái sử dụng |
 | Xác thực | `email_registrations` | Email chờ xác thực, MAC của OTP, hash link, thời hạn và số lần thử sai |
 | Xác thực | `email_registration_rate_limits` | Bộ đếm yêu cầu đăng ký theo cửa sổ thời gian và khóa giới hạn |
@@ -53,6 +58,10 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 ## Hồ sơ và xác thực
 
 `app_users.id` là ID chuỗi UUID của tài khoản và là `userId` trong API đăng nhập. `game_id` là mã số game `BIGINT` duy nhất, không thay cho ID tài khoản. Các cột `game_id`, `display_name`, `avatar`, `avatar_image` cùng chưa được khởi tạo khi tài khoản chưa có hồ sơ game; đăng ký/đăng nhập không tự cấp mã game. Lần truy cập game đầu tiên khởi tạo hồ sơ dưới khóa tài khoản. Không có giá trị mặc định `nextval` trên cột `game_id`.
+
+`app_users.google_subject` có thể rỗng và có ràng buộc duy nhất. Backend điền mã Google subject khi đăng nhập Google lần đầu và xóa liên kết khi email AlgoVenture thay đổi.
+
+`app_users.username` có thể rỗng và có ràng buộc duy nhất. Username lưu chữ thường. Phiên hoàn thiện tài khoản Google chỉ cấp thông tin tạo Learner cho email đã xác thực.
 
 Tên tài khoản `name` và tên game `display_name` giữ ý nghĩa độc lập. Ảnh `avatar_image` không được ánh xạ vào entity `Account`; truy vấn profile lấy ảnh một cách tường minh. Đăng nhập và danh sách tài khoản vì thế không tải chuỗi ảnh. Leaderboard chỉ xét learner đang hoạt động và đã có `game_id`.
 

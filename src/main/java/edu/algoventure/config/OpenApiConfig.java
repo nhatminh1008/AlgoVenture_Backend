@@ -29,8 +29,15 @@ public class OpenApiConfig {
             "/api/auth/password-reset-requests", "/api/auth/password-resets",
             "/api/auth/password-reset-otp-requests", "/api/auth/password-reset-otp-resends",
             "/api/auth/password-reset-otp-verifications",
+<<<<<<< Updated upstream
             "/api/auth/registrations", "/api/auth/registrations/verify", "/api/auth/registrations/{id}/resend",
             "/api/game/auth/login", "/api/game/auth/register");
+=======
+      "/api/auth/registrations", "/api/auth/registrations/verify", "/api/auth/registrations/{id}/resend",
+            "/api/auth/google", "/api/auth/google/start", "/api/auth/google/callback",
+            "/api/auth/google/onboarding", "/api/game/auth/google/onboarding",
+            "/api/game/auth/login", "/api/game/auth/register", "/api/game/auth/google");
+>>>>>>> Stashed changes
 
     @Bean
     public OpenAPI portalApi() {

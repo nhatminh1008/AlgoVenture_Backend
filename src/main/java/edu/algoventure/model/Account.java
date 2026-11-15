@@ -47,8 +47,19 @@ public class Account {
     @Column(name = "password_hash", nullable = false, length = 100)
     private String passwordHash;
 
+<<<<<<< Updated upstream
     @Column(name = "role", nullable = false)
     private UserRole role;
+=======
+  @Column(name = "google_subject", length = 255)
+  private String googleSubject;
+
+  @Column(name = "username", length = 30)
+  private String username;
+
+  @Column(name = "role", nullable = false)
+  private UserRole role;
+>>>>>>> Stashed changes
 
     @Column(name = "status", nullable = false)
     private UserStatus status;
@@ -107,6 +118,7 @@ public class Account {
         authVersion++;
     }
 
+<<<<<<< Updated upstream
     public void updatePersonal(String email, String name, LocalDate dateOfBirth, String phone, String address) {
         if (!this.email.equals(email)) authVersion++;
         this.email = email;
@@ -120,4 +132,30 @@ public class Account {
     void assignJoinedAt() {
         if (joined == null) joined = OffsetDateTime.now(ZoneOffset.UTC);
     }
+=======
+  public void updatePersonal(String email, String name, LocalDate dateOfBirth, String phone, String address) {
+    if (!this.email.equals(email)) {
+      authVersion++;
+      googleSubject = null;
+    }
+    this.email = email;
+    this.name = name;
+    this.dateOfBirth = dateOfBirth;
+    this.phone = phone;
+    this.address = address;
+  }
+
+  public void linkGoogle(String subject) {
+    googleSubject = subject;
+  }
+
+  public void changeUsername(String username) {
+    this.username = username;
+  }
+
+  @PrePersist
+  void assignJoinedAt() {
+    if (joined == null) joined = OffsetDateTime.now(java.time.ZoneOffset.UTC);
+  }
+>>>>>>> Stashed changes
 }

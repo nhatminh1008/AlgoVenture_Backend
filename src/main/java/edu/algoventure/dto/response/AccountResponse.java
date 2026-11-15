@@ -22,6 +22,7 @@ import lombok.Setter;
 public class AccountResponse {
     private String id;
     private String email;
+    private String username;
     private String name;
     private String role;
     private String status;

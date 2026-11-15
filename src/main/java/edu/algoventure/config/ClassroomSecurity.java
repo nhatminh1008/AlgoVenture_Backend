@@ -48,8 +48,13 @@ public class ClassroomSecurity {
                     });
                     jwt.jwtAuthenticationConverter(converter);
                 }))
+<<<<<<< Updated upstream
                 .authorizeHttpRequests(auth -> auth.requestMatchers(HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings").permitAll()
+=======
+                .authorizeHttpRequests(auth -> auth.requestMatchers(org.springframework.http.HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login", "/api/game/auth/google", "/api/game/auth/google/onboarding").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings", "/api/game/auth/google").permitAll()
+>>>>>>> Stashed changes
                         .requestMatchers("/api/learner/**").hasRole(UserRole.LEARNER.name())
                         .anyRequest().hasAnyRole(UserRole.ADMIN.name(), UserRole.INSTRUCTOR.name(), UserRole.LEARNER.name()))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((q, r, e) -> SecurityConfig.error(json, r, 401, "Vui lòng đăng nhập để tiếp tục.")).accessDeniedHandler((q, r, e) -> SecurityConfig.error(json, r, 403, "Bạn không có quyền truy cập.")))
@@ -57,7 +62,11 @@ public class ClassroomSecurity {
                     @Override
                     protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain chain) throws ServletException, IOException {
                         String path = q.getRequestURI().substring(q.getContextPath().length());
+<<<<<<< Updated upstream
                         if (q.getMethod().equals("POST") && Set.of("/api/game/auth/register", "/api/game/auth/login").contains(path)) {
+=======
+                        if (q.getMethod().equals("POST") && java.util.Set.of("/api/game/auth/register", "/api/game/auth/login", "/api/game/auth/google", "/api/game/auth/google/onboarding").contains(path)) {
+>>>>>>> Stashed changes
                             chain.doFilter(q, r);
                             return;
                         }

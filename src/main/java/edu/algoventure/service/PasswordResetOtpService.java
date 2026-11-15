@@ -50,8 +50,10 @@ public class PasswordResetOtpService {
 
     @Transactional
     public void request(String email, String source) {
+        if (!proofs.enabled() || !mail.enabled()) {
+            throw ApplicationException.serviceUnavailable("Dịch vụ gửi mã đặt lại mật khẩu chưa sẵn sàng. Vui lòng thử lại sau.");
+        }
         rateLimiter.check("reset-send-ip", source, SEND_LIMIT_PER_SOURCE);
-        if (!proofs.enabled() || !mail.enabled()) return;
 
         var account = lockEligibleAccount(email);
         if (account == null) return;

@@ -1,5 +1,6 @@
 package edu.algoventure.dto.request;
 
+import edu.algoventure.security.UsernamePolicy;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Past;
@@ -24,6 +25,8 @@ public class UpdatePersonalProfileRequest {
     @Email
     @Size(max = 254)
     private String email;
+    @Pattern(regexp = UsernamePolicy.PATTERN, message = UsernamePolicy.MESSAGE)
+    private String username;
     @NotBlank
     @Size(max = 100)
     private String name;

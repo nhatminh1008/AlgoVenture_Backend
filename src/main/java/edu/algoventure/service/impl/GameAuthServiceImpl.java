@@ -67,9 +67,15 @@ public class GameAuthServiceImpl implements GameAuthService {
         return jwtTokenService.issueToken(users.byId(id));
     }
 
+<<<<<<< Updated upstream
     public GameTokenResponse login(LoginRequest body) {
         return jwtTokenService.issueToken(users.authenticate(body.getEmail(), body.getPassword()));
     }
+=======
+  public GameTokenResponse login(LoginRequest body) {
+    return jwtTokenService.issueToken(users.authenticate(body.identifier(), body.getPassword()));
+  }
+>>>>>>> Stashed changes
 
     public void logout(String authorization) {
         // JWT không cần server-side revoke
