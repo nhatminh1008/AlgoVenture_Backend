@@ -168,7 +168,13 @@ Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEE
 
 Bootstrap tự động và các script PowerShell là tiện ích phát triển Windows. Database local mặc định bắt đầu tìm cổng ở **55433** khi bootstrap tự động; PostgreSQL có sẵn thường dùng **5432**. URL trong cấu hình local xác định database thực tế. Production cần HTTPS, `COOKIE_SECURE=true`, seed tắt sau bootstrap và reverse proxy `/api` cùng origin với frontend.
 
+## Đổi mật khẩu khi đã đăng nhập
+
+Portal gửi `POST /api/auth/change-password` cùng cookie phiên và CSRF. Unity gửi `POST /api/game/auth/change-password` cùng JWT. Cả hai nhận `currentPassword` và `newPassword`. Khi đổi thành công, API trả `204` và các phiên cũ hết hiệu lực.
+
 ## Quên mật khẩu qua SMTP
+
+Luồng khôi phục mật khẩu đang tắt mặc định và không xuất hiện trên màn hình đăng nhập. Bộ kiểm thử SMTP bật riêng `app.auth.password-reset.enabled=true` trong môi trường test.
 
 Đặt `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` và `PUBLIC_WEB_URL` trong môi trường của backend. `PUBLIC_WEB_URL` là URL HTTPS của Web Game, ví dụ `https://game.example.com/`. HTTP chỉ được chấp nhận với địa chỉ loopback để phát triển. Web Game cần truy cập `/api` qua proxy cùng origin để cookie CSRF được gửi cùng yêu cầu. SMTP mặc định dùng xác thực và STARTTLS bắt buộc trên cổng 587. Khi `SMTP_HOST` trống, backend vẫn khởi động và yêu cầu đặt lại trả thông báo chung.
 
