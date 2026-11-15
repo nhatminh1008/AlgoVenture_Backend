@@ -14,6 +14,7 @@ public interface CatalogService {
   }
 
   JsonNode topics();
+  JsonNode classroomTopics(boolean includeLegacyTopics);
   boolean isCurrent(String id);
   Set<String> lessons(String topicId);
 }
