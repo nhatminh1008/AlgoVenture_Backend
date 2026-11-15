@@ -48,11 +48,6 @@ public class GameProgressServiceImpl implements GameProgressService {
     recordActivityDay(userId, activityAt);
   }
 
-  @Override
-  public void recordAcceptedAssignmentAttempt(String userId) {
-    recordActivityDay(userId, Instant.now());
-  }
-
   private void recordActivityDay(String userId, Instant now) {
     var date = LocalDate.ofInstant(now, ACTIVITY_ZONE);
     var first = activityDays.findById(new LearnerActivityDayId(userId, date))

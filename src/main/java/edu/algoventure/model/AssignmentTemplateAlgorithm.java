@@ -5,13 +5,13 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
-@Entity @Table(name = "assignment_lessons") @IdClass(AssignmentLessonId.class)
+@Entity @Table(name = "assignment_template_algorithms") @IdClass(AssignmentTemplateAlgorithmId.class)
 @Getter @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class AssignmentLesson {
-  @Id @Column(name = "assignment_id", nullable = false, length = 36)
-  private String assignmentId;
-  @Id @Column(name = "lesson_id", nullable = false, length = 50)
-  private String lessonId;
+public class AssignmentTemplateAlgorithm {
+  @Id @Column(name = "assignment_template_id", nullable = false, length = 36)
+  private String assignmentTemplateId;
+  @Id @Column(name = "algorithm_id", nullable = false, length = 50)
+  private String algorithmId;
   @Column(name = "sort_order", nullable = false)
   private short sortOrder;
   @Column(name = "config_json", nullable = false, columnDefinition = "text")
@@ -19,13 +19,13 @@ public class AssignmentLesson {
   @Column(nullable = false)
   private boolean configured;
   @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "assignment_id", insertable = false, updatable = false)
-  private Assignment assignment;
+  @JoinColumn(name = "assignment_template_id", insertable = false, updatable = false)
+  private AssignmentTemplate assignmentTemplate;
 
-  public AssignmentLesson(Assignment assignment, String lessonId, int order, String config, boolean configured) {
-    this.assignment = assignment;
-    this.assignmentId = assignment.getId();
-    this.lessonId = lessonId;
+  public AssignmentTemplateAlgorithm(AssignmentTemplate assignmentTemplate, String algorithmId, int order, String config, boolean configured) {
+    this.assignmentTemplate = assignmentTemplate;
+    this.assignmentTemplateId = assignmentTemplate.getId();
+    this.algorithmId = algorithmId;
     update(order, config, configured);
   }
 

@@ -17,4 +17,6 @@ public class AssignmentResponse {
   Map<String, Map<String, Object>> lessonConfigs;
   @JsonInclude(JsonInclude.Include.NON_NULL)
   String archivedAt;
+  String assignmentTemplateId;
+  int recipientCount;
 }

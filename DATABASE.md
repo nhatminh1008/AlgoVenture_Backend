@@ -1,10 +1,10 @@
-# Database hiện hành — Flyway V31
+# Database hiện hành — Flyway V32
 
-Tài liệu mô tả schema sau khi áp dụng đến [V31__drop_classroom_topic_columns.sql](src/main/resources/db/migration/V31__drop_classroom_topic_columns.sql). Schema có **26 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway.
+Tài liệu mô tả schema sau khi áp dụng đến [V32__assignment_templates_and_recipients.sql](src/main/resources/db/migration/V32__assignment_templates_and_recipients.sql). Schema có **28 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway.
 
-Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentLessonId` là kiểu khóa Java, không phải bảng riêng. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học. Không có bảng `lessons` hoặc `topics` riêng.
+Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentTemplateAlgorithmId` là kiểu khóa Java. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học.
 
-## 26 bảng nghiệp vụ
+## 28 bảng nghiệp vụ
 
 | Nhóm | Bảng | Dữ liệu |
 | --- | --- | --- |
@@ -16,8 +16,10 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 | Xác thực | `password_reset_rate_limits` | Bộ đếm yêu cầu đặt lại mật khẩu theo cửa sổ thời gian và khóa giới hạn |
 | Lớp học | `classrooms` | Lớp, giảng viên, mã mời và trạng thái lưu trữ |
 | Lớp học | `enrollments` | Thành viên của lớp |
-| Bài giao | `assignments` | Bộ bài thực hành, hạn nộp và trạng thái |
-| Bài giao | `assignment_lessons` | Bài được giao, thứ tự và cấu hình riêng |
+| Bài giao | `assignment_templates` | Đề gốc của giảng viên và thời điểm khóa nội dung |
+| Bài giao | `assignment_template_algorithms` | Thuật toán, thứ tự và cấu hình trong đề gốc |
+| Bài giao | `assignments` | Từng lần giao, đề nguồn, lớp nhận, hạn nộp và trạng thái |
+| Bài giao | `assignment_recipients` | Sinh viên được chọn nhận từng lần giao |
 | Tài liệu/quiz | `materials` | Metadata và nội dung tệp |
 | Tài liệu/quiz | `quizzes` | Đề quiz và câu hỏi JSON |
 | Tài liệu/quiz | `quiz_materials` | Liên kết quiz–tài liệu |
@@ -48,7 +50,7 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 | `game_attempts` + `game_events` | `learning_attempts` + `learning_interactions` đã có | Chỉ bỏ bản tương thích khi từng dòng và liên kết đề đã được đối chiếu; không mất log khác biệt |
 | `learner_sessions` + `game_classroom_accounts` | Bỏ bảng tương thích không còn sử dụng | V28 yêu cầu hai bảng rỗng; dữ liệu chưa xử lý làm migration dừng |
 
-`assignments` và `quizzes` tiếp tục tách riêng vì giao bài thuật toán và chấm quiz có cấu trúc, quy tắc khác nhau. API vẫn trả `lessonIds` và `lessonConfigs`; entity dựng các trường này từ `assignment_lessons`, không duy trì thêm bản JSON trong bảng `assignments`.
+`assignments` và `quizzes` lưu hai loại bài khác nhau. API Unity đọc `lessonIds` và `lessonConfigs` từ đề đã khóa qua `assignments.assignment_template_id`.
 
 ## Hồ sơ và xác thực
 
@@ -72,7 +74,7 @@ Gộp bảng không gộp ý nghĩa nghiệp vụ. Khi viết SQL hoặc exporte
 | Kết quả được công nhận của bài giao | `completion_records.assignment_id IS NOT NULL AND award_recorded` |
 | Tiến độ bài giao đã lưu | `completion_records.assignment_id IS NOT NULL AND progress_recorded`; đọc `progress_status`, `progress_completed_at` |
 | Kiểm tra lần nộp đã được chấp nhận | `accepted_attempts.receipt_recorded` |
-| Lịch sử thực hành | `accepted_attempts.practice_event_id IS NOT NULL`; sắp `completed_at DESC, practice_event_id DESC` |
+| Lịch sử thực hành bản đồ | `accepted_attempts.assignment_id IS NULL AND practice_event_id IS NOT NULL`; sắp `completed_at DESC, practice_event_id DESC` |
 
 Bản ghi lịch sử thực hành cũ không có biên nhận mang `provenance='legacy_practice'`; nó không tự trở thành bằng chứng hoàn thành mới. Tương tự, dòng tiến độ assignment không có `award_recorded` không tự được tính như kết quả công nhận. Điểm linked lesson vẫn cần đủ ba chặng hợp lệ; số lần thử lại không làm tăng điểm.
 
@@ -92,7 +94,9 @@ Giữ nguyên các migration đã phát hành V1–V23, V24 xác thực email, V
 
 Với database đã chạy `V24__consolidate_game_persistence.sql` cũ, backend chỉ chuyển bản ghi lịch sử hợp nhất sang V28 khi script và checksum khớp chính xác bản đã biết; dữ liệu nghiệp vụ không bị chạy hợp nhất lần nữa. Các migration xác thực còn thiếu được áp dụng sau đó. Flyway vẫn validate các migration khác; lịch sử lạ hoặc không khớp cần được đối chiếu riêng, không dùng `flyway repair` tổng quát để bỏ qua sai lệch.
 
-V30 cập nhật `algorithms.topic_id` sang `array`, `linked`, `stack`, `queue`, `tree` hoặc `graph` theo ID bài. V31 xóa `topic_id` và `topic_ids` khỏi `classrooms`. Các bài được chọn nằm trong `assignment_lessons`; danh mục bộ thử thách nhóm các bài theo `algorithms.topic_id`.
+V30 cập nhật `algorithms.topic_id` sang `array`, `linked`, `stack`, `queue`, `tree` hoặc `graph` theo ID bài. V31 xóa `topic_id` và `topic_ids` khỏi `classrooms`. Danh mục bộ thử thách nhóm các bài theo `algorithms.topic_id`.
+
+V32 chuyển nội dung từ `assignment_lessons` sang đề gốc và tạo danh sách người nhận bài cũ từ thành viên lớp tại thời điểm migration. Lượt nộp bài giao mới cập nhật kết quả và biên nhận của chính lần giao. Tiến độ, điểm xếp hạng và ngày hoạt động của bản đồ được cập nhật từ lượt chơi bản đồ.
 
 V29 thêm giới hạn thời gian đã cấp vào `game_challenges`. V29.1 giữ nội dung của migration chủ đề lớp từng mang số V29 ở bản local. Khi checksum và tên script cũ khớp, backend cập nhật bản ghi lịch sử đó sang V29.1 và áp dụng V29 giới hạn thời gian còn thiếu.
 

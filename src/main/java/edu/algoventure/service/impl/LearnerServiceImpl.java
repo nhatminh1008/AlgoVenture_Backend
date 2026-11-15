@@ -1,5 +1,6 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.LessonCompletionSnapshot;
 import edu.algoventure.dto.request.JoinClassRequest;
 import edu.algoventure.dto.request.SubmitQuizRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
@@ -21,6 +22,7 @@ import edu.algoventure.model.Enrollment;
 import edu.algoventure.model.Quiz;
 import edu.algoventure.model.QuizAttempt;
 import edu.algoventure.repository.AccountRepository;
+import edu.algoventure.repository.AcceptedAttemptRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.ClassroomRepository;
@@ -53,6 +55,7 @@ public class LearnerServiceImpl implements LearnerService {
   private final AccountRepository accounts;
   private final AssignmentRepository assignments;
   private final CompletionRecordRepository completions;
+  private final AcceptedAttemptRepository acceptedAttempts;
   private final QuizRepository quizzes;
   private final QuizAttemptRepository attempts;
 
@@ -118,7 +121,7 @@ public class LearnerServiceImpl implements LearnerService {
         question.getId(), question.getPrompt(), question.getOptions().stream().map(QuizOptionResponse::getText).toList(),
         question.getPoints(), reveal ? correctIndex(question) : null, reveal ? question.getExplanation() : null)).toList();
     return new LearnerAssignmentResponse(quiz.getId(), quiz.getClassId(), quiz.getTitle(), quiz.getDescription(),
-        deadline(quiz.getDue()), "quiz", List.of(), questions, null, null,
+        deadline(quiz.getDue()), "quiz", List.of(), questions, null, null, null,
         quiz.getArchivedAt() == null ? classArchivedAt : quiz.getArchivedAt());
   }
 
@@ -130,10 +133,11 @@ public class LearnerServiceImpl implements LearnerService {
     return -1;
   }
 
-  private LearnerAssignmentResponse challengeItem(AssignmentResponse assignment, List<String> completed, String classArchivedAt) {
+  private LearnerAssignmentResponse challengeItem(AssignmentResponse assignment, List<String> completed,
+      LessonCompletionSnapshot progress, String classArchivedAt) {
     return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
         assignment.getDescription(), deadline(assignment.getDue()), "challenge", assignment.getLessonIds(),
-        List.of(), assignment.getLessonConfigs(), completed,
+        List.of(), assignment.getLessonConfigs(), completed, progress == null ? null : progress.linkedLevels(),
         assignment.getArchivedAt() == null ? classArchivedAt : assignment.getArchivedAt());
   }
 
@@ -141,6 +145,7 @@ public class LearnerServiceImpl implements LearnerService {
     var assignment = assignments.findById(id).filter(row -> row.getStatus() != AssignmentStatus.DRAFT)
         .orElseThrow(ResourceNotFoundException::new);
     enrolled(uid, assignment.getClassId());
+    if (!assignment.getRecipientUserIds().contains(uid)) throw new ResourceNotFoundException();
     return assignment;
   }
 
@@ -161,14 +166,17 @@ public class LearnerServiceImpl implements LearnerService {
       s.quizResponses(quizzes.findAllByClassIdAndStatusAndArchivedAtIsNullOrderByCreatedAt(cid, QuizStatus.PUBLISHED))
           .forEach(quiz -> result.add(quizItem(quiz, false, null)));
     }
-    var active = archivedAt != null ? assignments.findAllByClassIdAndStatusNot(cid, AssignmentStatus.DRAFT)
-        : assignments.findAllByClassIdAndStatusAndArchivedAtIsNullOrderByTitle(cid, AssignmentStatus.ACTIVE);
-    var byAssignment = completions.findAllByAssignmentIdInAndUserId(
-        active.stream().map(Assignment::getId).toList(), uid).stream()
+    var active = (archivedAt != null ? assignments.findAllByClassIdAndStatusNot(cid, AssignmentStatus.DRAFT)
+        : assignments.findAllByClassIdAndStatusAndArchivedAtIsNullOrderByTitle(cid, AssignmentStatus.ACTIVE)).stream()
+        .filter(assignment -> assignment.getRecipientUserIds().contains(uid)).toList();
+    var assignmentIds = active.stream().map(Assignment::getId).toList();
+    var byAssignment = completions.findAllByAssignmentIdInAndUserId(assignmentIds, uid).stream()
         .collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));
+    var linkedProgress = linkedAssignmentProgress(uid, assignmentIds);
     for (Assignment assignment : active) {
       result.add(challengeItem(s.assignment(assignment),
-          completedLessons(byAssignment.getOrDefault(assignment.getId(), List.of())), archivedAt));
+          completedLessons(byAssignment.getOrDefault(assignment.getId(), List.of())),
+          linkedProgress.get(assignment.getId()), archivedAt));
     }
     return result;
   }
@@ -183,7 +191,8 @@ public class LearnerServiceImpl implements LearnerService {
     }
     var assignment = visibleAssignment(uid, id);
     return challengeItem(s.assignment(assignment),
-        completedLessons(completions.findAllByAssignmentIdAndUserId(id, uid)), classArchivedAt(assignment.getClassId()));
+        completedLessons(completions.findAllByAssignmentIdAndUserId(id, uid)),
+        linkedAssignmentProgress(uid, List.of(id)).get(id), classArchivedAt(assignment.getClassId()));
   }
 
 
@@ -196,6 +205,17 @@ public class LearnerServiceImpl implements LearnerService {
 
   private List<String> completedLessons(List<CompletionRecord> entries) {
     return entries.stream().map(CompletionRecord::getLessonId).filter(s.catalog()::isCurrent).toList();
+  }
+
+  private Map<String, LessonCompletionSnapshot> linkedAssignmentProgress(String userId, List<String> assignmentIds) {
+    if (assignmentIds.isEmpty()) return Map.of();
+    var progress = new HashMap<String, LessonCompletionSnapshot>();
+    for (var receipt : acceptedAttempts.findAssignmentReceipts(userId, assignmentIds)) {
+      if (!receipt.getLessonId().startsWith("linked-")) continue;
+      progress.computeIfAbsent(receipt.getAssignmentId(), id -> new LessonCompletionSnapshot(s.catalog()::isCurrent))
+          .add(receipt.getLessonId(), receipt.getStage(), receipt.getCompletedAt());
+    }
+    return progress;
   }
 
   public QuizSubmissionResponse submit(Authentication a, String id, SubmitQuizRequest v) {

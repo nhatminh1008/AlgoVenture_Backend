@@ -9,8 +9,8 @@ import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.dto.request.CompleteLessonRequest;
+import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.enums.AlgorithmStatus;
-import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.enums.AttemptStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.enums.PracticeSource;
@@ -25,10 +25,7 @@ import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AcceptedAttemptRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
-import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.GameChallengeRepository;
-import edu.algoventure.repository.ClassroomRepository;
-import edu.algoventure.model.Classroom;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.repository.LearningInteractionRepository;
 import edu.algoventure.service.CatalogService;
@@ -44,8 +41,6 @@ import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -62,14 +57,10 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class LessonCompletionServiceImpl implements LessonCompletionService {
-  private static final ZoneId ASSIGNMENT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-
   private final PortalService portal;
   private final GameProgressService progress;
   private final AccountRepository accounts;
   private final AlgorithmRepository algorithms;
-  private final AssignmentRepository assignments;
-  private final ClassroomRepository classrooms;
   private final CompletionRecordRepository completions;
   private final AcceptedAttemptRepository acceptedAttempts;
   private final GameChallengeRepository challenges;
@@ -104,14 +95,11 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (linkedRoutes.supports(lessonId)) linkedRoutes.verify(userId, request);
     if (treeTraversals.supports(lessonId)) treeTraversals.verify(userId, request);
     if (TreeWorkTrace.supports(lessonId)) treeWork.verify(userId, request);
-    Instant completedAt = null;
-    if (custom) {
-      completeCustomAssignment(userId, assignmentId, lessonId, attemptId, stage);
-    } else {
-      completedAt = completeStandardLesson(userId, assignmentId, lessonId, attemptId, stage);
-    }
+    Instant completedAt = assignment == null
+        ? completeMapLesson(userId, lessonId, attemptId, stage)
+        : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
     acceptedAttempts.save(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
-        custom ? null : portal.id(), completedAt));
+        assignment == null ? portal.id() : null, completedAt));
   }
 
   private boolean alreadyAccepted(String userId, String attemptId, String lessonId, int stage, String assignmentId) {
@@ -126,14 +114,14 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     return true;
   }
 
-  private Instant completeStandardLesson(String userId, String assignmentId, String lessonId, String attemptId, int stage) {
+  private Instant completeMapLesson(String userId, String lessonId, String attemptId, int stage) {
     if (CatalogService.currentLessons(lessonId).size() > 1) {
       throw ApplicationException.validationFailed("Hãy hoàn thành đủ ba thao tác của bài học này.");
     }
     var lesson = publishedLesson(lessonId);
     boolean linked = lessonId.startsWith("linked-");
     if (!linked && stage != 1) throw ApplicationException.validationFailed("Chặng học không hợp lệ.");
-    if ("bubble".equals(lessonId)) verifyBubbleCompletion(userId, attemptId, assignmentId, false);
+    if ("bubble".equals(lessonId)) verifyBubbleCompletion(userId, attemptId, null, false);
 
     var completion = loadCompletion(userId);
     requirePrerequisites(lesson, completion);
@@ -150,17 +138,26 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     boolean finished = completion.isComplete(lessonId);
     if (linked) progress.recordAcceptedLinkedAttempt(userId, lessonId, completion.linkedProgress(lessonId), completedAt);
     else progress.recordAcceptedAttempt(userId, lessonId, stage, finished, completedAt);
-    if (finished) updateAssignments(userId, lessonId, completion);
     return completedAt;
   }
 
-  private void completeCustomAssignment(String userId, String assignmentId, String lessonId, String attemptId, int stage) {
-    requirePrerequisites(publishedLesson(lessonId), loadCompletion(userId));
-    if (stage != 1) throw ApplicationException.validationFailed("Chặng của bài giao không hợp lệ.");
-    if ("bubble".equals(lessonId)) verifyBubbleCompletion(userId, attemptId, assignmentId, true);
-    if (completeAssignment(assignmentId, userId, lessonId)) {
-      progress.recordAcceptedAssignmentAttempt(userId);
+  private Instant completeAssignedAttempt(String userId, AssignmentResponse assignment, String lessonId,
+      String attemptId, int stage, boolean custom) {
+    publishedLesson(lessonId);
+    boolean linked = lessonId.startsWith("linked-");
+    if (!linked && stage != 1) throw ApplicationException.validationFailed("Chặng của bài giao không hợp lệ.");
+    if ("bubble".equals(lessonId)) verifyBubbleCompletion(userId, attemptId, assignment.getId(), custom);
+    var completedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    if (custom) {
+      completeAssignment(assignment.getId(), userId, lessonId);
+      return completedAt;
     }
+    var assignmentCompletion = loadAssignmentCompletion(assignment.getId(), userId);
+    if (linked && !assignmentCompletion.hasPreviousLinkedStages(lessonId, stage))
+      throw ApplicationException.validationFailed("Hãy hoàn thành chặng trước trong bài giao này.");
+    assignmentCompletion.add(lessonId, stage, completedAt);
+    completeAssignedLessons(assignment, userId, lessonId, assignmentCompletion);
+    return completedAt;
   }
 
   private Algorithm publishedLesson(String lessonId) {
@@ -183,21 +180,20 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     }
   }
 
-  private void updateAssignments(String userId, String lessonId, LessonCompletionSnapshot completion) {
-    var today = LocalDate.now(ASSIGNMENT_ZONE);
-    // Hold classroom locks before assignment locks for the automatic award path.
-    var activeClasses = classrooms.lockActiveForLearner(userId).stream().map(Classroom::getId).toList();
-    if (activeClasses.isEmpty()) return;
-    for (var assignment : assignments.lockActiveForLearner(userId, AssignmentStatus.ACTIVE, activeClasses)) {
-      if (assignment.getDue() != null && today.isAfter(assignment.getDue())) continue;
-      var ids = portal.decode(assignment.getLessonIds(), new TypeReference<List<String>>() {});
-      var custom = portal.decode(assignment.getLessonConfigs(), new TypeReference<Map<String, JsonNode>>() {});
-      for (String assignedLesson : ids) {
-        var required = CatalogService.currentLessons(assignedLesson);
-        if (required.stream().anyMatch(id -> usesCustomGameplay(id, custom))) continue;
-        boolean finished = assignedLesson.equals(lessonId)
-            || required.contains(lessonId) && required.stream().allMatch(completion::isComplete);
-        if (finished) completeAssignment(assignment.getId(), userId, assignedLesson);
+  private LessonCompletionSnapshot loadAssignmentCompletion(String assignmentId, String userId) {
+    var snapshot = new LessonCompletionSnapshot(portal.catalog()::isCurrent);
+    acceptedAttempts.findAssignmentReceipts(userId, List.of(assignmentId))
+        .forEach(row -> snapshot.add(row.getLessonId(), row.getStage(), row.getCompletedAt()));
+    return snapshot;
+  }
+
+  private void completeAssignedLessons(AssignmentResponse assignment, String userId, String lessonId,
+      LessonCompletionSnapshot completion) {
+    for (String assignedLesson : assignment.getLessonIds()) {
+      var required = CatalogService.currentLessons(assignedLesson);
+      if (required.contains(lessonId) && required.stream().allMatch(completion::isComplete)
+          && required.stream().noneMatch(id -> usesCustomGameplay(id, assignment.getLessonConfigs()))) {
+        completeAssignment(assignment.getId(), userId, assignedLesson);
       }
     }
   }

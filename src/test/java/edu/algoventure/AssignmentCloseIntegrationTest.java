@@ -89,7 +89,7 @@ class AssignmentCloseIntegrationTest {
       String logId = UUID.randomUUID().toString();
       var start = gameplay(id, List.of(gameplayEvent(1, "action")));
       upload(data, logId, start).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
-      submit(data, accepted).andExpect(status().isOk()).andExpect(jsonPath("$.completed['graph-basics']").value(true));
+      submit(data, accepted).andExpect(status().isOk()).andExpect(jsonPath("$.completed['graph-basics']").doesNotExist());
       var before = read(get("/api/learner/assignments/" + id).header("Authorization", data.token), 200);
       var instructorBefore = classProgress(data);
       String timestamp = completionTime(data, id);
@@ -111,7 +111,7 @@ class AssignmentCloseIntegrationTest {
           .andExpect(jsonPath("$.acknowledgedSequence").value(1)).andExpect(jsonPath("$.status").value("in_progress"));
       mvc.perform(graphIssue(data, id)).andExpect(status().isConflict());
       assertEquals(1, count("assignment_completions", "assignment_id", id));
-      assertEquals(1, count("practice_events", "user_id", data.uid));
+      assertEquals(0, count("practice_events", "user_id", data.uid));
     }
   }
 
@@ -124,7 +124,7 @@ class AssignmentCloseIntegrationTest {
       race(closeFirst, () -> httpStatus(close(data, id)), () -> httpStatus(submit(data, proof)), 200);
       assertEquals(closeFirst ? 0 : 1, count("assignment_completions", "assignment_id", id));
       assertEquals(closeFirst ? 0 : 1, count("assignment_progress", "assignment_id", id));
-      assertEquals(closeFirst ? 0 : 1, count("practice_events", "user_id", data.uid));
+      assertEquals(0, count("practice_events", "user_id", data.uid));
       submit(data, proof).andExpect(closeFirst ? status().isConflict() : status().isOk());
     }
   }
@@ -155,22 +155,21 @@ class AssignmentCloseIntegrationTest {
     }
   }
 
-  @Test void mapPlayAfterCloseCannotCreateAssignmentCredit() throws Exception {
+  @Test void mapPlayCannotCreateAssignmentCreditWhileAssignmentIsOpen() throws Exception {
     try (var data = scenario()) {
       String id = data.challenge("Active");
       var freePlay = challenge(data, null);
-      close(data, id).andExpect(status().isNoContent());
       submit(data, freePlay).andExpect(status().isOk()).andExpect(jsonPath("$.completed['graph-basics']").value(true));
       assertEquals(0, count("assignment_completions", "assignment_id", id));
       assertEquals(0, count("assignment_progress", "assignment_id", id));
     }
   }
 
-  @Test void closingWaitsForAutomaticAssignmentCreditToCommit() throws Exception {
+  @Test void closingWaitsForTheSelectedAssignmentCreditToCommit() throws Exception {
     try (var data = scenario()) {
       String id = data.challenge("Active");
-      var freePlay = challenge(data, null);
-      race(false, () -> httpStatus(close(data, id)), () -> httpStatus(submit(data, freePlay)), 200);
+      var proof = challenge(data, id);
+      race(false, () -> httpStatus(close(data, id)), () -> httpStatus(submit(data, proof)), 200);
       assertEquals(1, count("assignment_completions", "assignment_id", id));
       assertEquals(1, count("assignment_progress", "assignment_id", id));
     }

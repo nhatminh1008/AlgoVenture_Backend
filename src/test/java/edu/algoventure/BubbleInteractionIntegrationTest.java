@@ -104,9 +104,9 @@ class BubbleInteractionIntegrationTest {
     String owner=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
     String uid=fixtures.scalar("SELECT id FROM app_users WHERE email='bubble.custom@example.test'",String.class);
     var c=classrooms.save(owner,null,new SaveClassroomRequest("Custom","", ClassroomLevel.BASIC));
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),c.getId(),uid);
     var a=assignments.save(owner,null,new SaveAssignmentRequest(c.getId(),"Custom","",AssignmentStatus.ACTIVE,LocalDate.now().plusDays(1),List.of("bubble"),Map.of("bubble",new AssignmentLessonConfigRequest(60,GameDifficulty.EASY,List.of(3,-1,2)))));
     String assignment=a.getId();
-    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),c.getId(),uid);
     mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",stranger)).andExpect(status().isNotFound());
     mvc.perform(get("/api/learner/assignments/"+assignment).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.lessonConfigs.bubble.timeLimitSeconds").value(60));
     var issued=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",token)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
@@ -141,12 +141,12 @@ class BubbleInteractionIntegrationTest {
     String teacher = accounts.byEmail("instructor@algoventure.edu").id();
     var classroom = classrooms.save(teacher, null,
         new SaveClassroomRequest("Closed custom Bubble", "", ClassroomLevel.BASIC));
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), classroom.getId(), uid);
     var input = List.of(3, -1, 2);
     String assignment = assignments.save(teacher, null,
         new SaveAssignmentRequest(classroom.getId(), "Custom", "", AssignmentStatus.ACTIVE,
             LocalDate.now().plusDays(1), List.of("bubble"),
             Map.of("bubble", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, input)))).getId();
-    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), classroom.getId(), uid);
 
     var accepted = issueAssignedBubble(token, assignment);
     var pending = issueAssignedBubble(token, assignment);
@@ -232,6 +232,34 @@ class BubbleInteractionIntegrationTest {
   }
 
   @Test
+  void standardBubbleRequiresASeparateVerifiedAttemptForEachAssignment() throws Exception {
+    String token = register("bubble.assignment-scope");
+    String learner = accounts.byEmail("bubble.assignment-scope@example.test").id();
+    String teacher = accounts.byEmail("instructor@algoventure.edu").id();
+    var classroom = classrooms.save(teacher, null,
+        new SaveClassroomRequest("Separate Bubble assignments", "", ClassroomLevel.BASIC));
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), classroom.getId(), learner);
+    var due = LocalDate.now().plusDays(7);
+    String first = assignments.save(teacher, null, new SaveAssignmentRequest(classroom.getId(), "Bubble A", "",
+        AssignmentStatus.ACTIVE, due, List.of("bubble"))).getId();
+    String second = assignments.save(teacher, null, new SaveAssignmentRequest(classroom.getId(), "Bubble B", "",
+        AssignmentStatus.ACTIVE, due, List.of("bubble"))).getId();
+
+    UUID firstAttempt = verifiedHardAttempt(token, first);
+    submitBubble(token, firstAttempt, second).andExpect(status().isBadRequest());
+    submitBubble(token, firstAttempt, first).andExpect(status().isOk());
+    submitBubble(token, firstAttempt, first).andExpect(status().isOk());
+    assertEquals(1, lessonCompletions.findAllByAssignmentIdAndUserId(first, learner).size());
+    assertTrue(lessonCompletions.findAllByAssignmentIdAndUserId(second, learner).isEmpty());
+    submitBubble(token, firstAttempt, second).andExpect(status().isBadRequest());
+
+    UUID secondAttempt = verifiedHardAttempt(token, second);
+    submitBubble(token, secondAttempt, second).andExpect(status().isOk());
+    assertEquals(1, lessonCompletions.findAllByAssignmentIdAndUserId(second, learner).size());
+    assertEquals(0, lessonCompletions.findLeaderboardCompletions(List.of(learner)).size());
+  }
+
+  @Test
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   void concurrentRetriesAndSeparateVerifiedAttemptsAwardOneCompletion() throws Exception {
     String suffix = UUID.randomUUID().toString();
@@ -255,7 +283,7 @@ class BubbleInteractionIntegrationTest {
       submitConcurrently(token, mapAttempt, classAttempt, assignmentId);
 
       assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE receipt_recorded AND user_id=?", Integer.class, learner));
-      assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?", Integer.class, learner));
+      assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?", Integer.class, learner));
       assertEquals(1, lessonCompletions.findLeaderboardCompletions(List.of(learner)).size());
       assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",
           Integer.class, assignmentId, learner));
@@ -334,8 +362,7 @@ class BubbleInteractionIntegrationTest {
         requests.add(pool.submit(() -> {
           ready.countDown();
           if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start gate timed out");
-          submitBubble(token, attempt, attempt.equals(classAttempt) ? assignmentId : null)
-              .andExpect(status().isOk()).andExpect(jsonPath("$.completed.bubble").value(true));
+          submitBubble(token, attempt, attempt.equals(classAttempt) ? assignmentId : null).andExpect(status().isOk());
           return null;
         }));
       }

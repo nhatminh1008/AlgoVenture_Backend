@@ -6,7 +6,7 @@ import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 
 @NoArgsConstructor @AllArgsConstructor @EqualsAndHashCode
-public class AssignmentLessonId implements Serializable {
-  private String assignmentId;
-  private String lessonId;
+public class AssignmentTemplateAlgorithmId implements Serializable {
+  private String assignmentTemplateId;
+  private String algorithmId;
 }

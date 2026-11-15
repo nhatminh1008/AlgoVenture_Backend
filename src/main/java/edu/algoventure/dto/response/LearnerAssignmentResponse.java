@@ -20,5 +20,7 @@ public class LearnerAssignmentResponse {
   @JsonInclude(JsonInclude.Include.NON_NULL)
   List<String> completedLessonIds;
   @JsonInclude(JsonInclude.Include.NON_NULL)
+  Map<String, List<Integer>> linkedLevels;
+  @JsonInclude(JsonInclude.Include.NON_NULL)
   String archivedAt;
 }

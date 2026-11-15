@@ -61,8 +61,12 @@ class TreeIntegrationTest {
     return cid;
   }
   org.springframework.test.web.servlet.ResultActions complete(String token, String lesson) throws Exception {
-    if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) return traversal(token, lesson, "web", false);
-    if (edu.algoventure.domain.game.TreeWorkTrace.supports(lesson)) return treeWork(token, lesson, false);
+    return complete(token, lesson, null);
+  }
+
+  private org.springframework.test.web.servlet.ResultActions complete(String token, String lesson, String assignmentId) throws Exception {
+    if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) return traversal(token, lesson, "web", false, assignmentId);
+    if (edu.algoventure.domain.game.TreeWorkTrace.supports(lesson)) return treeWork(token, lesson, false, assignmentId);
     return mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
         .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", lesson, "stage", 1))));
   }
@@ -88,9 +92,10 @@ class TreeIntegrationTest {
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("player").path("score").asInt();
   }
 
-  private org.springframework.test.web.servlet.ResultActions treeWork(String token, String lesson, boolean corrupt) throws Exception {
-    var response = mvc.perform(post("/api/game/me/tree-work-challenges").header("Authorization", token)
-        .param("lessonId", lesson)).andExpect(status().isCreated()).andReturn().getResponse();
+  private org.springframework.test.web.servlet.ResultActions treeWork(String token, String lesson, boolean corrupt, String assignmentId) throws Exception {
+    var issue = post("/api/game/me/tree-work-challenges").header("Authorization", token).param("lessonId", lesson);
+    if (assignmentId != null) issue.param("assignmentId", assignmentId);
+    var response = mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse();
     var challenge = json.readTree(response.getContentAsString());
     var actions = new java.util.ArrayList<Map<String, Object>>();
     for (int round = 0; round < challenge.path("rounds").size(); round++) {
@@ -130,14 +135,18 @@ class TreeIntegrationTest {
       }
     }
     if (corrupt) actions.removeLast();
+    var completion = new java.util.HashMap<String, Object>(Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(),
+        "lessonId", lesson, "stage", 1, "actions", actions));
+    if (assignmentId != null) completion.put("assignmentId", assignmentId);
     return mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
-        .content(json.writeValueAsString(Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(),
-            "lessonId", lesson, "stage", 1, "actions", actions))));
+        .content(json.writeValueAsString(completion)));
   }
 
-  private org.springframework.test.web.servlet.ResultActions traversal(String token, String lesson, String client, boolean rightFirst) throws Exception {
-    var response = mvc.perform(post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
-        .param("lessonId", lesson).param("client", client)).andExpect(status().isCreated()).andReturn().getResponse();
+  private org.springframework.test.web.servlet.ResultActions traversal(String token, String lesson, String client, boolean rightFirst, String assignmentId) throws Exception {
+    var issue = post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("client", client);
+    if (assignmentId != null) issue.param("assignmentId", assignmentId);
+    var response = mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse();
     var id = json.readTree(response.getContentAsString()).path("clientAttemptId").asText();
     var rounds = "tree-dfs".equals(lesson) ? List.of(List.of(0, 1, 3, 4, 2, 5, 6),
         List.of(3, 1, 4, 0, 5, 2, 6), List.of(3, 4, 1, 5, 6, 2, 0)) : rightFirst
@@ -147,8 +156,11 @@ class TreeIntegrationTest {
     for (int round = 0; round < rounds.size(); round++) {
       for (int slot : rounds.get(round)) actions.add(Map.of("action", "visit", "index", slot, "target", round));
     }
+    var completion = new java.util.HashMap<String, Object>(Map.of("clientAttemptId", id,
+        "lessonId", lesson, "stage", 1, "actions", actions));
+    if (assignmentId != null) completion.put("assignmentId", assignmentId);
     return mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
-        .content(json.writeValueAsString(Map.of("clientAttemptId", id, "lessonId", lesson, "stage", 1, "actions", actions))));
+        .content(json.writeValueAsString(completion)));
   }
 
   @Test void newLearnerCompletesTheCurrentTreeRouteAndInstructorReceivesResults() throws Exception {
@@ -159,24 +171,24 @@ class TreeIntegrationTest {
         new SaveAssignmentRequest(cid, "Trees", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), ids));
     complete(token, "tree-dfs").andExpect(status().isBadRequest());
     complete(token, "bst-search").andExpect(status().isBadRequest());
-    complete(token, "tree-basics").andExpect(status().isOk());
+    complete(token, "tree-basics", assignment.getId()).andExpect(status().isOk());
     complete(token, "tree-bfs").andExpect(status().isBadRequest());
-    complete(token, "tree-dfs").andExpect(status().isOk());
-    traversal(token, "tree-bfs", "web", true).andExpect(status().isBadRequest());
-    traversal(token, "tree-bfs", "unity", true).andExpect(status().isOk());
+    complete(token, "tree-dfs", assignment.getId()).andExpect(status().isOk());
+    traversal(token, "tree-bfs", "web", true, assignment.getId()).andExpect(status().isBadRequest());
+    traversal(token, "tree-bfs", "unity", true, assignment.getId()).andExpect(status().isOk());
     for (String id : ids.subList(3, ids.size())) {
-      treeWork(token, id, true).andExpect(status().isBadRequest());
-      complete(token, id).andExpect(status().isOk());
+      treeWork(token, id, true, assignment.getId()).andExpect(status().isBadRequest());
+      complete(token, id, assignment.getId()).andExpect(status().isOk());
     }
     var current = state(token);
-    for (String id : ids) assertTrue(current.path("completed").path(id).asBoolean(), id);
+    for (String id : ids) assertFalse(current.path("completed").path(id).asBoolean(), id);
     Set<String> rules = new HashSet<>();
     current.path("lessonRules").forEach(rule -> rules.add(rule.path("id").asText()));
     assertTrue(rules.containsAll(ids));
     assertFalse(rules.contains("tree-traversal")); assertFalse(rules.contains("bst"));
     assertEquals(6, assignedCount(assignment.getId()));
     assertEquals(100L, store.student("enrollment", uid, cid, "Tree", "test").getProgressPercent());
-    assertEquals(600, score(token));
+    assertEquals(0, score(token));
     for (String retired : List.of("tree-traversal", "bst")) {
       complete(token, retired).andExpect(status().isNotFound());
       assertThrows(ApplicationException.class, () -> assignments.save(uid("instructor@algoventure.edu"), null,
@@ -204,7 +216,7 @@ class TreeIntegrationTest {
       migration(); migration();
     }, () -> {
       String token=legacyToken(email);
-      assertEquals(List.of("tree-dfs","tree-bfs"),jdbc.queryForList("SELECT lesson_id FROM assignment_lessons WHERE assignment_id=? ORDER BY sort_order",String.class,aid));
+      assertEquals(List.of("tree-dfs","tree-bfs"),jdbc.queryForList("SELECT algorithm_id FROM assignment_template_algorithms WHERE assignment_template_id=? ORDER BY sort_order",String.class,aid));
       assertEquals("Closed",fixtures.scalar("SELECT status FROM assignments WHERE id=?",String.class,removed));
       for(String id:List.of("tree-dfs","tree-bfs")) {
         assertEquals("Draft",fixtures.scalar("SELECT status FROM algorithms WHERE id=?",String.class,id));
@@ -275,7 +287,7 @@ class TreeIntegrationTest {
         .content(json.writeValueAsString(completion)));
   }
 
-  @Test void freeCompletionDoesNotCompleteCustomOrExpiredAssignments() throws Exception {
+  @Test void freeCompletionDoesNotCountForAnyAssignment() throws Exception {
     String token = learner("custom.isolation@example.test"), uid = uid("custom.isolation@example.test");
     String cid = classroom(uid), owner = uid("instructor@algoventure.edu");
     completion(uid, "bubble");
@@ -283,7 +295,9 @@ class TreeIntegrationTest {
     String custom = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Custom", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"), Map.of("selection", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, List.of(2,1))))).getId();
     String expired = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Expired", "", AssignmentStatus.ACTIVE, LocalDate.now().minusDays(1), List.of("selection"))).getId();
     selectionCompletion(token, null).andExpect(status().isOk());
-    assertEquals(1, assignedCount(regular)); assertEquals(0, assignedCount(custom)); assertEquals(0, assignedCount(expired));
+    assertEquals(0, assignedCount(regular)); assertEquals(0, assignedCount(custom)); assertEquals(0, assignedCount(expired));
+    selectionCompletion(token, regular).andExpect(status().isOk());
+    assertEquals(1, assignedCount(regular)); assertEquals(0, assignedCount(custom));
     selectionCompletion(token, custom).andExpect(status().isOk());
     assertEquals(1, assignedCount(custom)); assertEquals(0, assignedCount(expired));
   }

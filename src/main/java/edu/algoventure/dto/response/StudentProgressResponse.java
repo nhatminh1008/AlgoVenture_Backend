@@ -13,4 +13,5 @@ public class StudentProgressResponse {
   int completedLessons;
   int assignedLessons;
   Long progressPercent;
+  String userId;
 }

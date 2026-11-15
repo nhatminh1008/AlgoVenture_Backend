@@ -38,7 +38,7 @@ public class GameStateServiceImpl implements GameStateService {
   @Override
   public GameStateResponse state(String uid) {
     var learner = accounts.findGameProfile(uid).orElseThrow(ResourceNotFoundException::new);
-    var history = acceptedAttempts.findTop50ByUserIdAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(uid).stream()
+    var history = acceptedAttempts.findTop50ByUserIdAndAssignmentIdIsNullAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(uid).stream()
         .map(event -> new PracticeHistoryEntryResponse(event.getLessonId(), event.getCompletedAt().toString())).toList();
     var dates = activityDays.findAllByUserIdOrderByActivityDate(uid).stream()
         .map(LearnerActivityDay::getActivityDate).map(LocalDate::toString).toList();

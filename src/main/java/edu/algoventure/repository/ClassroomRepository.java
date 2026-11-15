@@ -51,14 +51,6 @@ public interface ClassroomRepository extends JpaRepository<Classroom,String> {
       """)
   Optional<Classroom> lockForQuiz(String quizId, String userId);
 
-  @Query("""
-      select classroom from Classroom classroom
-      where classroom.archivedAt is null and exists (
-          select 1 from Enrollment enrollment where enrollment.classId = classroom.id and enrollment.userId = :userId)
-      order by classroom.id
-      """)
-  @Lock(LockModeType.PESSIMISTIC_READ)
-  List<Classroom> lockActiveForLearner(String userId);
   Optional<Classroom> findByIdAndInstructorId(String id, String instructorId);
   List<Classroom> findAllByInstructorIdOrderByCreatedAt(String instructorId);
 

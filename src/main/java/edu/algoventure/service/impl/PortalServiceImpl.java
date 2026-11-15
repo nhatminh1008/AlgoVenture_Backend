@@ -142,7 +142,8 @@ public class PortalServiceImpl implements PortalService {
   @Override public AssignmentResponse assignment(Assignment value) {
     return new AssignmentResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
         value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getLessonIds(), new TypeReference<>() {}),
-        decode(value.getLessonConfigs(), new TypeReference<>() {}), archiveTime(value.getArchivedAt()));
+        decode(value.getLessonConfigs(), new TypeReference<>() {}), archiveTime(value.getArchivedAt()),
+        value.getAssignmentTemplate().getId(), value.getRecipientUserIds().size());
   }
   @Override
   public QuizResponse quiz(Quiz value) {
@@ -185,9 +186,11 @@ public class PortalServiceImpl implements PortalService {
     var students = enrolled.stream().sorted(Comparator.comparing(row -> accountById.get(row.getUserId()).getName()))
         .map(row -> {
           var account = accountById.get(row.getUserId());
-          return studentResponse(row.getId(), row.getClassId(), account.getName(), account.getEmail(),
+          return studentResponse(row.getId(), row.getUserId(), row.getClassId(), account.getName(), account.getEmail(),
               scores.getOrDefault(new StudentClass(row.getUserId(), row.getClassId()), List.of()),
-              gradedByClass.getOrDefault(row.getClassId(), List.of()), completions.getOrDefault(row.getUserId(), List.of()));
+              gradedByClass.getOrDefault(row.getClassId(), List.of()).stream()
+                  .filter(assignment -> assignment.getRecipientUserIds().contains(row.getUserId())).toList(),
+              completions.getOrDefault(row.getUserId(), List.of()));
         }).toList();
     return new InstructorStateResponse(owned.stream().map(this::classroom).toList(),
         assigned.stream().map(this::assignment).toList(), quizResponses(quizzes.findAllByClassIdInOrderByCreatedAt(classIds)), students);
@@ -201,15 +204,16 @@ public class PortalServiceImpl implements PortalService {
 
   @Override
   public StudentProgressResponse student(String enrollmentId, String userId, String classId, String name, String email) {
-    var assigned = assignments.findAllByClassIdAndStatusNot(classId, AssignmentStatus.DRAFT);
+    var assigned = assignments.findAllByClassIdAndStatusNot(classId, AssignmentStatus.DRAFT).stream()
+        .filter(assignment -> assignment.getRecipientUserIds().contains(userId)).toList();
     var scores = quizAttempts.findBestScores(List.of(classId), List.of(userId)).stream()
         .map(QuizAttemptRepository.BestScore::getScore).toList();
     var completions = assignmentCompletions.findAllByAssignmentIdInAndUserId(
         assigned.stream().map(Assignment::getId).toList(), userId);
-    return studentResponse(enrollmentId, classId, name, email, scores, assigned, completions);
+    return studentResponse(enrollmentId, userId, classId, name, email, scores, assigned, completions);
   }
 
-  private StudentProgressResponse studentResponse(String enrollmentId, String classId, String name, String email,
+  private StudentProgressResponse studentResponse(String enrollmentId, String userId, String classId, String name, String email,
       List<Integer> scores, List<Assignment> assigned, List<CompletionRecord> completions) {
     var completedByAssignment = completions.stream().collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));
     int required = 0;
@@ -223,7 +227,7 @@ public class PortalServiceImpl implements PortalService {
     var average = scores.stream().mapToInt(Integer::intValue).average();
     return new StudentProgressResponse(enrollmentId, classId, name, email,
         average.isPresent() ? Math.round(average.getAsDouble()) : null, scores.size(), finished, required,
-        required == 0 ? null : Math.round(finished * 100.0 / required));
+        required == 0 ? null : Math.round(finished * 100.0 / required), userId);
   }
 
   @Override public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId) {

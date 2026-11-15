@@ -137,8 +137,9 @@ class AdaptiveMultiGameTest {
   @Test void assignmentMembershipAndPrerequisitesAreScopedToSelectedLesson() {
     UUID assignmentId = UUID.randomUUID();
     when(assignments.findActiveForLearner(assignmentId.toString(),"learner",AssignmentStatus.ACTIVE))
-        .thenReturn(Optional.of(new Assignment(assignmentId.toString(),"class","title","",AssignmentStatus.ACTIVE,
-            null,"[\"linear\"]","{}")));
+        .thenReturn(Optional.of(new Assignment(assignmentId.toString(), "class",
+            new edu.algoventure.model.AssignmentTemplate("template", "teacher", "title", "", "[\"linear\"]", "{}"),
+            AssignmentStatus.ACTIVE, null, List.of("learner"), null)));
     assertDoesNotThrow(() -> service.eligible("learner",assignmentId,"linear"));
     assertThrows(ResourceNotFoundException.class,() -> service.eligible("learner",assignmentId,"binary"));
     publish("binary");

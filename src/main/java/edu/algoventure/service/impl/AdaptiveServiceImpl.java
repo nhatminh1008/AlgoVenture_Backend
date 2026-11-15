@@ -66,6 +66,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     }
     var lesson = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED);
     if (lesson.isEmpty()) return null;
+    if (assignmentId != null) return lesson.get();
     var config = (Map<?, ?>) s.decode(lesson.get().getConfig());
     var prerequisites = (List<?>) config.get("prerequisites");
     var required = new LinkedHashSet<>(LessonPrerequisites.requiredBefore(lessonId));

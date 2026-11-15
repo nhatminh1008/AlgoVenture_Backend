@@ -40,9 +40,9 @@ class NormalizedAssignmentIntegrationTest {
     assertEquals(List.of("selection","bubble","insertion"),json.readValue(stored.getLessonIds(),List.class));
     assertEquals(changed.getLessonIds(),json.readValue(stored.getLessonIds(),List.class));
     assertEquals(json.valueToTree(Map.of("bubble",custom)),json.readTree(stored.getLessonConfigs()));
-    assertEquals(3,db.scalar("SELECT count(*) FROM assignment_lessons WHERE assignment_id=?",Integer.class,created.getId()));
-    assertEquals(0,db.scalar("SELECT count(*) FROM assignment_lessons WHERE assignment_id=? AND lesson_id='merge'",Integer.class,created.getId()));
-    assertEquals(1,db.scalar("SELECT count(*) FROM assignment_lessons WHERE assignment_id=? AND configured",Integer.class,created.getId()));
+    assertEquals(3,db.scalar("SELECT count(*) FROM assignment_template_algorithms WHERE assignment_template_id=?",Integer.class,created.getAssignmentTemplateId()));
+    assertEquals(0,db.scalar("SELECT count(*) FROM assignment_template_algorithms WHERE assignment_template_id=? AND algorithm_id='merge'",Integer.class,created.getAssignmentTemplateId()));
+    assertEquals(1,db.scalar("SELECT count(*) FROM assignment_template_algorithms WHERE assignment_template_id=? AND configured",Integer.class,created.getAssignmentTemplateId()));
     assertEquals(0,db.scalar("SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='assignments' AND column_name IN ('lesson_ids','lesson_configs')",Integer.class));
   }
 
@@ -50,11 +50,12 @@ class NormalizedAssignmentIntegrationTest {
     String owner=accounts.byEmail("instructor@algoventure.edu").id();
     String classroom=classrooms.save(owner,null,new SaveClassroomRequest("Config presence", "", ClassroomLevel.BASIC)).getId();
     String id=UUID.randomUUID().toString();
-    repository.saveAndFlush(new Assignment(id,classroom,"Imported","",AssignmentStatus.DRAFT,null,
-        "[\"bubble\",\"selection\"]","{\"bubble\":{}}"));
+    var template = new edu.algoventure.model.AssignmentTemplate(id, owner, "Imported", "", "[\"bubble\",\"selection\"]", "{\"bubble\":{}}");
+    entities.persist(template);
+    repository.saveAndFlush(new Assignment(id, classroom, template, AssignmentStatus.DRAFT, null, List.of(), null));
     entities.clear();
     var stored=repository.findById(id).orElseThrow();
     assertEquals(json.readTree("{\"bubble\":{}}"),json.readTree(stored.getLessonConfigs()));
-    assertEquals(1,db.scalar("SELECT count(*) FROM assignment_lessons WHERE assignment_id=? AND configured",Integer.class,id));
+    assertEquals(1,db.scalar("SELECT count(*) FROM assignment_template_algorithms WHERE assignment_template_id=? AND configured",Integer.class,id));
   }
 }
