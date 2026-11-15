@@ -1,5 +1,6 @@
 package edu.algoventure.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
 import edu.algoventure.dto.response.FeatureResponse;
@@ -21,6 +22,7 @@ import edu.algoventure.dto.request.UpdateSettingsRequest;
 import edu.algoventure.dto.request.UpdateUserRequest;
 
 import edu.algoventure.service.AdminService;
+import edu.algoventure.service.CatalogService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.*;
 public class AdminController {
 
     private final AdminService adminService;
+    private final CatalogService catalog;
 
     @GetMapping("/users")
     public ResponseEntity<List<AccountResponse>> getAllUsers() {
@@ -117,6 +120,11 @@ public class AdminController {
     @GetMapping("/export")
     public ResponseEntity<AdminExportResponse> exportData() {
         return ResponseEntity.ok(adminService.export());
+    }
+
+    @GetMapping("/curriculum")
+    public ResponseEntity<JsonNode> getCurriculum() {
+        return ResponseEntity.ok(catalog.classroomTopics(false));
     }
 
     @GetMapping("/classes")

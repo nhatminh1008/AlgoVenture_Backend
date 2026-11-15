@@ -153,6 +153,40 @@ class PortalIntegrationTest {
   }
 
   @Test
+  void adminClassroomTopicsFollowDatabaseAndCanBeUsedForAssignments() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+    jdbc.update("UPDATE algorithms SET topic_id='tree' WHERE id='bst-delete'");
+
+    mvc.perform(get("/api/admin/curriculum").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == 'tree')].label").value(org.hamcrest.Matchers.contains("Cây")))
+        .andExpect(jsonPath("$[?(@.id == 'tree')].lessons[0][0]").value(org.hamcrest.Matchers.contains("bst-delete")));
+    mvc.perform(get("/api/admin/curriculum").session(instructor)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/instructor/curriculum").session(instructor))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == 'tree')].id").value(org.hamcrest.Matchers.contains("tree")))
+        .andExpect(jsonPath("$[?(@.id == 'data-structures')].id")
+            .value(org.hamcrest.Matchers.contains("data-structures")));
+
+    String instructorId = users.byEmail("instructor@algoventure.edu").id();
+    var classroom = body(mvc.perform(post("/api/admin/classes").session(admin).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(Map.of(
+                "name", "Tree topic from database", "description", "", "topicId", "tree", "level", "basic",
+                "instructorId", instructorId))))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.topicId").value("tree")).andReturn());
+    String classId = classroom.path("id").asText();
+    mvc.perform(put("/api/admin/classes/" + classId).session(admin).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(Map.of(
+                "name", "Updated tree classroom", "description", "", "topicId", "tree", "level", "basic",
+                "instructorId", instructorId))))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.topicId").value("tree"));
+    mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf()).contentType("application/json")
+            .content(json.writeValueAsString(assignment(classId, "Draft", List.of("bst-delete")))))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.lessonIds[0]").value("bst-delete"));
+  }
+
+  @Test
   void adminCanReassignClassAndManageItsMembers() throws Exception {
     var admin = login("admin");
     var instructor = login("instructor");
