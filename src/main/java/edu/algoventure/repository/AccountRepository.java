@@ -19,22 +19,14 @@ import org.springframework.data.jpa.repository.Modifying;
  * Spring Data access to the existing app_users table.
  */
 public interface AccountRepository extends JpaRepository<Account, String> {
-<<<<<<< Updated upstream
     Optional<Account> findByEmail(String email);
-=======
-  Optional<Account> findByEmail(String email);
-  Optional<Account> findByUsername(String username);
->>>>>>> Stashed changes
+    Optional<Account> findByUsername(String username);
 
     @Query("select account.id from Account account where account.email = :email")
     Optional<String> findIdByEmail(String email);
 
-<<<<<<< Updated upstream
     boolean existsByEmail(String email);
-=======
-  boolean existsByEmail(String email);
-  boolean existsByGoogleSubjectAndIdNot(String googleSubject, String id);
->>>>>>> Stashed changes
+    boolean existsByGoogleSubjectAndIdNot(String googleSubject, String id);
 
     List<Account> findAllByOrderByJoinedDesc();
 

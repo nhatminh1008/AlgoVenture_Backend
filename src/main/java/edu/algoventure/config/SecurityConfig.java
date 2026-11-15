@@ -64,28 +64,6 @@ public class SecurityConfig {
                             if (passwordResetEnabled) reset.permitAll();
                             else reset.denyAll();
                             a.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health")
-<<<<<<< Updated upstream
-                                    .permitAll()
-                                    .requestMatchers(HttpMethod.POST,
-                                            "/api/auth/registrations", "/api/auth/registrations/verify",
-                                            "/api/auth/registrations/{id}/resend")
-                                    .permitAll()
-                                    .requestMatchers(
-                                            "/swagger-ui.html",
-                                            "/swagger-ui/**",
-                                            "/v3/api-docs",
-                                            "/v3/api-docs/**",
-                                            "/v3/api-docs.yaml")
-                                    .permitAll()
-                                    .requestMatchers("/api/admin/**")
-                                    .hasRole(UserRole.ADMIN.name())
-                                    .requestMatchers("/api/instructor/**")
-                                    .hasRole(UserRole.INSTRUCTOR.name())
-                                    .requestMatchers("/api/**")
-                                    .authenticated()
-                                    .anyRequest()
-                                    .denyAll();
-=======
                                         .permitAll()
                                         .requestMatchers(HttpMethod.GET, "/api/auth/google", "/api/auth/google/callback",
                                                 "/api/auth/google/onboarding")
@@ -111,7 +89,6 @@ public class SecurityConfig {
                                         .authenticated()
                                         .anyRequest()
                                         .denyAll();
->>>>>>> Stashed changes
                         })
                 .exceptionHandling(
                         e ->

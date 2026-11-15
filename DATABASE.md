@@ -1,10 +1,6 @@
-# Database hiện hành — Flyway V31
+# Database hiện hành — Flyway V33
 
-<<<<<<< Updated upstream
-Tài liệu mô tả schema sau khi áp dụng đến [V31__drop_classroom_topic_columns.sql](src/main/resources/db/migration/V31__drop_classroom_topic_columns.sql). Schema có **26 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway.
-=======
-Schema hiện hành có **27 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. V28 hợp nhất dữ liệu game, V29 thêm giới hạn thời gian cho từng đề, V30 thêm liên kết Google và V31 thêm tên đăng nhập cùng phiên hoàn thiện tài khoản. Dùng lịch sử Flyway để kiểm tra phiên bản của database đang triển khai.
->>>>>>> Stashed changes
+Schema hiện hành có **27 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. V28 hợp nhất dữ liệu game, V29 thêm giới hạn thời gian cho từng đề, V30 và V31 cập nhật chủ đề lớp học, V32 thêm liên kết Google và V33 thêm tên đăng nhập cùng phiên hoàn thiện tài khoản. Dùng lịch sử Flyway để kiểm tra phiên bản của database đang triển khai.
 
 Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentLessonId` là kiểu khóa Java, không phải bảng riêng. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học. Không có bảng `lessons` hoặc `topics` riêng.
 

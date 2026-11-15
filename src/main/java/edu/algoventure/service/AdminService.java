@@ -1,5 +1,6 @@
 package edu.algoventure.service;
 
+import edu.algoventure.enums.UserRole;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
@@ -28,6 +29,8 @@ public interface AdminService {
     AccountResponse createUser(Authentication a, CreateUserRequest v);
 
     void lockUser(Authentication a, String id);
+    void unlockUser(Authentication a, String id);
+    AccountResponse changeUserRole(Authentication a, String id, UserRole role);
 
     AccountResponse updateMyProfile(Authentication a, UpdateAdminProfileRequest v);
 

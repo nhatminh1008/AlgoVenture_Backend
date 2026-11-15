@@ -19,39 +19,25 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 public class LoginRequest {
-<<<<<<< Updated upstream
-    @NotBlank
-    @Email
-    @Size(max = 254)
-    private String email;
-    @NotBlank
-    @Size(max = 100)
-    private String password;
+    @Email @Size(max=254) private String email;
+    @Pattern(regexp = UsernamePolicy.PATTERN, message = UsernamePolicy.MESSAGE) private String username;
+    @NotBlank @Size(max=100) private String password;
 
     public void setEmail(String email) {
         this.email = email == null ? null : email.trim();
     }
-=======
-  @Email @Size(max=254) private String email;
-  @Pattern(regexp = UsernamePolicy.PATTERN, message = UsernamePolicy.MESSAGE) private String username;
-  @NotBlank @Size(max=100) private String password;
 
-  public void setEmail(String email) {
-    this.email = email == null ? null : email.trim();
-  }
+    public void setUsername(String username) {
+        this.username = username == null ? null : username.strip();
+    }
 
-  public void setUsername(String username) {
-    this.username = username == null ? null : username.strip();
-  }
+    @AssertTrue(message = "Hãy nhập một email hoặc tên đăng nhập.")
+    @JsonIgnore
+    public boolean isIdentifierProvided() {
+        return (email != null && !email.isBlank()) != (username != null && !username.isBlank());
+    }
 
-  @AssertTrue(message = "Hãy nhập một email hoặc tên đăng nhập.")
-  @JsonIgnore
-  public boolean isIdentifierProvided() {
-    return (email != null && !email.isBlank()) != (username != null && !username.isBlank());
-  }
-
-  public String identifier() {
-    return username != null && !username.isBlank() ? username : email;
-  }
->>>>>>> Stashed changes
+    public String identifier() {
+        return username != null && !username.isBlank() ? username : email;
+    }
 }

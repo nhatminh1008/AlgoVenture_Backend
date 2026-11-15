@@ -14,11 +14,7 @@ import edu.algoventure.service.AccountService;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
-<<<<<<< Updated upstream
-
-=======
 import org.springframework.dao.DataIntegrityViolationException;
->>>>>>> Stashed changes
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -36,35 +32,21 @@ public class AccountServiceImpl implements AccountService {
         this.passwords = passwords;
     }
 
-<<<<<<< Updated upstream
     @Override
     @Transactional(readOnly = true)
-    public AccountResponse authenticate(String email, String password) {
-        var account = accounts.findByEmail(email.trim().toLowerCase(Locale.ROOT))
-                .orElseThrow(() -> ApplicationException.authenticationFailed("Email chưa được đăng ký."));
+    public AccountResponse authenticate(String identifier, String password) {
+        String normalized = identifier.strip().toLowerCase(Locale.ROOT);
+        boolean emailLogin = normalized.contains("@");
+        String invalidUsername = "Tên đăng nhập hoặc mật khẩu không đúng.";
+        var result = emailLogin ? accounts.findByEmail(normalized) : accounts.findByUsername(normalized);
+        var account = result.orElseThrow(() -> ApplicationException.authenticationFailed(
+                emailLogin ? "Email chưa được đăng ký." : invalidUsername));
         if (!passwords.matches(password, account.getPasswordHash()))
-            throw ApplicationException.authenticationFailed("Mật khẩu không đúng.");
+            throw ApplicationException.authenticationFailed(emailLogin ? "Mật khẩu không đúng." : invalidUsername);
         if (!account.getStatus().allowsAuthentication())
             throw new AccountStatusException(account.getStatus());
         return publicAccount(account);
     }
-=======
-  @Override
-  @Transactional(readOnly = true)
-  public AccountResponse authenticate(String identifier, String password) {
-    String normalized = identifier.strip().toLowerCase(Locale.ROOT);
-    boolean emailLogin = normalized.contains("@");
-    String invalidUsername = "Tên đăng nhập hoặc mật khẩu không đúng.";
-    var result = emailLogin ? accounts.findByEmail(normalized) : accounts.findByUsername(normalized);
-    var account = result.orElseThrow(() -> ApplicationException.authenticationFailed(
-        emailLogin ? "Email chưa được đăng ký." : invalidUsername));
-    if (!passwords.matches(password, account.getPasswordHash()))
-      throw ApplicationException.authenticationFailed(emailLogin ? "Mật khẩu không đúng." : invalidUsername);
-    if (!account.getStatus().allowsAuthentication())
-      throw new AccountStatusException(account.getStatus());
-    return publicAccount(account);
-  }
->>>>>>> Stashed changes
 
     public AccountResponse byEmail(String email) {
         return accounts.findByEmail(email.toLowerCase(Locale.ROOT))
@@ -123,6 +105,14 @@ public class AccountServiceImpl implements AccountService {
         accounts.flush();
     }
 
+    @Override
+    public AccountResponse changeRole(String id, UserRole role) {
+        var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
+        account.changeRole(role);
+        accounts.flush();
+        return publicAccount(account);
+    }
+
     public AccountResponse updatePersonal(
             String id, String email, String name, LocalDate dateOfBirth, String phone, String address) {
         var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
@@ -145,11 +135,25 @@ public class AccountServiceImpl implements AccountService {
         return publicAccount(account);
     }
 
-<<<<<<< Updated upstream
+    @Override
+    public AccountResponse changeUsername(String id, String value) {
+        String username = UsernamePolicy.normalize(value);
+        var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
+        if (!account.getStatus().allowsAuthentication()) throw new AccountStatusException(account.getStatus());
+        account.changeUsername(username);
+        try {
+            accounts.flush();
+        } catch (DataIntegrityViolationException e) {
+            throw ApplicationException.resourceConflict("Tên đăng nhập đã được sử dụng.");
+        }
+        return publicAccount(account);
+    }
+
     private AccountResponse publicAccount(Account account) {
         return AccountResponse.builder()
                 .id(account.getId())
                 .email(account.getEmail())
+                .username(account.getUsername())
                 .name(account.getName())
                 .role(account.getRole().value())
                 .status(account.getStatus().value())
@@ -160,35 +164,4 @@ public class AccountServiceImpl implements AccountService {
                 .address(account.getAddress())
                 .build();
     }
-=======
-  @Override
-  public AccountResponse changeUsername(String id, String value) {
-    String username = UsernamePolicy.normalize(value);
-    var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
-    if (!account.getStatus().allowsAuthentication()) throw new AccountStatusException(account.getStatus());
-    account.changeUsername(username);
-    try {
-      accounts.flush();
-    } catch (DataIntegrityViolationException e) {
-      throw ApplicationException.resourceConflict("Tên đăng nhập đã được sử dụng.");
-    }
-    return publicAccount(account);
-  }
-
-  private AccountResponse publicAccount(Account account) {
-    return AccountResponse.builder()
-        .id(account.getId())
-        .email(account.getEmail())
-        .username(account.getUsername())
-        .name(account.getName())
-        .role(account.getRole().value())
-        .status(account.getStatus().value())
-        .authVersion(account.getAuthVersion())
-        .joined(account.getJoined().toInstant().toString())
-        .dateOfBirth(account.getDateOfBirth())
-        .phone(account.getPhone())
-        .address(account.getAddress())
-        .build();
-  }
->>>>>>> Stashed changes
 }

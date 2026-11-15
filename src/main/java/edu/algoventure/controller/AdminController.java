@@ -1,5 +1,7 @@
 package edu.algoventure.controller;
 
+import edu.algoventure.enums.UserRole;
+import jakarta.validation.constraints.NotNull;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
@@ -42,6 +44,11 @@ public class AdminController {
         return ResponseEntity.ok(adminService.allUsers());
     }
 
+    @GetMapping("/users/access-actions")
+    public ResponseEntity<Void> accountAccessActions() {
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/users")
     public ResponseEntity<AccountResponse> createUser(Authentication authentication,
                                                       @Valid @RequestBody CreateUserRequest createUser) {
@@ -54,6 +61,20 @@ public class AdminController {
         adminService.lockUser(authentication, userId);
         return ResponseEntity.noContent().build();
     }
+
+    @PutMapping("/users/{userId}/unlock")
+    public ResponseEntity<Void> unlockUser(Authentication authentication, @PathVariable String userId) {
+        adminService.unlockUser(authentication, userId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/users/{userId}/role")
+    public AccountResponse changeUserRole(Authentication authentication, @PathVariable String userId,
+                                          @Valid @RequestBody RoleChange request) {
+        return adminService.changeUserRole(authentication, userId, request.role());
+    }
+
+    public record RoleChange(@NotNull UserRole role) {}
 
     @PutMapping("/me/profile")
     public ResponseEntity<AccountResponse> updateMyProfile(Authentication authentication,
