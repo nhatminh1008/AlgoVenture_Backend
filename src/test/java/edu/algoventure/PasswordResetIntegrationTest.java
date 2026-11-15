@@ -42,6 +42,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 @SpringBootTest(properties = {
+    "app.auth.password-reset.enabled=true",
     "spring.mail.host=127.0.0.1",
     "spring.mail.properties[mail.smtp.auth]=false",
     "spring.mail.properties[mail.smtp.starttls.enable]=false",

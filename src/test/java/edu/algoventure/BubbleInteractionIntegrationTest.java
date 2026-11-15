@@ -208,6 +208,29 @@ class BubbleInteractionIntegrationTest {
     assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND client_attempt_id=?",Integer.class,id.toString()));
   }
 
+  @Test void configuredChallengeTimerIsKeptWhenAnAdminEditsTheLessonDuringPlay() throws Exception {
+    String token = register("bubble.timer-snapshot");
+    fixtures.update("UPDATE algorithms SET config=? WHERE id='bubble'", "{\"timeLimit\":137}");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").header("Authorization", token))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(137))
+        .andReturn().getResponse().getContentAsString());
+    var input = new ArrayList<Integer>();
+    issued.path("input").forEach(value -> input.add(value.asInt()));
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+
+    fixtures.update("UPDATE algorithms SET config=? WHERE id='bubble'", "{\"timeLimit\":95}");
+    var timeout = event(1, "timed_out", 137000);
+    timeout.put("reason", "timeout");
+    var log = header(input, List.of(timeout));
+    log.put("difficulty", "hard");
+    log.put("timeLimitSeconds", 95);
+    upload(token, id, log).andExpect(status().isBadRequest());
+    log.put("timeLimitSeconds", 137);
+    upload(token, id, log).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("timed_out"));
+    mvc.perform(post("/api/game/me/bubble-challenges").header("Authorization", token))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(95));
+  }
+
   @Test
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   void concurrentRetriesAndSeparateVerifiedAttemptsAwardOneCompletion() throws Exception {

@@ -94,6 +94,8 @@ Với database đã chạy `V24__consolidate_game_persistence.sql` cũ, backend 
 
 V30 cập nhật `algorithms.topic_id` sang `array`, `linked`, `stack`, `queue`, `tree` hoặc `graph` theo ID bài. V31 xóa `topic_id` và `topic_ids` khỏi `classrooms`. Các bài được chọn nằm trong `assignment_lessons`; danh mục bộ thử thách nhóm các bài theo `algorithms.topic_id`.
 
+V29 thêm giới hạn thời gian đã cấp vào `game_challenges`. V29.1 giữ nội dung của migration chủ đề lớp từng mang số V29 ở bản local. Khi checksum và tên script cũ khớp, backend cập nhật bản ghi lịch sử đó sang V29.1 và áp dụng V29 giới hạn thời gian còn thiếu.
+
 Trước khi nâng database đang sử dụng, tạo backup có thể phục hồi, dừng ứng dụng ghi dữ liệu, chạy thử migration trên bản phục hồi riêng và so sánh dữ liệu/API. Dùng backend và frontend cùng bản khi thử luồng giao bài. Khôi phục về phiên bản trước cần bản backup và mã backend tương ứng; không có down-migration tự động.
 
 Các regression test gồm `ConsolidationMigrationTest` (bảo toàn và từ chối dữ liệu mâu thuẫn), `AccountGameProfileIntegrationTest` (profile và SQL không tải ảnh khi auth), `ConsolidatedCompletionIntegrationTest`, `NormalizedAssignmentIntegrationTest`, cùng các test lịch sử Flyway từ schema cũ. Test dùng PostgreSQL riêng, không trỏ vào database đang sử dụng.

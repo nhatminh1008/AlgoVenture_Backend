@@ -136,11 +136,15 @@ class FlywayCompatibilityIntegrationTest {
       assertEquals("V24__registration_email_verification.sql", historyRow(schema, "24").get("script"));
       var afterData = tableRows(schema, beforeData.keySet());
       afterData.put("algorithms", algorithmRowsWithoutTopic(schema));
+      afterData.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
       assertEquals(beforeData, afterData);
-      assertEquals("V29__add_classroom_topic_ids.sql", historyRow(schema, "29").get("script"));
+      assertEquals("V29__snapshot_game_challenge_time_limit.sql", historyRow(schema, "29").get("script"));
+      assertEquals("V29_1__add_classroom_topic_ids.sql", historyRow(schema, "29.1").get("script"));
       assertEquals("V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql", historyRow(schema, "30").get("script"));
       assertEquals("V31__drop_classroom_topic_columns.sql", historyRow(schema, "31").get("script"));
       assertEquals(List.of("array"), db.queryForList("SELECT DISTINCT topic_id FROM " + schema + ".algorithms", String.class));
+      assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + schema
+          + ".game_challenges WHERE time_limit_seconds IS NOT NULL", Integer.class));
       for (String table : AUTH_TABLES) assertTrue(tableExists(schema, table), table);
       assertEquals(26, tableRows(schema).size());
       assertEquals("data:image/png;base64,original-image-evidence", db.queryForObject(
@@ -153,7 +157,44 @@ class FlywayCompatibilityIntegrationTest {
       assertEquals(completeHistory, allHistory(schema));
       var rerunData = tableRows(schema, beforeData.keySet());
       rerunData.put("algorithms", algorithmRowsWithoutTopic(schema));
+      rerunData.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
       assertEquals(beforeData, rerunData);
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"29", "30", "31"})
+  void remapsLocalClassroomV29AndAppliesSharedTimerMigration(String target) throws Exception {
+    String schema = newSchema();
+    try {
+      Path oldSql = copyMigrationSql(false, true);
+      for (String name : List.of(CONSOLIDATION, "V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql",
+          "V31__drop_classroom_topic_columns.sql")) {
+        try (var input = new ClassPathResource("db/migration/" + name).getInputStream()) {
+          Files.copy(input, oldSql.resolve(name));
+        }
+      }
+      try (var input = new ClassPathResource("db/migration/V29_1__add_classroom_topic_ids.sql").getInputStream()) {
+        Files.copy(input, oldSql.resolve("V29__add_classroom_topic_ids.sql"));
+      }
+      historicalFlyway(schema, oldSql, "23").migrate();
+      seedConsolidationFixture(schema);
+      historicalFlyway(schema, oldSql, target).migrate();
+      var priorTopics = new LinkedHashMap<>(historyRow(schema, "29"));
+      var priorAssignments = tableRows(schema, List.of("assignments", "assignment_lessons"));
+      var upgrade = flyway(schema);
+      strategy.migrate(upgrade);
+      upgrade.validate();
+      priorTopics.put("version", "29.1");
+      priorTopics.put("script", "V29_1__add_classroom_topic_ids.sql");
+      assertEquals(priorTopics, historyRow(schema, "29.1"));
+      assertEquals("V29__snapshot_game_challenge_time_limit.sql", historyRow(schema, "29").get("script"));
+      assertEquals(0, db.queryForObject("SELECT count(*) FROM " + schema + ".game_challenges WHERE time_limit_seconds IS NOT NULL", Integer.class));
+      assertEquals(priorAssignments, tableRows(schema, priorAssignments.keySet()));
+      assertNoClassroomTopicColumns(schema);
       assertEquals(0, upgrade.migrate().migrationsExecuted);
     } finally {
       db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
@@ -322,7 +363,9 @@ class FlywayCompatibilityIntegrationTest {
     Path directory = Files.createDirectory(temp.resolve("sql-" + UUID.randomUUID()));
     for (var resource : new PathMatchingResourcePatternResolver().getResources("classpath:db/migration/V*.sql")) {
       String name = resource.getFilename();
-      int version = Integer.parseInt(name.substring(1, name.indexOf("__")));
+      String versionText = name.substring(1, name.indexOf("__"));
+      if (versionText.contains("_")) continue;
+      int version = Integer.parseInt(versionText);
       if (version <= 23 || (!oldConsolidation && (version == 25 || version == 27
           || includeRegistration && version == 24))) {
         try (var input = resource.getInputStream()) { Files.copy(input, directory.resolve(name)); }
@@ -373,6 +416,11 @@ class FlywayCompatibilityIntegrationTest {
   private List<String> algorithmRowsWithoutTopic(String schema) {
     return db.queryForList("SELECT (to_jsonb(entry) - 'topic_id')::text FROM " + schema
         + ".algorithms entry ORDER BY 1", String.class);
+  }
+
+  private List<String> gameChallengeRowsWithoutTimer(String schema) {
+    return db.queryForList("SELECT (to_jsonb(entry) - 'time_limit_seconds')::text FROM " + schema
+        + ".game_challenges entry ORDER BY 1", String.class);
   }
 
   private List<String> classroomRowsWithoutTopics(String schema) {

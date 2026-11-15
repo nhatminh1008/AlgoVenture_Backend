@@ -1,6 +1,8 @@
 package edu.algoventure.service.impl;
 
 import edu.algoventure.domain.game.LessonPrerequisites;
+import edu.algoventure.domain.game.LessonConfiguration;
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.request.AccountProfileFields;
 import edu.algoventure.dto.request.AssignInstructorRequest;
 import edu.algoventure.dto.request.SaveAdminClassroomRequest;
@@ -190,8 +192,14 @@ public class AdminServiceImpl implements AdminService {
     @Transactional(readOnly = true)
     public List<AlgorithmResponse> algorithms() {
         return algorithms.findAllByStatusNotOrderByTopicIdAscNameAsc(AlgorithmStatus.RETIRED).stream()
-                .map(algorithm -> new AlgorithmResponse(algorithm.getId(), algorithm.getTopicId(), algorithm.getName(),
-                        algorithm.getDifficulty(), algorithm.getStatus(), store.decode(algorithm.getConfig()))).toList();
+                .map(algorithm -> {
+                    String id = algorithm.getId();
+                    return new AlgorithmResponse(id, algorithm.getTopicId(), algorithm.getName(),
+                            algorithm.getDifficulty(), algorithm.getStatus(),
+                            LessonConfiguration.from(store.decode(algorithm.getConfig(), JsonNode.class)),
+                            LessonPrerequisites.requiredBefore(id), LessonConfiguration.hasDifficultyPresets(id),
+                            LessonConfiguration.hasScoreThresholds(id), LessonConfiguration.hasHints(id));
+                }).toList();
     }
 
 

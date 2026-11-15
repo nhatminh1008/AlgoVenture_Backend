@@ -11,6 +11,7 @@ import edu.algoventure.dto.response.LeaderboardEntryResponse;
 import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.response.LessonRuleResponse;
 import edu.algoventure.domain.game.LessonPrerequisites;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.enums.UserRole;
@@ -90,10 +91,11 @@ public class GameServiceImpl implements GameService {
     public List<LessonRuleResponse> lessonRules() {
         return algorithms.findCurrent(AlgorithmStatus.RETIRED).stream().map(algorithm -> {
             var required = new LinkedHashSet<>(LessonPrerequisites.requiredBefore(algorithm.getId()));
-            var configured = s.decode(algorithm.getConfig(), JsonNode.class).path("prerequisites");
-            if (configured.isArray()) configured.forEach(lesson -> required.add(lesson.asText()));
+            var config = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class));
+            required.addAll(config.prerequisites());
             return new LessonRuleResponse(algorithm.getId(), algorithm.getStatus() == AlgorithmStatus.PUBLISHED,
-                    List.copyOf(required), algorithm.getName(), algorithm.getDifficulty().value());
+                    List.copyOf(required), algorithm.getName(), algorithm.getDifficulty().value(),
+                    config.timeLimit(), config.starThresholds(), config.hintsAllowed());
         }).toList();
     }
 
@@ -114,13 +116,13 @@ public class GameServiceImpl implements GameService {
 
     public BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId) {
         String uid = user(auth);
-        if (algorithms.findByIdAndStatus("bubble", AlgorithmStatus.PUBLISHED).isEmpty())
-            throw new ResourceNotFoundException();
+        var algorithm = algorithms.findByIdAndStatus("bubble", AlgorithmStatus.PUBLISHED)
+                .orElseThrow(ResourceNotFoundException::new);
         var pool = new ArrayList<>(IntStream.rangeClosed(1, 19).boxed().toList());
         Collections.shuffle(pool, challengeRandom);
         List<Integer> input = new ArrayList<>(pool.subList(0, 8));
         GameDifficulty difficulty = GameDifficulty.HARD;
-        int timeLimitSeconds = 300;
+        int timeLimitSeconds = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
         Map<?, ?> custom = null;
         if (assignmentId != null) {
             var assignment = s.learnerAssignment(uid, assignmentId, "bubble");
@@ -141,9 +143,10 @@ public class GameServiceImpl implements GameService {
                 if (input.get(i) > input.get(j)) inversions++;
         if (custom == null && inversions < 8) Collections.reverse(input);
         String id = s.id();
-        challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(input)));
+        challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(input), timeLimitSeconds));
         return new BubbleChallengeResponse(id, input, assignmentId == null ? null : difficulty.value(),
-                assignmentId == null ? null : timeLimitSeconds);
+                assignmentId == null && timeLimitSeconds == LessonConfiguration.DEFAULT_TIME_SECONDS
+                        ? null : timeLimitSeconds);
     }
 
     @Override

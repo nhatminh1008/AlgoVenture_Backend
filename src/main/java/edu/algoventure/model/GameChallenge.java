@@ -33,4 +33,11 @@ public class GameChallenge {
 
   @Column(name = "input_json", nullable = false, columnDefinition = "text")
   private String inputJson;
+
+  @Column(name = "time_limit_seconds")
+  private Integer timeLimitSeconds;
+
+  public GameChallenge(String id, String userId, String lessonId, String assignmentId, String difficulty, String inputJson) {
+    this(id, userId, lessonId, assignmentId, difficulty, inputJson, null);
+  }
 }

@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -34,15 +36,16 @@ public class SortChallengeService {
 
   @Transactional
   public IssuedSortChallenge issue(Authentication auth, String lessonId, String assignmentId) {
-    if (!SortTrace.supports(lessonId) || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
-      throw new ResourceNotFoundException();
-    }
+    if (!SortTrace.supports(lessonId)) throw new ResourceNotFoundException();
+    var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+        .orElseThrow(ResourceNotFoundException::new);
     String userId = accounts.byEmail(auth.getName()).id();
     var config = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
         .getLessonConfigs().get(lessonId);
     GameDifficulty difficulty = config == null ? GameDifficulty.HARD
         : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
-    int limit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue() : 300;
+    int limit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue()
+        : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
     List<Integer> input = config != null && config.get("input") instanceof List<?> values
         ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
     String id = portal.id();

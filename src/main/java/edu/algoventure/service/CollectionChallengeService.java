@@ -1,6 +1,8 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.CollectionChallengeResponse;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -32,20 +34,21 @@ public class CollectionChallengeService {
 
   @Transactional
   public CollectionChallengeResponse issue(Authentication auth, String lessonId, String assignmentId) {
-    if (!CollectionTrace.supports(lessonId) || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
-      throw new ResourceNotFoundException();
-    }
+    if (!CollectionTrace.supports(lessonId)) throw new ResourceNotFoundException();
+    var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+        .orElseThrow(ResourceNotFoundException::new);
     String userId = accounts.byEmail(auth.getName()).id();
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
     var config = assignment != null && CollectionTrace.supportsAssignmentConfig(lessonId)
         ? assignment.getLessonConfigs().get(lessonId) : null;
     GameDifficulty difficulty = config == null ? GameDifficulty.HARD
         : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
-    int timeLimit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue() : 300;
+    int timeLimit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue()
+        : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
     List<Integer> input = config != null && config.get("input") instanceof List<?> values
         ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(difficulty);
     String id = portal.id();
-    challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(input)));
+    challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(input), timeLimit));
     return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit);
   }
 
