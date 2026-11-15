@@ -207,7 +207,8 @@ public class LearningLogServiceImpl implements LearningLogService {
         if (upload.getRecommendationId() != null) metadataValues.put("recommendationId", upload.getRecommendationId());
         validateSnapshot(upload.getInputSnapshot());
         if (upload.getInputSnapshot() != null) metadataValues.put("inputSnapshot", upload.getInputSnapshot());
-        if (upload.getServerChallengeId() != null) metadataValues.put("serverChallengeId", upload.getServerChallengeId());
+        if (upload.getServerChallengeId() != null)
+            metadataValues.put("serverChallengeId", upload.getServerChallengeId());
         String metadata = s.encode(metadataValues);
         if (previous.isPresent() && !previous.get().getMetadata().equals(metadata))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng với cấu hình khác.");
@@ -321,7 +322,8 @@ public class LearningLogServiceImpl implements LearningLogService {
                 }
                 decisions++;
                 if (evaluation.path("correct").asBoolean()) correct++;
-                if (evaluation.path("firstResponse").asBoolean()) observations.add(observation(row, evaluation.path("kcId").asText()));
+                if (evaluation.path("firstResponse").asBoolean())
+                    observations.add(observation(row, evaluation.path("kcId").asText()));
             }
             String lesson = metadata.path("lessonId").asText();
             var limitations = new ArrayList<String>(List.of("Correctness is independently replayed; clientOutcome is never evidence of correctness.",

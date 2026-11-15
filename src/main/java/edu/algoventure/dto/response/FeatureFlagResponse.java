@@ -4,6 +4,6 @@ import lombok.Value;
 
 @Value
 public class FeatureFlagResponse {
-  String id;
-  boolean enabled;
+    String id;
+    boolean enabled;
 }

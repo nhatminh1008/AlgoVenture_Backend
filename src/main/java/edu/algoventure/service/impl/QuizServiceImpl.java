@@ -15,7 +15,11 @@ import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.QuizService;
+
 import java.util.*;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,7 +66,8 @@ public class QuizServiceImpl implements QuizService {
         if (quizId != null) {
             var entity = quizzes.findByIdAndClassId(quizId, request.getClassId()).orElseThrow(ResourceNotFoundException::new);
             if (entity.getArchivedAt() != null) throw ApplicationException.resourceConflict("Bài giao đã lưu trữ.");
-            if (entity.getStatus() != QuizStatus.DRAFT) throw ApplicationException.validationFailed("Nội dung đã công bố được giữ nguyên.");
+            if (entity.getStatus() != QuizStatus.DRAFT)
+                throw ApplicationException.validationFailed("Nội dung đã công bố được giữ nguyên.");
             entity.update(request.getTitle().trim(), request.getDescription(), request.getStatus(), request.getDue(), portal.encode(request.getQuestions()));
             quizzes.saveAndFlush(entity);
             quizMaterials.deleteByQuizId(quizId);
@@ -106,7 +111,7 @@ public class QuizServiceImpl implements QuizService {
         if (quiz.getArchivedAt() != null) return;
         if (draftOnly && quiz.getStatus() != QuizStatus.DRAFT)
             throw ApplicationException.validationFailed("Chỉ có thể xóa bản nháp.");
-        quiz.archive(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC));
+        quiz.archive(OffsetDateTime.now(ZoneOffset.UTC));
         auditService.log(owner, "quiz.archive");
     }
 }

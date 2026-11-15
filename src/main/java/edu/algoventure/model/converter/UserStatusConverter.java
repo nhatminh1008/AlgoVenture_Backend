@@ -6,13 +6,13 @@ import jakarta.persistence.Converter;
 
 @Converter(autoApply = true)
 public class UserStatusConverter implements AttributeConverter<UserStatus, Short> {
-  @Override
-  public Short convertToDatabaseColumn(UserStatus value) {
-    return value == null ? null : (short) value.code();
-  }
+    @Override
+    public Short convertToDatabaseColumn(UserStatus value) {
+        return value == null ? null : (short) value.code();
+    }
 
-  @Override
-  public UserStatus convertToEntityAttribute(Short value) {
-    return value == null ? null : UserStatus.fromCode(value);
-  }
+    @Override
+    public UserStatus convertToEntityAttribute(Short value) {
+        return value == null ? null : UserStatus.fromCode(value);
+    }
 }

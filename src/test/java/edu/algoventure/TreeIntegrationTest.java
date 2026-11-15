@@ -13,6 +13,7 @@ import edu.algoventure.model.*;
 import edu.algoventure.exception.*;
 import edu.algoventure.security.*;
 import edu.algoventure.integration.*;
+import edu.algoventure.domain.game.TreeWorkTrace;
 
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,13 +32,16 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
+import db.migration.V10__Split_tree_traversal;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.ResultActions;
 
 @Import({PersistenceFixture.class, HistoricalSchemaFixture.class})
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class TreeIntegrationTest {
   @Autowired PersistenceFixture fixtures;
   @Autowired HistoricalSchemaFixture historical;
-  @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+  @Autowired JdbcTemplate jdbc;
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
   @Autowired PortalService store;
@@ -60,9 +64,9 @@ class TreeIntegrationTest {
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), cid, uid);
     return cid;
   }
-  org.springframework.test.web.servlet.ResultActions complete(String token, String lesson) throws Exception {
+  ResultActions complete(String token, String lesson) throws Exception {
     if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) return traversal(token, lesson, "web", false);
-    if (edu.algoventure.domain.game.TreeWorkTrace.supports(lesson)) return treeWork(token, lesson, false);
+    if (TreeWorkTrace.supports(lesson)) return treeWork(token, lesson, false);
     return mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
         .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", lesson, "stage", 1))));
   }
@@ -71,7 +75,7 @@ class TreeIntegrationTest {
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
   }
   void migration() throws Exception {
-    fixtures.migrate(new db.migration.V10__Split_tree_traversal());
+    fixtures.migrate(new V10__Split_tree_traversal());
   }
   void oldAlgorithm(String id, String config) {
     fixtures.update("INSERT INTO algorithms(id,topic_id,name,difficulty,status,config) VALUES (?,'data-structures',?,'Medium','Published',?)", id, id, config);
@@ -88,14 +92,14 @@ class TreeIntegrationTest {
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("player").path("score").asInt();
   }
 
-  private org.springframework.test.web.servlet.ResultActions treeWork(String token, String lesson, boolean corrupt) throws Exception {
+  private ResultActions treeWork(String token, String lesson, boolean corrupt) throws Exception {
     var response = mvc.perform(post("/api/game/me/tree-work-challenges").header("Authorization", token)
         .param("lessonId", lesson)).andExpect(status().isCreated()).andReturn().getResponse();
     var challenge = json.readTree(response.getContentAsString());
-    var actions = new java.util.ArrayList<Map<String, Object>>();
+    var actions = new ArrayList<Map<String, Object>>();
     for (int round = 0; round < challenge.path("rounds").size(); round++) {
       var plan = challenge.path("rounds").get(round);
-      var nodes = new java.util.HashMap<Integer, Integer>();
+      var nodes = new HashMap<Integer, Integer>();
       plan.path("nodes").fields().forEachRemaining(field -> nodes.put(Integer.parseInt(field.getKey()), field.getValue().asInt()));
       actions.add(Map.of("action", "round", "index", round));
       if ("tree-basics".equals(lesson)) {
@@ -135,7 +139,7 @@ class TreeIntegrationTest {
             "lessonId", lesson, "stage", 1, "actions", actions))));
   }
 
-  private org.springframework.test.web.servlet.ResultActions traversal(String token, String lesson, String client, boolean rightFirst) throws Exception {
+  private ResultActions traversal(String token, String lesson, String client, boolean rightFirst) throws Exception {
     var response = mvc.perform(post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
         .param("lessonId", lesson).param("client", client)).andExpect(status().isCreated()).andReturn().getResponse();
     var id = json.readTree(response.getContentAsString()).path("clientAttemptId").asText();
@@ -143,7 +147,7 @@ class TreeIntegrationTest {
         List.of(3, 1, 4, 0, 5, 2, 6), List.of(3, 4, 1, 5, 6, 2, 0)) : rightFirst
         ? List.of(List.of(0, 2, 1), List.of(0, 2, 1, 4, 3), List.of(0, 2, 1, 6, 5, 4, 3))
         : List.of(List.of(0, 1, 2), List.of(0, 1, 2, 3, 4), List.of(0, 1, 2, 3, 4, 5, 6));
-    var actions = new java.util.ArrayList<Map<String, Object>>();
+    var actions = new ArrayList<Map<String, Object>>();
     for (int round = 0; round < rounds.size(); round++) {
       for (int slot : rounds.get(round)) actions.add(Map.of("action", "visit", "index", slot, "target", round));
     }
@@ -251,24 +255,24 @@ class TreeIntegrationTest {
     return "Bearer "+json.readTree(response.getContentAsString()).path("token").asText();
   }
 
-  private org.springframework.test.web.servlet.ResultActions selectionCompletion(String token, String assignmentId) throws Exception {
+  private ResultActions selectionCompletion(String token, String assignmentId) throws Exception {
     var issue = post("/api/game/me/sort-challenges").header("Authorization", token).param("lessonId", "selection");
     if (assignmentId != null) issue.param("assignmentId", assignmentId);
     var challenge = json.readTree(mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
-    var cards = new java.util.ArrayList<Integer>();
+    var cards = new ArrayList<Integer>();
     var input = challenge.path("input");
     for (int id = 0; id < input.size(); id++) cards.add(id);
-    var actions = new java.util.ArrayList<Map<String, Object>>();
+    var actions = new ArrayList<Map<String, Object>>();
     for (int i = 0; i < cards.size() - 1; i++) {
       int minimum = i;
       for (int j = i + 1; j < cards.size(); j++)
         if (input.get(cards.get(j)).asInt() < input.get(cards.get(minimum)).asInt()) minimum = j;
       if (minimum != i) {
         actions.add(Map.of("action", "select", "index", cards.get(minimum)));
-        java.util.Collections.swap(cards, i, minimum);
+        Collections.swap(cards, i, minimum);
       }
     }
-    var completion = new java.util.HashMap<String, Object>(Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(),
+    var completion = new HashMap<String, Object>(Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(),
         "lessonId", "selection", "stage", 1, "actions", actions));
     if (assignmentId != null) completion.put("assignmentId", assignmentId);
     return mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")

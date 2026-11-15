@@ -37,6 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.web.servlet.ResultActions;
 
 @Import(PersistenceFixture.class)
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
@@ -65,7 +66,7 @@ class BubbleInteractionIntegrationTest {
     e.putAll(Map.of("itemId",item,"targetIndex",target,"inputMethod","keyboard","before",trace.snapshot()));
     trace.move(item,target); return e;
   }
-  org.springframework.test.web.servlet.ResultActions upload(String token,UUID id,Map<String,Object> value) throws Exception {
+  ResultActions upload(String token,UUID id,Map<String,Object> value) throws Exception {
     return mvc.perform(put("/api/game/me/learning-attempts/"+id).header("Authorization",token).contentType("application/json").content(json.writeValueAsString(value)));
   }
   JsonNode read(String token,UUID id,String suffix) throws Exception {
@@ -373,7 +374,7 @@ class BubbleInteractionIntegrationTest {
     return attemptId;
   }
 
-  private org.springframework.test.web.servlet.ResultActions submitBubble(String token, UUID attemptId, String assignmentId)
+  private ResultActions submitBubble(String token, UUID attemptId, String assignmentId)
       throws Exception {
     var body = new LinkedHashMap<String, Object>(Map.of("clientAttemptId", attemptId, "lessonId", "bubble", "stage", 1));
     if (assignmentId != null) body.put("assignmentId", assignmentId);

@@ -4,6 +4,6 @@ import lombok.Value;
 
 @Value
 public class PracticeHistoryEntryResponse {
-  String lesson;
-  String at;
+    String lesson;
+    String at;
 }

@@ -6,6 +6,9 @@ import jakarta.persistence.*;
 
 import java.time.LocalDate;
 import java.util.*;
+import java.io.IOException;
+import java.time.OffsetDateTime;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,10 +45,14 @@ public class Assignment {
 
     public String getLessonConfigs() {
         var result = new LinkedHashMap<String, JsonNode>();
-        for (var lesson : orderedLessons()) if (lesson.isConfigured()) {
-            try { result.put(lesson.getLessonId(), JSON.readTree(lesson.getConfigJson())); }
-            catch (java.io.IOException invalid) { throw new IllegalStateException("Invalid stored lesson configuration", invalid); }
-        }
+        for (var lesson : orderedLessons())
+            if (lesson.isConfigured()) {
+                try {
+                    result.put(lesson.getLessonId(), JSON.readTree(lesson.getConfigJson()));
+                } catch (IOException invalid) {
+                    throw new IllegalStateException("Invalid stored lesson configuration", invalid);
+                }
+            }
         return encode(result);
     }
 
@@ -54,13 +61,17 @@ public class Assignment {
     }
 
     private static String encode(Object value) {
-        try { return JSON.writeValueAsString(value); }
-        catch (java.io.IOException invalid) { throw new IllegalStateException(invalid); }
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (IOException invalid) {
+            throw new IllegalStateException(invalid);
+        }
     }
 
     private void replaceLessons(String idsJson, String configsJson) {
         try {
-            List<String> ids = JSON.readValue(idsJson, new TypeReference<List<String>>() {});
+            List<String> ids = JSON.readValue(idsJson, new TypeReference<List<String>>() {
+            });
             JsonNode configs = JSON.readTree(configsJson);
             if (!configs.isObject() || ids.size() != new HashSet<>(ids).size())
                 throw new IllegalArgumentException("Invalid assignment lessons");
@@ -75,14 +86,16 @@ public class Assignment {
                 if (row == null) assignedLessons.add(new AssignmentLesson(this, lesson, index + 1, config, configured));
                 else row.update(index + 1, config, configured);
             }
-        } catch (java.io.IOException invalid) { throw new IllegalArgumentException("Invalid assignment JSON", invalid); }
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("Invalid assignment JSON", invalid);
+        }
     }
 
     @Column(name = "archived_at")
-    private java.time.OffsetDateTime archivedAt;
+    private OffsetDateTime archivedAt;
 
-    public void archive(java.time.OffsetDateTime at) {
-      archivedAt = at;
+    public void archive(OffsetDateTime at) {
+        archivedAt = at;
     }
 
     protected Assignment() {

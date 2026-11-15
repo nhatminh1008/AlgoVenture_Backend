@@ -13,6 +13,7 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
 import java.io.IOException;
+import java.util.Arrays;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
@@ -51,7 +52,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain security(HttpSecurity http, AccountService users, ObjectMapper json,
-            @Value("${app.auth.password-reset.enabled:false}") boolean passwordResetEnabled) throws Exception {
+                                        @Value("${app.auth.password-reset.enabled:false}") boolean passwordResetEnabled) throws Exception {
         var csrf = CookieCsrfTokenRepository.withHttpOnlyFalse();
         http.csrf(
                         c ->
@@ -63,26 +64,26 @@ public class SecurityConfig {
                             if (passwordResetEnabled) reset.permitAll();
                             else reset.denyAll();
                             a.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health")
-                                        .permitAll()
-                                        .requestMatchers(HttpMethod.POST,
-                                                "/api/auth/registrations", "/api/auth/registrations/verify",
-                                                "/api/auth/registrations/{id}/resend")
-                                        .permitAll()
-                                        .requestMatchers(
-                                                "/swagger-ui.html",
-                                                "/swagger-ui/**",
-                                                "/v3/api-docs",
-                                                "/v3/api-docs/**",
-                                                "/v3/api-docs.yaml")
-                                        .permitAll()
-                                        .requestMatchers("/api/admin/**")
-                                        .hasRole(UserRole.ADMIN.name())
-                                        .requestMatchers("/api/instructor/**")
-                                        .hasRole(UserRole.INSTRUCTOR.name())
-                                        .requestMatchers("/api/**")
-                                        .authenticated()
-                                        .anyRequest()
-                                        .denyAll();
+                                    .permitAll()
+                                    .requestMatchers(HttpMethod.POST,
+                                            "/api/auth/registrations", "/api/auth/registrations/verify",
+                                            "/api/auth/registrations/{id}/resend")
+                                    .permitAll()
+                                    .requestMatchers(
+                                            "/swagger-ui.html",
+                                            "/swagger-ui/**",
+                                            "/v3/api-docs",
+                                            "/v3/api-docs/**",
+                                            "/v3/api-docs.yaml")
+                                    .permitAll()
+                                    .requestMatchers("/api/admin/**")
+                                    .hasRole(UserRole.ADMIN.name())
+                                    .requestMatchers("/api/instructor/**")
+                                    .hasRole(UserRole.INSTRUCTOR.name())
+                                    .requestMatchers("/api/**")
+                                    .authenticated()
+                                    .anyRequest()
+                                    .denyAll();
                         })
                 .exceptionHandling(
                         e ->
@@ -111,7 +112,7 @@ public class SecurityConfig {
                                 }
                                 return ("GET".equals(request.getMethod()) && "/api/auth/csrf".equals(path))
                                         || (passwordResetEnabled && "POST".equals(request.getMethod())
-                                        && java.util.Arrays.asList(PASSWORD_RESET_PATHS).contains(path));
+                                        && Arrays.asList(PASSWORD_RESET_PATHS).contains(path));
                             }
 
                             @Override

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.sql.Timestamp;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
@@ -205,7 +206,7 @@ class LegacyFlywayIntegrationTest {
     var row = progress(lessonId);
     assertEquals(highestStage, row.get("highest_stage"));
     assertEquals(status, row.get("status"));
-    var timestamp = completedAt == null ? null : java.sql.Timestamp.from(completedAt.toInstant());
+    var timestamp = completedAt == null ? null : Timestamp.from(completedAt.toInstant());
     assertEquals(timestamp, row.get("first_completed_at"));
     assertEquals(timestamp, row.get("last_completed_at"));
   }

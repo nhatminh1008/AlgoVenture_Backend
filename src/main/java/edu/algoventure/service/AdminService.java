@@ -9,6 +9,7 @@ import edu.algoventure.dto.response.AdminAnalyticsResponse;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
+
 import java.util.List;
 
 import edu.algoventure.dto.request.CreateUserRequest;
@@ -21,20 +22,36 @@ import org.springframework.security.core.Authentication;
 
 public interface AdminService {
     String actor(Authentication a);
+
     List<AccountResponse> allUsers();
+
     AccountResponse createUser(Authentication a, CreateUserRequest v);
+
     void lockUser(Authentication a, String id);
+
     AccountResponse updateMyProfile(Authentication a, UpdateAdminProfileRequest v);
+
     List<AlgorithmResponse> algorithms();
+
     List<AlgorithmResponse> configure(Authentication a, String id, UpdateAlgorithmRequest v);
+
     List<FeatureResponse> features();
+
     List<FeatureResponse> toggle(Authentication a, String id, UpdateFeatureRequest v);
+
     SystemSettingsResponse settings();
+
     SystemSettingsResponse settings(Authentication a, UpdateSettingsRequest v);
+
     AdminAnalyticsResponse analytics();
+
     AdminExportResponse export();
+
     List<ClassroomResponse> classes();
+
     ClassroomResponse setClassLocked(Authentication a, String id, boolean locked);
+
     List<ClassMemberResponse> members(String id);
+
     List<AssignmentResponse> challengeSets(String classId);
 }

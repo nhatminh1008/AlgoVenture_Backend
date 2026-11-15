@@ -42,7 +42,7 @@ public class GameAuthController {
 
     @PostMapping("/change-password")
     public ResponseEntity<Void> changePassword(Authentication authentication,
-            @Valid @RequestBody ChangePasswordRequest body) {
+                                               @Valid @RequestBody ChangePasswordRequest body) {
         passwordChange.change(authentication, body);
         return ResponseEntity.noContent().build();
     }

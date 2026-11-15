@@ -55,7 +55,7 @@ public class AuthController {
 
     @PutMapping("/profile")
     public ResponseEntity<AccountResponse> updateProfile(Authentication authentication,
-            @Valid @RequestBody UpdatePersonalProfileRequest profile) {
+                                                         @Valid @RequestBody UpdatePersonalProfileRequest profile) {
         return ResponseEntity.ok(authService.updateProfile(authentication, profile));
     }
 
@@ -66,7 +66,7 @@ public class AuthController {
 
     @PostMapping("/auth/change-password")
     public ResponseEntity<Void> changePassword(Authentication authentication,
-            @Valid @RequestBody ChangePasswordRequest body, HttpServletRequest request, HttpServletResponse response) {
+                                               @Valid @RequestBody ChangePasswordRequest body, HttpServletRequest request, HttpServletResponse response) {
         passwordChange.change(authentication, body);
         new SecurityContextLogoutHandler().logout(request, response, authentication);
         return ResponseEntity.noContent().build();

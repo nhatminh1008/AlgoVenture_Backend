@@ -28,9 +28,9 @@ public class CreateUserRequest {
     @Size(max = 100)
     private String name;
     @NotNull
-private UserRole role;
+    private UserRole role;
     @NotNull
-private UserStatus status;
+    private UserStatus status;
     @NotBlank
     @Size(min = PasswordPolicy.ACCOUNT_PASSWORD_MIN, max = PasswordPolicy.BCRYPT_MAX_BYTES)
     private String password;

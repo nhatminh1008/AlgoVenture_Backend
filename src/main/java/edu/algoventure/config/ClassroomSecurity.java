@@ -12,6 +12,9 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
 import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import org.springframework.context.annotation.*;
 import org.springframework.core.annotation.Order;
@@ -22,6 +25,9 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 
 @Configuration
 public class ClassroomSecurity {
@@ -33,17 +39,17 @@ public class ClassroomSecurity {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> {
-                    var converter = new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter();
+                    var converter = new JwtAuthenticationConverter();
                     converter.setJwtGrantedAuthoritiesConverter(jwt2 -> {
                         String role = jwt2.getClaimAsString("role");
                         return role != null
-                                ? java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role.toUpperCase(java.util.Locale.ROOT)))
-                                : java.util.List.of();
+                                ? List.of(new SimpleGrantedAuthority("ROLE_" + role.toUpperCase(Locale.ROOT)))
+                                : List.of();
                     });
                     jwt.jwtAuthenticationConverter(converter);
                 }))
-                .authorizeHttpRequests(auth -> auth.requestMatchers(org.springframework.http.HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login").permitAll()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings").permitAll()
+                .authorizeHttpRequests(auth -> auth.requestMatchers(HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings").permitAll()
                         .requestMatchers("/api/learner/**").hasRole(UserRole.LEARNER.name())
                         .anyRequest().hasAnyRole(UserRole.ADMIN.name(), UserRole.INSTRUCTOR.name(), UserRole.LEARNER.name()))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((q, r, e) -> SecurityConfig.error(json, r, 401, "Vui lòng đăng nhập để tiếp tục.")).accessDeniedHandler((q, r, e) -> SecurityConfig.error(json, r, 403, "Bạn không có quyền truy cập.")))
@@ -51,7 +57,7 @@ public class ClassroomSecurity {
                     @Override
                     protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain chain) throws ServletException, IOException {
                         String path = q.getRequestURI().substring(q.getContextPath().length());
-                        if (q.getMethod().equals("POST") && java.util.Set.of("/api/game/auth/register", "/api/game/auth/login").contains(path)) {
+                        if (q.getMethod().equals("POST") && Set.of("/api/game/auth/register", "/api/game/auth/login").contains(path)) {
                             chain.doFilter(q, r);
                             return;
                         }

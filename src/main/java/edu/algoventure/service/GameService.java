@@ -9,7 +9,9 @@ import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.UpdateGameProfileRequest;
 
 import edu.algoventure.dto.response.LessonRuleResponse;
+
 import java.util.List;
+
 import org.springframework.security.core.Authentication;
 
 public interface GameService {

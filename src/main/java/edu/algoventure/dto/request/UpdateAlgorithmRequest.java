@@ -22,9 +22,9 @@ public class UpdateAlgorithmRequest {
     @Size(max = 100)
     private String name;
     @NotNull
-private AlgorithmDifficulty difficulty;
+    private AlgorithmDifficulty difficulty;
     @NotNull
-private AlgorithmStatus status;
+    private AlgorithmStatus status;
     @NotNull
     @Valid
     private AlgorithmConfigRequest config;

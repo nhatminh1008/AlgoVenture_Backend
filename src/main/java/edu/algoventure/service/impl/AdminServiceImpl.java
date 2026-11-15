@@ -3,6 +3,7 @@ package edu.algoventure.service.impl;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.LessonConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.core.type.TypeReference;
 import edu.algoventure.dto.request.AccountProfileFields;
 import edu.algoventure.dto.request.CreateUserRequest;
 import edu.algoventure.dto.request.UpdateAlgorithmRequest;
@@ -214,7 +215,8 @@ public class AdminServiceImpl implements AdminService {
     public SystemSettingsResponse settings() {
         var setting = settings.findById(1).orElseThrow(ResourceNotFoundException::new);
         return new SystemSettingsResponse(setting.getPlatformName(), setting.isMaintenance(), store.decode(setting.getTopicNames(),
-                new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {}));
+                new TypeReference<Map<String, String>>() {
+                }));
     }
 
 

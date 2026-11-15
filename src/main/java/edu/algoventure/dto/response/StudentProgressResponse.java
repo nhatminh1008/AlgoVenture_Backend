@@ -4,13 +4,13 @@ import lombok.Value;
 
 @Value
 public class StudentProgressResponse {
-  String id;
-  String classId;
-  String name;
-  String email;
-  Long score;
-  int quizzesSubmitted;
-  int completedLessons;
-  int assignedLessons;
-  Long progressPercent;
+    String id;
+    String classId;
+    String name;
+    String email;
+    Long score;
+    int quizzesSubmitted;
+    int completedLessons;
+    int assignedLessons;
+    Long progressPercent;
 }

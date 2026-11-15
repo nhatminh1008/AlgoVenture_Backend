@@ -49,7 +49,7 @@ public class PasswordResetToken {
     }
 
     private PasswordResetToken(String userId, String tokenHash, long accountVersion,
-            Instant createdAt, Instant expiresAt, boolean otpGrant) {
+                               Instant createdAt, Instant expiresAt, boolean otpGrant) {
         this.id = UUID.randomUUID();
         this.otpGrant = otpGrant;
         this.userId = userId;

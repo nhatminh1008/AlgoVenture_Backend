@@ -67,7 +67,7 @@ public class GameController {
 
     @GetMapping("/me/assignment-lesson-access")
     public ResponseEntity<Void> checkAssignmentLessonAccess(Authentication authentication,
-            @RequestParam String assignmentId, @RequestParam String lessonId) {
+                                                            @RequestParam String assignmentId, @RequestParam String lessonId) {
         gameService.requireAssignmentLessonAccess(authentication, assignmentId, lessonId);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }

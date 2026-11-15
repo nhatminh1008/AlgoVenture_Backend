@@ -46,6 +46,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import db.migration.V9__Retire_combined_stack_queue;
+import org.hamcrest.Matchers;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.test.web.servlet.ResultActions;
 
 @Import({PersistenceFixture.class, HistoricalSchemaFixture.class})
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
@@ -95,7 +100,7 @@ class SharedGameIntegrationTest {
     mvc.perform(get("/api/game/curriculum").header("Authorization", token))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.lessons[?(@.id == 'bubble')].status")
-            .value(org.hamcrest.Matchers.contains("Publish")));
+            .value(Matchers.contains("Publish")));
 
     fixtures.update("UPDATE app_users SET status=? WHERE email=?", UserStatus.DEACTIVATED.code(), email);
     mvc.perform(post("/api/game/auth/login").contentType("application/json")
@@ -168,8 +173,8 @@ class SharedGameIntegrationTest {
       fixtures.update("INSERT INTO lesson_completions(id,user_id,lesson_id,stage) VALUES (?,?,'stack',1)",store.id(),uid);
       fixtures.update("INSERT INTO assignment_completions(assignment_id,user_id,lesson_id) VALUES (?,?,'stack')",aid,uid);
       // Keep the historical migration's explicit idempotency regression coverage.
-      fixtures.migrate(new db.migration.V9__Retire_combined_stack_queue());
-      fixtures.migrate(new db.migration.V9__Retire_combined_stack_queue());
+      fixtures.migrate(new V9__Retire_combined_stack_queue());
+      fixtures.migrate(new V9__Retire_combined_stack_queue());
     }, () -> {
       String token=legacyToken(email);
       assertEquals(expected,jdbc.queryForList("SELECT lesson_id FROM assignment_lessons WHERE assignment_id=? ORDER BY sort_order",String.class,aid));
@@ -198,7 +203,7 @@ class SharedGameIntegrationTest {
     String cid=classroom.getId();
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),cid,uid);
     var ids=List.of("stack-push","stack-pop","stack-peek","queue-enqueue","queue-dequeue","queue-peek");
-    var assignment=assignments.save(teacher,null,new SaveAssignmentRequest(cid,"Operations","",AssignmentStatus.ACTIVE,java.time.LocalDate.now().plusDays(7),ids));
+    var assignment=assignments.save(teacher,null,new SaveAssignmentRequest(cid,"Operations","",AssignmentStatus.ACTIVE,LocalDate.now().plusDays(7),ids));
     for(String id:ids) {
       assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM algorithms WHERE id=? AND status='Published'",Integer.class,id));
       var completion = collectionCompletion(token, id);
@@ -360,8 +365,8 @@ class SharedGameIntegrationTest {
     mvc.perform(get("/api/learner/classes").header("Authorization",bearer(auth))).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/game/me/state").header("Authorization",bearer(auth))).andExpect(status().isUnauthorized());
   }
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(value = UserRole.class, names = {"ADMIN", "INSTRUCTOR"})
+  @ParameterizedTest
+  @EnumSource(value = UserRole.class, names = {"ADMIN", "INSTRUCTOR"})
   void activeStaffCanPlayWithTheirOwnAccount(UserRole role) throws Exception {
     String email = role.value() + "@algoventure.edu";
     String password = role == UserRole.ADMIN ? "Admin@Test123" : "Instructor@Test123";
@@ -459,7 +464,7 @@ class SharedGameIntegrationTest {
     assertEquals(assignedAt, fixtures.scalar("SELECT progress_completed_at FROM completion_records WHERE assignment_id IS NOT NULL AND progress_recorded AND assignment_id=? AND user_id=?",
         OffsetDateTime.class, assignment.getId(), uid));
     var search = linkedRoute(token, "linked-search", 1);
-    var incomplete = new java.util.HashMap<>(search);
+    var incomplete = new HashMap<>(search);
     incomplete.put("actions", List.of(Map.of("action", "claim", "index", 2)));
     mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
         .content(body(incomplete))).andExpect(status().isBadRequest());
@@ -579,7 +584,7 @@ class SharedGameIntegrationTest {
         OffsetDateTime.class, uid, lesson, stage).toInstant();
   }
 
-  private org.springframework.test.web.servlet.ResultActions submitLinked(String token, Map<String, Object> claim) throws Exception {
+  private ResultActions submitLinked(String token, Map<String, Object> claim) throws Exception {
     return mvc.perform(post("/api/game/me/completions").header("Authorization", token)
         .contentType("application/json").content(body(claim)));
   }
@@ -595,7 +600,7 @@ class SharedGameIntegrationTest {
     var challenge = json.readTree(mvc.perform(request).andExpect(status().isCreated())
         .andReturn().getResponse().getContentAsString());
     boolean search = "linked-search".equals(lesson);
-    var actions = new java.util.ArrayList<Map<String, Object>>();
+    var actions = new ArrayList<Map<String, Object>>();
     if ("linked-list".equals(lesson)) {
       if (stage == 1) for (int i = 0; i < 6; i++) actions.add(Map.of("action", "discover", "index", i));
       else for (int i = 1; i <= 5; i++) actions.add(Map.of("action", "label", "index", i, "target", 0));
@@ -662,8 +667,8 @@ class SharedGameIntegrationTest {
     var profile = afterRetry.path("profile");
     assertEquals(1, profile.path("history").size());
     assertEquals(1, profile.path("practiceDays").size());
-    var activityDate = java.time.Instant.parse(profile.path("history").get(0).path("at").asText())
-        .atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+    var activityDate = Instant.parse(profile.path("history").get(0).path("at").asText())
+        .atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
     assertEquals(activityDate.toString(), profile.path("practiceDays").get(0).asText());
     assertTrue(getState(other).path("completed").isEmpty());
     mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(100));
@@ -707,7 +712,7 @@ class SharedGameIntegrationTest {
     configureLesson(admin, lesson, "Draft", List.of());
     mvc.perform(get("/api/game/curriculum").header("Authorization", token)).andExpect(status().isOk())
         .andExpect(jsonPath("$.lessons[?(@.id == 'graph-basics')].status")
-            .value(org.hamcrest.Matchers.contains("Unpublished")));
+            .value(Matchers.contains("Unpublished")));
     assertFalse(lessonRule(getState(token), lesson).path("published").asBoolean());
     mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
         .param("lessonId", lesson).param("client", "web").param("level", "0")).andExpect(status().isNotFound());
@@ -938,7 +943,7 @@ class SharedGameIntegrationTest {
         "lessonId", lessonId, "stage", 1, "actions", actions);
   }
 
-  private org.springframework.test.web.servlet.ResultActions submitSearch(String token, Map<String, Object> completion)
+  private ResultActions submitSearch(String token, Map<String, Object> completion)
       throws Exception {
     return mvc.perform(post("/api/game/me/completions").header("Authorization", token)
         .contentType("application/json").content(body(completion)));

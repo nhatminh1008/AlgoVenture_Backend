@@ -11,9 +11,11 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -37,10 +39,10 @@ public class UploadBubbleAttemptRequest {
     @Pattern(regexp = "play")
     private String mode;
     @NotNull
-private PracticeSource source;
+    private PracticeSource source;
     private UUID assignmentId;
     @NotNull
-private GameDifficulty difficulty;
+    private GameDifficulty difficulty;
     @NotNull
     @Size(min = 2, max = 8)
     private List<@NotNull @Min(-99) @Max(99) Integer> input;

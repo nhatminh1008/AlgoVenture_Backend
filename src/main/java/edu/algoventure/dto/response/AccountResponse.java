@@ -9,6 +9,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
 
 /**
  * Public response model. Password hashes and persistence entities are never serialized.
@@ -28,7 +29,7 @@ public class AccountResponse {
     private LocalDate dateOfBirth;
     private String phone;
     private String address;
-    @lombok.Setter
+    @Setter
     private String displayName;
     @JsonIgnore
     private long authVersion;

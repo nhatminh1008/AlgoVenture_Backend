@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import com.fasterxml.jackson.databind.*;
 import java.util.*;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -83,7 +84,7 @@ class LearnerIntegrationTest {
 
     var state = getJson("/api/game/me/state", student);
     var rules = state.path("lessonRules");
-    var rule = java.util.stream.StreamSupport.stream(rules.spliterator(), false)
+    var rule = StreamSupport.stream(rules.spliterator(), false)
         .filter(value -> value.path("id").asText().equals("matrix-dfs")).findFirst().orElseThrow();
     assertEquals(json.valueToTree(ids.subList(0, 4)), rule.path("prerequisites"));
 
@@ -99,7 +100,7 @@ class LearnerIntegrationTest {
     completed.forEach(item -> completedIds.add(item.asText()));
     assertEquals(Set.copyOf(ids), completedIds);
     var instructor = getJson("/api/instructor/state", teacher);
-    var row = java.util.stream.StreamSupport.stream(instructor.path("students").spliterator(), false)
+    var row = StreamSupport.stream(instructor.path("students").spliterator(), false)
         .filter(item -> item.path("email").asText().equals(learnerEmail)).findFirst().orElseThrow();
     assertEquals(5, row.path("completedLessons").asInt());
     assertEquals(5, row.path("assignedLessons").asInt());

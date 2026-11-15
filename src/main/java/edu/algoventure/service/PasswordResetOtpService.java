@@ -36,9 +36,9 @@ public class PasswordResetOtpService {
     private final OtpProofs proofs;
 
     public PasswordResetOtpService(AccountRepository accounts, PasswordResetOtpRepository codes,
-            PasswordResetTokenRepository tokens, PasswordResetRateLimiter rateLimiter, PasswordResetMail mail,
-            ApplicationEventPublisher events,
-            @Value("${app.auth.password-reset.otp-secret:}") String encodedKey) {
+                                   PasswordResetTokenRepository tokens, PasswordResetRateLimiter rateLimiter, PasswordResetMail mail,
+                                   ApplicationEventPublisher events,
+                                   @Value("${app.auth.password-reset.otp-secret:}") String encodedKey) {
         this.accounts = accounts;
         this.codes = codes;
         this.tokens = tokens;

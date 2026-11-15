@@ -7,5 +7,12 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-@Getter @Setter @NoArgsConstructor @AllArgsConstructor
-public class JoinClassRequest { @NotBlank @Pattern(regexp="[A-Za-z0-9]{8}") private String code; }
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+public class JoinClassRequest {
+    @NotBlank
+    @Pattern(regexp = "[A-Za-z0-9]{8}")
+    private String code;
+}

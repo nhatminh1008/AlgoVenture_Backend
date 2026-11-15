@@ -4,32 +4,33 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
+
 import lombok.Value;
 
 @Value
 public class QuizSubmissionResponse {
-  String id;
-  String assignmentId;
-  String submittedAt;
-  List<QuizSubmissionAnswerResponse> answers;
-  int correctCount;
-  int total;
-  int scorePercent;
+    String id;
+    String assignmentId;
+    String submittedAt;
+    List<QuizSubmissionAnswerResponse> answers;
+    int correctCount;
+    int total;
+    int scorePercent;
 
-  @JsonCreator
-  public QuizSubmissionResponse(@JsonProperty("id") String id,
-      @JsonProperty("assignmentId") String assignmentId,
-      @JsonProperty("submittedAt") String submittedAt,
-      @JsonProperty("answers") List<QuizSubmissionAnswerResponse> answers,
-      @JsonProperty("correctCount") int correctCount,
-      @JsonProperty("total") int total,
-      @JsonProperty("scorePercent") int scorePercent) {
-    this.id = id;
-    this.assignmentId = assignmentId;
-    this.submittedAt = submittedAt;
-    this.answers = answers;
-    this.correctCount = correctCount;
-    this.total = total;
-    this.scorePercent = scorePercent;
-  }
+    @JsonCreator
+    public QuizSubmissionResponse(@JsonProperty("id") String id,
+                                  @JsonProperty("assignmentId") String assignmentId,
+                                  @JsonProperty("submittedAt") String submittedAt,
+                                  @JsonProperty("answers") List<QuizSubmissionAnswerResponse> answers,
+                                  @JsonProperty("correctCount") int correctCount,
+                                  @JsonProperty("total") int total,
+                                  @JsonProperty("scorePercent") int scorePercent) {
+        this.id = id;
+        this.assignmentId = assignmentId;
+        this.submittedAt = submittedAt;
+        this.answers = answers;
+        this.correctCount = correctCount;
+        this.total = total;
+        this.scorePercent = scorePercent;
+    }
 }

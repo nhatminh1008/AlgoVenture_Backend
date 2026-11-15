@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.nio.charset.StandardCharsets;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.exception.FlywayValidateException;
@@ -26,6 +27,11 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.ActiveProfiles;
+import db.migration.V10__Split_tree_traversal;
+import db.migration.V14__migrate_user_role_and_status_to_codes;
+import db.migration.V9__Retire_combined_stack_queue;
+import org.flywaydb.core.api.FlywayException;
+import org.springframework.boot.autoconfigure.flyway.FlywayMigrationStrategy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -47,7 +53,7 @@ class FlywayCompatibilityIntegrationTest {
 
   @Autowired DataSource dataSource;
   @Autowired JdbcTemplate db;
-  @Autowired org.springframework.boot.autoconfigure.flyway.FlywayMigrationStrategy strategy;
+  @Autowired FlywayMigrationStrategy strategy;
   @TempDir Path temp;
 
   @ParameterizedTest
@@ -58,7 +64,7 @@ class FlywayCompatibilityIntegrationTest {
       var initial = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("1");
       if (legacy) {
         // Recreate exactly the shipped V1 from 8f0f539 in a temporary migration location.
-        String sql = new ClassPathResource("db/migration/" + SCRIPT).getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String sql = new ClassPathResource("db/migration/" + SCRIPT).getContentAsString(StandardCharsets.UTF_8);
         Files.writeString(temp.resolve(SCRIPT), sql.replace(
             "'Active','Pending','Suspended','Deactive'", "'Active','Pending','Suspended'"));
         initial.locations("filesystem:" + temp.toAbsolutePath());
@@ -378,7 +384,7 @@ class FlywayCompatibilityIntegrationTest {
         case "v25-checksum", "v27-checksum", "v28-checksum" ->
             db.update("UPDATE " + schema + ".custom_history SET checksum=42 WHERE version=?", problem.substring(1, 3));
         case "v26-checksum", "unknown-gap" -> {
-          String sql = new ClassPathResource("db/migration/" + OIDC).getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+          String sql = new ClassPathResource("db/migration/" + OIDC).getContentAsString(StandardCharsets.UTF_8);
           Files.writeString(directory.resolve(OIDC), problem.equals("v26-checksum") ? sql + "\n-- changed checksum\n" : sql);
           if (problem.equals("unknown-gap")) {
             Files.writeString(directory.resolve("V26_1__unexpected.sql"), "CREATE TABLE unexpected (id INTEGER);");
@@ -391,7 +397,7 @@ class FlywayCompatibilityIntegrationTest {
       var beforeHistory = allHistory(schema);
       var beforeData = tableRows(schema);
       var candidate = upgrade;
-      assertThrows(org.flywaydb.core.api.FlywayException.class, () -> strategy.migrate(candidate));
+      assertThrows(FlywayException.class, () -> strategy.migrate(candidate));
       assertEquals(beforeHistory, allHistory(schema));
       assertEquals(beforeData, tableRows(schema));
     } finally {
@@ -461,7 +467,7 @@ class FlywayCompatibilityIntegrationTest {
       Path changedSql = copyMigrationSql(false, true);
       Files.writeString(changedSql.resolve(CONSOLIDATION),
           new ClassPathResource("db/migration/" + CONSOLIDATION)
-              .getContentAsString(java.nio.charset.StandardCharsets.UTF_8) + "\n-- unexpected alteration\n");
+              .getContentAsString(StandardCharsets.UTF_8) + "\n-- unexpected alteration\n");
       var changed = historicalFlyway(schema, changedSql, "latest");
 
       assertThrows(RuntimeException.class, () -> strategy.migrate(changed));
@@ -504,9 +510,9 @@ class FlywayCompatibilityIntegrationTest {
   private Flyway historicalFlyway(String schema, Path directory, String target) {
     return Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).table("custom_history")
         .locations("filesystem:" + directory.toAbsolutePath()).target(target)
-        .javaMigrations(new db.migration.V9__Retire_combined_stack_queue(),
-            new db.migration.V10__Split_tree_traversal(),
-            new db.migration.V14__migrate_user_role_and_status_to_codes()).load();
+        .javaMigrations(new V9__Retire_combined_stack_queue(),
+            new V10__Split_tree_traversal(),
+            new V14__migrate_user_role_and_status_to_codes()).load();
   }
 
   private void seedConsolidationFixture(String schema) throws Exception {

@@ -8,11 +8,13 @@ import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.IntStream;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -21,76 +23,81 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class TreeTraversalChallengeService {
-  private final AccountService accounts;
-  private final PortalService portal;
-  private final AlgorithmRepository algorithms;
-  private final GameChallengeRepository challenges;
+    private final AccountService accounts;
+    private final PortalService portal;
+    private final AlgorithmRepository algorithms;
+    private final GameChallengeRepository challenges;
 
-  public record IssuedTreeTraversal(String clientAttemptId) {}
-  public record TraversalBoard(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes) {}
-
-  public boolean supports(String lessonId) {
-    return "tree-dfs".equals(lessonId) || "tree-bfs".equals(lessonId);
-  }
-
-  @Transactional
-  public IssuedTreeTraversal issue(Authentication auth, String lessonId, String client, String assignmentId) {
-    if (!supports(lessonId) || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
-      throw new ResourceNotFoundException();
+    public record IssuedTreeTraversal(String clientAttemptId) {
     }
-    if (!"web".equals(client) && !"unity".equals(client)) {
-      throw ApplicationException.validationFailed("Nền tảng duyệt cây không hợp lệ.");
+
+    public record TraversalBoard(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes) {
     }
-    String userId = accounts.byEmail(auth.getName()).id();
-    if (assignmentId != null) portal.learnerAssignment(userId, assignmentId, lessonId);
-    boolean bfs = "tree-bfs".equals(lessonId);
-    var board = new TraversalBoard(bfs, bfs && "unity".equals(client), bfs ? List.of(3, 5, 7) : List.of(7, 7, 7));
-    String id = portal.id();
-    challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard", portal.encode(board)));
-    return new IssuedTreeTraversal(id);
-  }
 
-  public void verify(String userId, CompleteLessonRequest request) {
-    var row = challenges.findById(request.getClientAttemptId().toString())
-        .filter(challenge -> userId.equals(challenge.getUserId()) && request.getLessonId().equals(challenge.getLessonId())
-            && Objects.equals(request.getAssignmentId(), challenge.getAssignmentId()))
-        .orElseThrow(() -> ApplicationException.validationFailed("Lượt duyệt cây không khớp đề máy chủ đã cấp."));
-    var board = portal.decode(row.getInputJson(), TraversalBoard.class);
-    if (!verifies(board, request.getActions())) {
-      throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành các vòng duyệt cây.");
+    public boolean supports(String lessonId) {
+        return "tree-dfs".equals(lessonId) || "tree-bfs".equals(lessonId);
     }
-  }
 
-  static boolean verifies(TraversalBoard board, List<GameplayActionRequest> actions) {
-    int required = board.sizes().stream().mapToInt(Integer::intValue).sum();
-    if (actions == null || actions.size() != required) return false;
-    int offset = 0;
-    for (int round = 0; round < board.sizes().size(); round++) {
-      int count = board.sizes().get(round);
-      var expected = new ArrayList<Integer>();
-      if (board.breadthFirst()) IntStream.range(0, count).forEach(expected::add);
-      else visit(0, count, round, expected);
-      var seen = new HashSet<Integer>();
-      for (int step = 0; step < count; step++) {
-        var action = actions.get(offset++);
-        int slot = action.index();
-        int next = expected.get(step);
-        if (!"visit".equals(action.action()) || !Objects.equals(action.target(), round)
-            || slot >= count || !seen.add(slot)) return false;
-        if (board.flexibleWithinLevel() ? depth(slot) != depth(next) : slot != next) return false;
-      }
+    @Transactional
+    public IssuedTreeTraversal issue(Authentication auth, String lessonId, String client, String assignmentId) {
+        if (!supports(lessonId) || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
+            throw new ResourceNotFoundException();
+        }
+        if (!"web".equals(client) && !"unity".equals(client)) {
+            throw ApplicationException.validationFailed("Nền tảng duyệt cây không hợp lệ.");
+        }
+        String userId = accounts.byEmail(auth.getName()).id();
+        if (assignmentId != null) portal.learnerAssignment(userId, assignmentId, lessonId);
+        boolean bfs = "tree-bfs".equals(lessonId);
+        var board = new TraversalBoard(bfs, bfs && "unity".equals(client), bfs ? List.of(3, 5, 7) : List.of(7, 7, 7));
+        String id = portal.id();
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard", portal.encode(board)));
+        return new IssuedTreeTraversal(id);
     }
-    return true;
-  }
 
-  private static int depth(int slot) { return 31 - Integer.numberOfLeadingZeros(slot + 1); }
+    public void verify(String userId, CompleteLessonRequest request) {
+        var row = challenges.findById(request.getClientAttemptId().toString())
+                .filter(challenge -> userId.equals(challenge.getUserId()) && request.getLessonId().equals(challenge.getLessonId())
+                        && Objects.equals(request.getAssignmentId(), challenge.getAssignmentId()))
+                .orElseThrow(() -> ApplicationException.validationFailed("Lượt duyệt cây không khớp đề máy chủ đã cấp."));
+        var board = portal.decode(row.getInputJson(), TraversalBoard.class);
+        if (!verifies(board, request.getActions())) {
+            throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành các vòng duyệt cây.");
+        }
+    }
 
-  private static void visit(int slot, int count, int order, List<Integer> result) {
-    if (slot >= count) return;
-    if (order == 0) result.add(slot);
-    visit(2 * slot + 1, count, order, result);
-    if (order == 1) result.add(slot);
-    visit(2 * slot + 2, count, order, result);
-    if (order == 2) result.add(slot);
-  }
+    static boolean verifies(TraversalBoard board, List<GameplayActionRequest> actions) {
+        int required = board.sizes().stream().mapToInt(Integer::intValue).sum();
+        if (actions == null || actions.size() != required) return false;
+        int offset = 0;
+        for (int round = 0; round < board.sizes().size(); round++) {
+            int count = board.sizes().get(round);
+            var expected = new ArrayList<Integer>();
+            if (board.breadthFirst()) IntStream.range(0, count).forEach(expected::add);
+            else visit(0, count, round, expected);
+            var seen = new HashSet<Integer>();
+            for (int step = 0; step < count; step++) {
+                var action = actions.get(offset++);
+                int slot = action.index();
+                int next = expected.get(step);
+                if (!"visit".equals(action.action()) || !Objects.equals(action.target(), round)
+                        || slot >= count || !seen.add(slot)) return false;
+                if (board.flexibleWithinLevel() ? depth(slot) != depth(next) : slot != next) return false;
+            }
+        }
+        return true;
+    }
+
+    private static int depth(int slot) {
+        return 31 - Integer.numberOfLeadingZeros(slot + 1);
+    }
+
+    private static void visit(int slot, int count, int order, List<Integer> result) {
+        if (slot >= count) return;
+        if (order == 0) result.add(slot);
+        visit(2 * slot + 1, count, order, result);
+        if (order == 1) result.add(slot);
+        visit(2 * slot + 2, count, order, result);
+        if (order == 2) result.add(slot);
+    }
 }

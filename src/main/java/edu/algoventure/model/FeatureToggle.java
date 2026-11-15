@@ -14,19 +14,19 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class FeatureToggle {
-  @Id
-  @Column(length = 60)
-  private String id;
-  @Column(nullable = false, length = 40)
-  private String category;
-  @Column(nullable = false, length = 100)
-  private String title;
-  @Column(nullable = false, length = 500)
-  private String description;
-  @Column(nullable = false)
-  private boolean enabled;
+    @Id
+    @Column(length = 60)
+    private String id;
+    @Column(nullable = false, length = 40)
+    private String category;
+    @Column(nullable = false, length = 100)
+    private String title;
+    @Column(nullable = false, length = 500)
+    private String description;
+    @Column(nullable = false)
+    private boolean enabled;
 
-  public void setEnabled(boolean enabled) {
-    this.enabled = enabled;
-  }
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
 }

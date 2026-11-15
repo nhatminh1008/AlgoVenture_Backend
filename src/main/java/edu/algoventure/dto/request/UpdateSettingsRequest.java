@@ -6,6 +6,7 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import java.util.Map;
 
 @Getter
 @Setter
@@ -16,5 +17,5 @@ public class UpdateSettingsRequest {
     @Size(max = 100)
     private String platformName;
     private boolean maintenance;
-    private java.util.Map<String, @NotBlank @Size(max = 100) String> topicNames;
+    private Map<String, @NotBlank @Size(max = 100) String> topicNames;
 }

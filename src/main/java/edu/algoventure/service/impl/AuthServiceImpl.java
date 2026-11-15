@@ -8,8 +8,10 @@ import edu.algoventure.service.AuditService;
 import edu.algoventure.exception.ApplicationException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.transaction.annotation.Transactional;
+
 import java.util.ArrayList;
 import java.util.Objects;
+
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.CsrfTokenResponse;
 import edu.algoventure.dto.response.HealthResponse;
@@ -98,7 +100,8 @@ public class AuthServiceImpl implements AuthService {
             }
             after.setDisplayName(displayName);
         }
-        if (!changed.isEmpty()) audit.logAccountChange(before.id(), before.role() + ".profile.update", before.id(), changed);
+        if (!changed.isEmpty())
+            audit.logAccountChange(before.id(), before.role() + ".profile.update", before.id(), changed);
         return after;
     }
 

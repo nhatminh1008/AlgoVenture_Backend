@@ -9,12 +9,21 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-@Getter @Setter @Builder @NoArgsConstructor @AllArgsConstructor
+@Getter
+@Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class LoginRequest {
-  @NotBlank @Email @Size(max=254) private String email;
-  @NotBlank @Size(max=100) private String password;
+    @NotBlank
+    @Email
+    @Size(max = 254)
+    private String email;
+    @NotBlank
+    @Size(max = 100)
+    private String password;
 
-  public void setEmail(String email) {
-    this.email = email == null ? null : email.trim();
-  }
+    public void setEmail(String email) {
+        this.email = email == null ? null : email.trim();
+    }
 }

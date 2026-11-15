@@ -5,7 +5,7 @@ import lombok.Value;
 
 @Value
 public class LearningEventResponse {
-  JsonNode event;
-  JsonNode evaluation;
-  String receivedAt;
+    JsonNode event;
+    JsonNode evaluation;
+    String receivedAt;
 }
