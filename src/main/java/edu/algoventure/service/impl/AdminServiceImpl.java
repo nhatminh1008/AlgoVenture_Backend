@@ -4,20 +4,17 @@ import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.LessonConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.request.AccountProfileFields;
-import edu.algoventure.dto.request.AssignInstructorRequest;
-import edu.algoventure.dto.request.SaveAdminClassroomRequest;
 import edu.algoventure.dto.request.CreateUserRequest;
-import edu.algoventure.dto.request.EnrollMemberRequest;
 import edu.algoventure.dto.request.UpdateAlgorithmRequest;
 import edu.algoventure.dto.request.UpdateFeatureRequest;
-import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
+import edu.algoventure.dto.request.UpdateAdminProfileRequest;
 import edu.algoventure.dto.request.UpdateSettingsRequest;
-import edu.algoventure.dto.request.UpdateUserRequest;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
 import edu.algoventure.dto.response.AnalyticsCountsResponse;
+import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.AuditLogResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
@@ -29,7 +26,6 @@ import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
-import edu.algoventure.model.Enrollment;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AssignmentRepository;
@@ -107,67 +103,26 @@ public class AdminServiceImpl implements AdminService {
     }
 
 
-    public AccountResponse updateUser(Authentication a, String id, UpdateUserRequest v) {
-        // Lock every admin row in a stable order to preserve at least one active administrator.
-        long activeAdminCount = users.lockAndCountActiveAdmins();
-        var previous = users.byIdForUpdate(id);
-        String auditActor = actor(a);
-        if (auditActor.equals(id)
-                && (!previous.role().equals(v.getRole().value()) || !previous.status().equals(v.getStatus().value()))) {
-            throw ApplicationException.validationFailed("Bạn không thể tự thay đổi vai trò hoặc trạng thái của mình.");
-        }
-        if (UserRole.ADMIN.value().equals(previous.role())
-                && previous.status().equals(UserStatus.ACTIVE.value())
-                && (v.getRole() != UserRole.ADMIN || v.getStatus() != UserStatus.ACTIVE)
-                && activeAdminCount <= 1)
-            throw ApplicationException.validationFailed("Phải giữ ít nhất một Admin đang hoạt động.");
-        if (v.getRole() != UserRole.INSTRUCTOR
-                && classrooms.existsByInstructorId(id))
-            throw ApplicationException.validationFailed("Hãy chuyển các lớp cho giảng viên khác trước khi đổi vai trò.");
-        if (v.getRole() != UserRole.LEARNER
-                && enrollments.existsByUserId(id))
-            throw ApplicationException.validationFailed("Hãy gỡ đăng ký lớp trước khi đổi vai trò học viên.");
-        var updated = users.updateProfile(id, v.getName().trim(), v.getRole(), v.getStatus());
-        updated = updateAccountProfileFields(updated, v.getProfile());
-        logAccountUpdate(auditActor, "user.update", previous, updated);
-        return updated;
-    }
-
-    /**
-     * Changes status only; account, enrolment and audit data are deliberately retained.
-     */
-    public void deactivateUser(Authentication a, String id) {
+    public void lockUser(Authentication a, String id) {
         long activeAdminCount = users.lockAndCountActiveAdmins();
         var user = users.byIdForUpdate(id);
         String auditActor = actor(a);
         if (auditActor.equals(id)) {
-            throw ApplicationException.validationFailed("Bạn không thể tự vô hiệu hóa tài khoản của mình.");
+            throw ApplicationException.validationFailed("Bạn không thể tự khóa tài khoản của mình.");
         }
-        if (UserRole.ADMIN.value().equals(user.role())
-                && user.status().equals(UserStatus.ACTIVE.value())
-                && activeAdminCount <= 1) {
+        if (!UserStatus.ACTIVE.value().equals(user.status())) return;
+        if (UserRole.ADMIN.value().equals(user.role()) && activeAdminCount <= 1) {
             throw ApplicationException.validationFailed("Phải giữ ít nhất một Admin đang hoạt động.");
         }
-        if (!user.status().equals(UserStatus.DEACTIVATED.value())) {
-            users.updateProfile(id, user.name(), UserRole.fromValue(user.role()), UserStatus.DEACTIVATED);
-            auditService.logAccountChange(auditActor, "user.deactivate", id, List.of("status"));
-        }
+        users.updateStatus(id, UserStatus.SUSPENDED);
+        auditService.logAccountChange(auditActor, "user.lock", id, List.of("status"));
     }
 
-    public AccountResponse updateMyProfile(Authentication a, UpdatePersonalProfileRequest v) {
+    public AccountResponse updateMyProfile(Authentication a, UpdateAdminProfileRequest v) {
         String id = actor(a);
         var previous = users.byIdForUpdate(id);
-        var updated = users.updatePersonal(id, v.getEmail(), v.getName(), v.getDateOfBirth(), v.getPhone(), v.getAddress());
+        var updated = users.updatePersonal(id, v.email(), v.name(), v.dateOfBirth(), v.phone(), v.address());
         logAccountUpdate(id, "admin.profile.update", previous, updated);
-        return updated;
-    }
-
-    public AccountResponse updateLearnerProfile(Authentication a, String learnerId, UpdatePersonalProfileRequest v) {
-        String actor = actor(a);
-        var learner = users.byIdForUpdate(learnerId);
-        if (!UserRole.LEARNER.value().equals(learner.role())) throw new ResourceNotFoundException();
-        var updated = users.updatePersonal(learnerId, v.getEmail(), v.getName(), v.getDateOfBirth(), v.getPhone(), v.getAddress());
-        logAccountUpdate(actor, "learner.profile.update", learner, updated);
         return updated;
     }
 
@@ -180,9 +135,6 @@ public class AdminServiceImpl implements AdminService {
     private void logAccountUpdate(String actor, String action, AccountResponse previous, AccountResponse updated) {
         var changed = new ArrayList<String>();
         if (!Objects.equals(previous.name(), updated.name())) changed.add("name");
-        if (!Objects.equals(previous.email(), updated.email())) changed.add("email");
-        if (!Objects.equals(previous.role(), updated.role())) changed.add("role");
-        if (!Objects.equals(previous.status(), updated.status())) changed.add("status");
         if (!Objects.equals(previous.getDateOfBirth(), updated.getDateOfBirth())) changed.add("dateOfBirth");
         if (!Objects.equals(previous.getPhone(), updated.getPhone())) changed.add("phone");
         if (!Objects.equals(previous.getAddress(), updated.getAddress())) changed.add("address");
@@ -310,35 +262,8 @@ public class AdminServiceImpl implements AdminService {
 
 
     @Override
-    public ClassroomResponse createClass(Authentication a, SaveAdminClassroomRequest request) {
-        return classroomService.saveAsAdmin(actor(a), null, request);
-    }
-
-    @Override
-    public ClassroomResponse updateClass(Authentication a, String classId, SaveAdminClassroomRequest request) {
-        return classroomService.saveAsAdmin(actor(a), classId, request);
-    }
-
-    @Override
-    public void archiveClass(Authentication a, String classId) {
-        classroomService.archive(actor(a), classId, true);
-    }
-
-    public List<ClassroomResponse> assignInstructor(
-            Authentication a, String id, AssignInstructorRequest v) {
-        classroomService.assignInstructor(actor(a), id, v.getInstructorId());
-        return classes();
-    }
-
-
-    public List<ClassMemberResponse> enroll(Authentication a, String id, EnrollMemberRequest v) {
-        var user = users.byIdForUpdate(v.getUserId());
-        if (!UserRole.LEARNER.value().equals(user.role()) || !user.status().equals(UserStatus.ACTIVE.value()))
-            throw ApplicationException.validationFailed("Chọn Learner đang hoạt động.");
-        store.activeClassForWrite(id);
-        enrollments.saveAndFlush(new Enrollment(store.id(), id, v.getUserId()));
-        auditService.log(actor(a), "enrollment.create");
-        return members(id);
+    public ClassroomResponse setClassLocked(Authentication a, String id, boolean locked) {
+        return classroomService.setLocked(actor(a), id, locked);
     }
 
     @Transactional(readOnly = true)
@@ -347,13 +272,9 @@ public class AdminServiceImpl implements AdminService {
                 .map(member -> new ClassMemberResponse(member.getId(), member.getName(), member.getEmail())).toList();
     }
 
-
-    public void unenroll(Authentication a, String id, String uid) {
-        accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
-        store.activeClassForWrite(id);
-        var enrollment = enrollments.findByUserIdAndClassId(uid, id).orElseThrow(ResourceNotFoundException::new);
-        enrollments.delete(enrollment);
-        enrollments.flush();
-        auditService.log(actor(a), "enrollment.remove");
+    @Transactional(readOnly = true)
+    public List<AssignmentResponse> challengeSets(String classId) {
+        if (!classrooms.existsById(classId)) throw new ResourceNotFoundException();
+        return assignments.findAllByClassIdInOrderByTitle(List.of(classId)).stream().map(store::assignment).toList();
     }
 }

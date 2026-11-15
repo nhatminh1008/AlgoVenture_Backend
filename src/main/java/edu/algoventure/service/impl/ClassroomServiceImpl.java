@@ -1,6 +1,5 @@
 package edu.algoventure.service.impl;
 
-import edu.algoventure.dto.request.SaveAdminClassroomRequest;
 import edu.algoventure.dto.request.SaveClassroomRequest;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
@@ -34,37 +33,35 @@ public class ClassroomServiceImpl implements ClassroomService {
     if (classId == null) requireActiveInstructor(owner);
     Classroom existing = classId == null ? null : classrooms.findFirstByIdAndInstructorId(classId, owner)
         .orElseThrow(ResourceNotFoundException::new);
-    return saveClassroom(owner, owner, existing, request);
+    return saveClassroom(owner, existing, request);
   }
 
   @Override
-  public ClassroomResponse saveAsAdmin(String admin, String classId, SaveAdminClassroomRequest request) {
-    String instructorId = request.getInstructorId();
-    requireActiveInstructor(instructorId);
-    Classroom existing = classId == null ? null : classrooms.lockForUpdate(classId).orElseThrow(ResourceNotFoundException::new);
-    return saveClassroom(admin, instructorId, existing, request);
-  }
-
-  @Override
-  public void assignInstructor(String admin, String classId, String instructorId) {
-    requireActiveInstructor(instructorId);
-    var classroom = classrooms.lockForUpdate(classId).orElseThrow(ResourceNotFoundException::new);
-    ensureActive(classroom);
-    classroom.assignInstructor(instructorId);
-    classrooms.flush();
-    auditService.log(admin, "classroom.assign-instructor");
-  }
-
-  @Override
-  public void archive(String actor, String classId, boolean admin) {
-    var classroom = (admin ? classrooms.lockForUpdate(classId) : classrooms.findFirstByIdAndInstructorId(classId, actor))
+  public void archive(String owner, String classId) {
+    var classroom = classrooms.findFirstByIdAndInstructorId(classId, owner)
         .orElseThrow(ResourceNotFoundException::new);
     if (classroom.getArchivedAt() != null) return;
     classroom.archive(OffsetDateTime.now(ZoneOffset.UTC));
-    auditService.log(actor, "classroom.archive");
+    auditService.log(owner, "classroom.archive");
   }
 
-  private ClassroomResponse saveClassroom(String actor, String instructorId, Classroom existing, SaveClassroomRequest request) {
+  @Override
+  public ClassroomResponse setLocked(String admin, String classId, boolean locked) {
+    var classroom = classrooms.lockForUpdate(classId).orElseThrow(ResourceNotFoundException::new);
+    if (locked != (classroom.getArchivedAt() != null)) {
+      if (locked) {
+        classroom.archive(OffsetDateTime.now(ZoneOffset.UTC));
+      } else {
+        classroom.reopen();
+      }
+      // A reopened class must still satisfy the unique name constraint for active classes.
+      classrooms.flush();
+      auditService.log(admin, locked ? "classroom.lock" : "classroom.unlock");
+    }
+    return portal.classroom(classroom);
+  }
+
+  private ClassroomResponse saveClassroom(String owner, Classroom existing, SaveClassroomRequest request) {
     if (existing != null) ensureActive(existing);
     String name = request.getName().trim();
     String key = name.toLowerCase(Locale.ROOT);
@@ -72,15 +69,14 @@ public class ClassroomServiceImpl implements ClassroomService {
     Classroom classroom;
     if (existing == null) {
       String id = portal.id();
-      classroom = classrooms.save(new Classroom(id, instructorId, name, key, description,
+      classroom = classrooms.save(new Classroom(id, owner, name, key, description,
           request.getLevel(), id.replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT)));
     } else {
       existing.update(name, key, description, request.getLevel());
-      existing.assignInstructor(instructorId);
       classroom = existing;
     }
     classrooms.flush();
-    auditService.log(actor, "classroom.save");
+    auditService.log(owner, "classroom.save");
     return portal.classroom(classroom);
   }
 

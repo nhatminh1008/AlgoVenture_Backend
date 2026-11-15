@@ -194,12 +194,9 @@ class PasswordResetIntegrationTest {
     String token = SMTP.receiveToken(learner.email());
     var admin = (MockHttpSession) portalLogin("admin@algoventure.edu", "Admin@Test123")
         .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
-    for (String status : List.of("Suspended", "Active")) {
-      mvc.perform(put("/api/admin/users/{id}", learner.id()).session(admin).with(csrf())
-          .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
-              Map.of("name", "Reset learner", "role", "learner", "status", status))))
-          .andExpect(status().isOk());
-    }
+    mvc.perform(put("/api/admin/users/{id}/lock", learner.id()).session(admin).with(csrf()))
+        .andExpect(status().isNoContent());
+    jdbc.update("UPDATE app_users SET status=0, auth_version=auth_version+1 WHERE id=?", learner.id());
     reset(token, NEW_PASSWORD).andExpect(status().isBadRequest());
   }
 

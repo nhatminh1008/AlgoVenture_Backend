@@ -1,5 +1,7 @@
 package edu.algoventure;
 
+import edu.algoventure.enums.UserStatus;
+
 import edu.algoventure.enums.ClassroomLevel;
 
 import edu.algoventure.dto.request.SaveClassroomRequest;
@@ -154,10 +156,9 @@ class PortalIntegrationTest {
   void createsClassWithoutTopicColumnsAndLearnerCanJoinAndReadMixedChallengeSet() throws Exception {
     var admin = login("admin");
     var instructor = login("instructor");
-    var classroom = body(mvc.perform(post("/api/admin/classes").session(admin).with(csrf())
+    var classroom = body(mvc.perform(post("/api/instructor/classes").session(instructor).with(csrf())
             .contentType("application/json").content(json.writeValueAsString(Map.of(
-                "name", "General classroom", "description", "", "level", "basic",
-                "instructorId", users.byEmail("instructor@algoventure.edu").id()))))
+                "name", "General classroom", "description", "", "level", "basic"))))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.topicId").doesNotExist())
         .andExpect(jsonPath("$.topicIds").doesNotExist()).andReturn());
     String classId = classroom.path("id").asText();
@@ -221,41 +222,71 @@ class PortalIntegrationTest {
   }
 
   @Test
-  void adminCanReassignClassAndManageItsMembers() throws Exception {
+  void adminCanViewClassesAndMembersButCannotManageMembership() throws Exception {
     var admin = login("admin");
     var instructor = login("instructor");
     String classId = classroom(instructor, "Admin API check");
-    String membersPath = "/api/admin/classes/" + classId + "/members";
-    String instructorPath = "/api/admin/classes/" + classId + "/instructor";
-    String learnerId = createActiveUser(admin, "membership.learner@example.test", "learner");
-    String nextInstructorId = createActiveUser(admin, "membership.instructor@example.test", "instructor");
+    String path = "/api/admin/classes/" + classId;
+    String email = "membership.learner@example.test";
+    String learnerId = createActiveUser(admin, email, "learner");
+    String learner = gameLoginToken(json.writeValueAsString(Map.of("email", email, "password", "ApiTest@12345")));
+    String inviteCode = jdbc.queryForObject("SELECT invite_code FROM classrooms WHERE id=?", String.class, classId);
+    mvc.perform(post("/api/learner/classes/join").header("Authorization", learner).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("code", inviteCode))))
+        .andExpect(status().isCreated());
 
-    mvc.perform(put(instructorPath).session(admin).with(csrf()).contentType("application/json")
-            .content(json.writeValueAsString(Map.of("instructorId", learnerId))))
-        .andExpect(status().isBadRequest());
-    mvc.perform(put(instructorPath).session(admin).with(csrf()).contentType("application/json")
-            .content(json.writeValueAsString(Map.of("instructorId", nextInstructorId))))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$[?(@.id == '%s')].instructorId", classId)
-            .value(org.hamcrest.Matchers.contains(nextInstructorId)));
     mvc.perform(get("/api/admin/classes").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[?(@.id == '%s')].instructorId", classId)
-            .value(org.hamcrest.Matchers.contains(nextInstructorId)));
-
-    mvc.perform(post(membersPath).session(admin).with(csrf()).contentType("application/json")
+            .value(org.hamcrest.Matchers.contains(users.byEmail("instructor@algoventure.edu").id())));
+    mvc.perform(put(path + "/instructor").session(admin).with(csrf()).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("instructorId", learnerId))))
+        .andExpect(status().isNotFound());
+    mvc.perform(post(path + "/members").session(admin).with(csrf()).contentType("application/json")
             .content(json.writeValueAsString(Map.of("userId", learnerId))))
-        .andExpect(status().isCreated());
-    mvc.perform(get(membersPath).session(admin))
+        .andExpect(status().isMethodNotAllowed());
+    mvc.perform(delete(path + "/members/" + learnerId).session(admin).with(csrf()))
+        .andExpect(status().isNotFound());
+    mvc.perform(get(path + "/members").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].id").value(learnerId));
-    mvc.perform(delete(membersPath + "/" + learnerId).session(admin).with(csrf()))
-        .andExpect(status().isNoContent());
-    mvc.perform(get(membersPath).session(admin))
+  }
+
+  @Test
+  void adminCanReadOnlyChallengeSetsBelongingToTheSelectedClass() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+    String classId = classroom(instructor, "Challenge set overview");
+    String otherClassId = classroom(instructor, "Other challenge sets");
+    String path = "/api/admin/classes/" + classId + "/challenge-sets";
+    for (String id : List.of(classId, otherClassId)) {
+      var form = new LinkedHashMap<>(assignment(id, "Active", List.of("bubble", "stack-push")));
+      form.put("title", id.equals(classId) ? "Practice for this class" : "Other class practice");
+      mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf())
+              .contentType("application/json").content(json.writeValueAsString(form)))
+          .andExpect(status().isCreated());
+    }
+    var draft = new LinkedHashMap<>(assignment(classId, "Draft", List.of("queue-enqueue")));
+    draft.put("title", "Draft for this class");
+    mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(draft)))
+        .andExpect(status().isCreated());
+    mvc.perform(put("/api/admin/classes/" + classId + "/lock").session(admin).with(csrf())
+            .contentType("application/json").content("{\"locked\":true}"))
+        .andExpect(status().isOk());
+
+    mvc.perform(get(path).session(admin))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$").isEmpty());
-    mvc.perform(delete(membersPath + "/" + learnerId).session(admin).with(csrf()))
-        .andExpect(status().isNotFound());
+        .andExpect(jsonPath("$.length()").value(2))
+        .andExpect(jsonPath("$[0].title").value("Draft for this class"))
+        .andExpect(jsonPath("$[0].status").value("Draft"))
+        .andExpect(jsonPath("$[1].title").value("Practice for this class"))
+        .andExpect(jsonPath("$[1].classId").value(classId))
+        .andExpect(jsonPath("$[1].status").value("Active"))
+        .andExpect(jsonPath("$[1].lessonIds[1]").value("stack-push"));
+    mvc.perform(get(path).session(instructor)).andExpect(status().isForbidden());
+    mvc.perform(post(path).session(admin).with(csrf())).andExpect(status().isMethodNotAllowed());
+    mvc.perform(get("/api/admin/classes/unknown-class/challenge-sets").session(admin)).andExpect(status().isNotFound());
   }
 
   @Test
@@ -628,92 +659,41 @@ class PortalIntegrationTest {
   }
 
   @Test
-  void adminCreatesAccountsEnrollsLearnersAndProtectsLastAdmin() throws Exception {
-    var admin = login("admin");
-    var instructor = login("instructor");
-    String cid = classroom(instructor, "Enrollment");
-    String uid =
-        body(mvc.perform(
-                    post("/api/admin/users")
-                        .session(admin)
-                        .with(csrf())
-                        .contentType("application/json")
-                        .content(
-                            "{\"email\":\"learner@example.com\",\"name\":\"Learner\",\"role\":\"learner\",\"status\":\"Active\",\"password\":\"Learner@Test123\"}"))
-                .andExpect(status().isCreated())
-                .andReturn())
-            .path("id")
-            .asText();
-    mvc.perform(
-            post("/api/admin/classes/" + cid + "/members")
-                .session(admin)
-                .with(csrf())
-                .contentType("application/json")
-                .content(json.writeValueAsString(Map.of("userId", uid))))
-        .andExpect(status().isCreated());
-    mvc.perform(get("/api/instructor/state").session(instructor))
-        .andExpect(jsonPath("$.students[0].email").value("learner@example.com"))
-        .andExpect(jsonPath("$.students[0].score").doesNotExist());
-    String adminId = users.byEmail("admin@algoventure.edu").id();
-    mvc.perform(
-            put("/api/admin/users/" + adminId)
-                .session(admin)
-                .with(csrf())
-                .contentType("application/json")
-                .content("{\"name\":\"Admin\",\"role\":\"admin\",\"status\":\"Suspended\"}"))
-        .andExpect(status().isBadRequest());
-    mvc.perform(get("/api/admin/export").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.users[0].password_hash").doesNotExist());
-  }
-
-  @Test
-  void adminCanEditOwnProfileButCannotChangeOwnRoleOrStatus() throws Exception {
+  void adminCanEditOwnProfileButCannotChangeOwnEmailRoleOrStatus() throws Exception {
     var admin = login("admin");
     String adminId = users.byEmail("admin@algoventure.edu").id();
-    var otherAdmin = mvc.perform(post("/api/admin/users").session(admin).with(csrf())
-        .contentType("application/json")
-        .content("""
-            {"email":"other.admin@example.test","name":"Other Admin","role":"admin",
-             "status":"Active","password":"OtherAdmin@Test123"}
-            """)).andExpect(status().isCreated()).andReturn();
-    String otherAdminId = body(otherAdmin).path("id").asText();
-
-    mvc.perform(put("/api/admin/users/{id}", adminId).session(admin).with(csrf())
-        .contentType("application/json")
-        .content("""
-            {"name":"Admin","role":"admin","status":"Suspended"}
-            """)).andExpect(status().isBadRequest());
-    mvc.perform(put("/api/admin/users/{id}", adminId).session(admin).with(csrf())
-        .contentType("application/json")
-        .content("""
-            {"name":"Admin","role":"learner","status":"Active"}
-            """)).andExpect(status().isBadRequest());
-    mvc.perform(delete("/api/admin/users/{id}", adminId).session(admin).with(csrf()))
+    mvc.perform(put("/api/admin/users/{id}/lock", adminId).session(admin).with(csrf()))
         .andExpect(status().isBadRequest());
 
     mvc.perform(put("/api/admin/me/profile").session(admin).with(csrf())
         .contentType("application/json")
         .content("""
-            {"email":"admin@algoventure.edu","name":"Updated Admin","dateOfBirth":"1990-05-12",
-             "phone":"+84 912 345 678","address":"Hồ Chí Minh"}
+            {"name":"Updated Admin","dateOfBirth":"1990-05-12",
+             "phone":"+84 912 345 678","address":"Updated address","role":"learner","status":"Suspended"}
             """)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.email").value("admin@algoventure.edu"))
         .andExpect(jsonPath("$.name").value("Updated Admin"))
         .andExpect(jsonPath("$.dateOfBirth").value("1990-05-12"))
         .andExpect(jsonPath("$.phone").value("+84 912 345 678"))
-        .andExpect(jsonPath("$.address").value("Hồ Chí Minh"))
+        .andExpect(jsonPath("$.address").value("Updated address"))
         .andExpect(jsonPath("$.role").value("admin"))
         .andExpect(jsonPath("$.status").value("Active"));
-    mvc.perform(put("/api/admin/users/{id}", otherAdminId).session(admin).with(csrf())
-        .contentType("application/json")
-        .content("""
-            {"name":"Other Admin","role":"admin","status":"Suspended"}
-            """)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.status").value("Suspended"));
+
+    for (var path : List.of("/api/admin/me/profile", "/api/profile")) {
+      mvc.perform(put(path).session(admin).with(csrf()).contentType("application/json")
+              .content("""
+                  {"email":"replacement.admin@example.test","name":"Unwanted update"}
+                  """))
+          .andExpect(status().isBadRequest());
+    }
+    mvc.perform(get("/api/auth/me").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.email").value("admin@algoventure.edu"))
+        .andExpect(jsonPath("$.name").value("Updated Admin"));
   }
 
   @Test
-  void adminManagesOptionalProfileFieldsAndSeesAccountAudit() throws Exception {
+  void adminCanViewAndLockExistingAccountWithStatusOnlyAudit() throws Exception {
     var admin = login("admin");
     var adminId = users.byEmail("admin@algoventure.edu").id();
     var created = body(mvc.perform(post("/api/admin/users").session(admin).with(csrf())
@@ -727,18 +707,30 @@ class PortalIntegrationTest {
     assertEquals("+84 912 345 678", created.path("phone").asText());
     assertEquals("Initial address", created.path("address").asText());
     mvc.perform(put("/api/admin/users/{id}", id).session(admin).with(csrf())
-        .contentType("application/json")
-        .content("""
-            {"name":"Profile Audit","role":"learner","status":"Suspended"}
-            """)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.phone").value("+84 912 345 678"));
-    mvc.perform(put("/api/admin/users/{id}", id).session(admin).with(csrf())
         .contentType("application/json").content("""
-            {"name":"Profile Audit","role":"learner","status":"Suspended",
-             "profile":{"dateOfBirth":"1990-05-12","phone":null,"address":"Updated address"}}
-            """)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.phone").doesNotExist())
-        .andExpect(jsonPath("$.address").value("Updated address"));
+            {"name":"Unwanted update","role":"admin","status":"Suspended",
+             "profile":{"phone":null,"address":"Updated address"}}
+            """)).andExpect(status().isNotFound());
+    mvc.perform(put("/api/admin/learners/{id}/profile", id).session(admin).with(csrf())
+        .contentType("application/json").content("""
+            {"email":"other@example.test","name":"Unwanted update"}
+            """)).andExpect(status().isNotFound());
+    mvc.perform(delete("/api/admin/users/{id}", id).session(admin).with(csrf()))
+        .andExpect(status().isNotFound());
+    for (int retry = 0; retry < 2; retry++) {
+      mvc.perform(put("/api/admin/users/{id}/lock", id).session(admin).with(csrf()))
+          .andExpect(status().isNoContent());
+    }
+    var locked = users.byId(id);
+    assertEquals("Suspended", locked.status());
+    assertEquals("learner", locked.role());
+    assertEquals("Profile Audit", locked.name());
+    assertEquals("audit.profile@example.test", locked.email());
+    assertEquals("+84 912 345 678", locked.getPhone());
+    assertEquals("Initial address", locked.getAddress());
+    mvc.perform(get("/api/admin/export").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.users[0].password_hash").doesNotExist());
 
     var analytics = body(mvc.perform(get("/api/admin/analytics").session(admin))
         .andExpect(status().isOk()).andReturn());
@@ -746,15 +738,15 @@ class PortalIntegrationTest {
     analytics.path("logs").forEach(log -> {
       if (id.equals(log.path("targetAccountId").asText())) changes.add(log);
     });
-    assertEquals(3, changes.size());
+    assertEquals(2, changes.size());
     assertTrue(changes.stream().anyMatch(log -> log.path("action").asText().equals("user.create")));
-    assertTrue(changes.stream().anyMatch(log -> log.path("changedFields").toString().equals("[\"status\"]")));
-    var profileLog = changes.stream().filter(log -> log.path("changedFields").toString()
-        .equals("[\"phone\",\"address\"]")).findFirst().orElseThrow();
-    assertEquals(adminId, profileLog.path("actorId").asText());
-    assertEquals("admin@algoventure.edu", profileLog.path("actorEmail").asText());
-    assertEquals("audit.profile@example.test", profileLog.path("targetAccountEmail").asText());
-    assertFalse(analytics.toString().contains("Updated address"));
+    var lockLog = changes.stream().filter(log -> log.path("action").asText().equals("user.lock"))
+        .findFirst().orElseThrow();
+    assertEquals("[\"status\"]", lockLog.path("changedFields").toString());
+    assertEquals(adminId, lockLog.path("actorId").asText());
+    assertEquals("admin@algoventure.edu", lockLog.path("actorEmail").asText());
+    assertEquals("audit.profile@example.test", lockLog.path("targetAccountEmail").asText());
+    assertFalse(analytics.toString().contains("Initial address"));
     assertFalse(analytics.toString().contains("Profile@Test123"));
   }
 
@@ -763,44 +755,10 @@ class PortalIntegrationTest {
     var instructor = login("instructor");
     var admin = login("admin");
     String id = users.byEmail("instructor@algoventure.edu").id();
-    mvc.perform(
-            put("/api/admin/users/" + id)
-                .session(admin)
-                .with(csrf())
-                .contentType("application/json")
-                .content(
-                    "{\"name\":\"Instructor\",\"role\":\"instructor\",\"status\":\"Suspended\"}"))
-        .andExpect(status().isOk());
+    mvc.perform(put("/api/admin/users/{id}/lock", id).session(admin).with(csrf()))
+        .andExpect(status().isNoContent());
     mvc.perform(get("/api/instructor/state").session(instructor))
         .andExpect(status().isUnauthorized());
-  }
-
-  @Test
-  void adminSoftDeletesUserByChangingStatusToDeactive() throws Exception {
-    var admin = login("admin");
-    var created = mvc.perform(
-            post("/api/admin/users")
-                .session(admin)
-                .with(csrf())
-                .contentType("application/json")
-                .content("{\"email\":\"deactivate.learner@example.test\",\"name\":\"Learner\",\"role\":\"learner\",\"status\":\"Active\",\"password\":\"Learner@Test123\"}"))
-        .andExpect(status().isCreated())
-        .andReturn();
-    String userId = body(created).path("id").asText();
-
-    mvc.perform(delete("/api/admin/users/" + userId).session(admin).with(csrf()))
-        .andExpect(status().isNoContent());
-    assertEquals("Deactive", users.byId(userId).status());
-    assertTrue(users.all().stream().anyMatch(user -> user.id().equals(userId)));
-
-    mvc.perform(
-            post("/api/auth/login")
-                .with(csrf())
-                .contentType("application/json")
-                .content("{\"email\":\"deactivate.learner@example.test\",\"password\":\"Learner@Test123\"}"))
-        .andExpect(status().isForbidden())
-        .andExpect(jsonPath("$.code").value("ACCOUNT_DEACTIVATED"))
-        .andExpect(jsonPath("$.message").value("Tài khoản của bạn đã bị vô hiệu hóa, vui lòng liên hệ Instructor."));
   }
 
   @ParameterizedTest
@@ -822,7 +780,12 @@ class PortalIntegrationTest {
         .andExpect(jsonPath("$.authVersion").doesNotExist());
     mvc.perform(get("/api/game/me/state").header("Authorization", oldToken)).andExpect(status().isOk());
 
-    changeLearnerStatus(admin, id, lockedStatus);
+    if ("Suspended".equals(lockedStatus)) {
+      mvc.perform(put("/api/admin/users/{id}/lock", id).session(admin).with(csrf()))
+          .andExpect(status().isNoContent());
+    } else {
+      users.updateStatus(id, UserStatus.DEACTIVATED);
+    }
     var portalAccess = mvc.perform(get("/api/auth/me").session(sessionDuringLock)).andExpect(status().isUnauthorized());
     var gameAccess = mvc.perform(get("/api/game/lesson-rules").header("Authorization", oldToken)).andExpect(status().isForbidden());
     mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json").content(credentials))
@@ -839,7 +802,7 @@ class PortalIntegrationTest {
       gameAccess.andExpect(jsonPath("$.code").value("ACCOUNT_SUSPENDED"));
     }
 
-    changeLearnerStatus(admin, id, "Active");
+    users.updateStatus(id, UserStatus.ACTIVE);
     mvc.perform(get("/api/auth/me").session(sessionUntilReactivation)).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/game/me/state").header("Authorization", oldToken)).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes").header("Authorization", oldToken)).andExpect(status().isUnauthorized());
@@ -869,7 +832,8 @@ class PortalIntegrationTest {
     try (var executor = Executors.newSingleThreadExecutor()) {
       var lock = executor.submit(() -> transaction.executeWithoutResult(ignored -> {
         try {
-          changeLearnerStatus(admin, id, "Suspended");
+          mvc.perform(put("/api/admin/users/{id}/lock", id).session(admin).with(csrf()))
+              .andExpect(status().isNoContent());
           lockWritten.countDown();
           assertTrue(allowCommit.await(20, TimeUnit.SECONDS), "Lock commit gate timed out");
         } catch (Exception e) {
@@ -892,7 +856,7 @@ class PortalIntegrationTest {
           .andExpect(status().isForbidden());
       mvc.perform(post("/api/game/auth/login").contentType("application/json").content(credentials))
           .andExpect(status().isForbidden());
-      changeLearnerStatus(admin, id, "Active");
+      users.updateStatus(id, UserStatus.ACTIVE);
       mvc.perform(get("/api/auth/me").session(overlappingSession)).andExpect(status().isUnauthorized());
       mvc.perform(get("/api/game/me/state").header("Authorization", overlappingToken)).andExpect(status().isUnauthorized());
       mvc.perform(get("/api/auth/me").session(learnerPortalSession(credentials))).andExpect(status().isOk());
@@ -916,45 +880,16 @@ class PortalIntegrationTest {
         .getRequest().getSession(false);
   }
 
-  private void changeLearnerStatus(MockHttpSession admin, String id, String accountStatus) throws Exception {
-    mvc.perform(put("/api/admin/users/" + id).session(admin).with(csrf()).contentType("application/json")
-        .content(json.writeValueAsString(Map.of("name", "Learner", "role", "learner", "status", accountStatus))))
-        .andExpect(status().isOk());
-  }
-
   @Test
-  void adminAndInstructorCanUpdatePermittedPersonalProfiles() throws Exception {
-    var admin = login("admin");
+  void instructorCanUpdateOwnProfile() throws Exception {
     var instructor = login("instructor");
-
-    mvc.perform(
-            put("/api/instructor/me/profile")
-                .session(instructor)
-                .with(csrf())
-                .contentType("application/json")
-                .content("{\"email\":\"instructor@algoventure.edu\",\"name\":\"Updated Instructor\"}"))
+    mvc.perform(put("/api/instructor/me/profile").session(instructor).with(csrf())
+            .contentType("application/json")
+            .content("""
+                {"email":"instructor@algoventure.edu","name":"Updated Instructor"}
+                """))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.name").value("Updated Instructor"));
-
-    var created = mvc.perform(
-            post("/api/admin/users")
-                .session(admin)
-                .with(csrf())
-                .contentType("application/json")
-                .content("{\"email\":\"profile.learner@example.test\",\"name\":\"Learner\",\"role\":\"learner\",\"status\":\"Active\",\"password\":\"Learner@Test123\"}"))
-        .andExpect(status().isCreated())
-        .andReturn();
-    String learnerId = body(created).path("id").asText();
-
-    mvc.perform(
-            put("/api/admin/learners/" + learnerId + "/profile")
-                .session(admin)
-                .with(csrf())
-                .contentType("application/json")
-                .content("{\"email\":\"profile.learner.updated@example.test\",\"name\":\"Updated Learner\"}"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.email").value("profile.learner.updated@example.test"))
-        .andExpect(jsonPath("$.name").value("Updated Learner"));
   }
 
   @Test

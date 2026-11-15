@@ -17,6 +17,6 @@ public interface AccountService {
   List<AccountResponse> all();
   void create(String id, String email, String name, String passwordHash, UserRole role, UserStatus status);
   long lockAndCountActiveAdmins();
-  AccountResponse updateProfile(String id, String name, UserRole role, UserStatus status);
+  void updateStatus(String id, UserStatus status);
   AccountResponse updatePersonal(String id, String email, String name, LocalDate dateOfBirth, String phone, String address);
 }

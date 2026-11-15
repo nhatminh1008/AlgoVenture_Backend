@@ -69,65 +69,45 @@ class ClassroomArchiveIntegrationTest {
     }
   }
 
-  @Test void adminManagesClassAndTransferImmediatelyChangesInstructorAuthority() throws Exception {
+  @Test void adminCanOnlyViewAndToggleClassroomLock() throws Exception {
     var admin = login("admin@algoventure.edu");
-    var firstOwner = login("instructor@algoventure.edu");
-    String secondEmail = "archive-second-instructor@example.test";
-    String secondId = staff(admin, secondEmail, "instructor", "Active");
-    var secondOwner = login(secondEmail);
-    String suspended = staff(admin, "archive-suspended-instructor@example.test", "instructor", "Suspended");
-    String learner = staff(admin, "archive-invalid-owner@example.test", "learner", "Active");
-    String firstId = idOf("instructor@algoventure.edu");
-
-    var original = classBody("Archive admin class", firstId);
-    mvc.perform(write(post("/api/admin/classes"), firstOwner, original)).andExpect(status().isForbidden());
-    for (String invalid : List.of(suspended, learner)) {
-      mvc.perform(write(post("/api/admin/classes"), admin, classBody("Bad owner", invalid)))
-          .andExpect(status().isBadRequest());
-    }
-    JsonNode classroom = read(write(post("/api/admin/classes"), admin, original), 201);
+    var owner = login("instructor@algoventure.edu");
+    var original = classBody("Lockable classroom");
+    mvc.perform(write(post("/api/admin/classes"), admin, original)).andExpect(status().isMethodNotAllowed());
+    var classroom = read(write(post("/api/instructor/classes"), owner, original), 201);
     String id = classroom.path("id").asText();
-    String code = classroom.path("inviteCode").asText();
     String path = "/api/admin/classes/" + id;
-    mvc.perform(write(put(path), firstOwner, original)).andExpect(status().isForbidden());
+    String lock = path + "/lock";
+    mvc.perform(write(put(path), admin, original)).andExpect(status().isNotFound());
+    mvc.perform(write(put(lock), owner, Map.of("locked", true))).andExpect(status().isForbidden());
+    mvc.perform(write(put(lock), admin, Map.of())).andExpect(status().isBadRequest());
 
-    String assignment = read(write(post("/api/instructor/assignments"), firstOwner, challengeBody(id)), 201)
-        .path("id").asText();
-    var updated = read(write(put(path), admin, classBody("Transferred classroom", secondId)), 200);
-    assertEquals(secondId, updated.path("instructorId").asText());
-    assertEquals("Transferred classroom", updated.path("name").asText());
-    assertEquals(code, updated.path("inviteCode").asText());
-    assertEquals(classroom.path("createdAt"), updated.path("createdAt"));
-    mvc.perform(write(put("/api/instructor/classes/" + id), firstOwner, original)).andExpect(status().isNotFound());
-    archive("/api/instructor/classes/" + id, firstOwner).andExpect(status().isNotFound());
-    archive("/api/instructor/assignments/" + assignment, firstOwner).andExpect(status().isNotFound());
-    archive("/api/instructor/assignments/" + assignment, secondOwner).andExpect(status().isNoContent());
-    archive(path, secondOwner).andExpect(status().isForbidden());
-    archive(path, admin).andExpect(status().isNoContent());
-    String archived = archiveTime("classrooms", id);
-    archive(path, admin).andExpect(status().isNoContent());
-    assertEquals(archived, archiveTime("classrooms", id));
-    mvc.perform(write(put(path), admin, classBody("Transferred classroom", secondId))).andExpect(status().isConflict());
-    var replacement = read(write(post("/api/admin/classes"), admin, classBody("Transferred classroom", secondId)), 201);
-    assertNotEquals(id, replacement.path("id").asText());
-    assertNotEquals(code, replacement.path("inviteCode").asText());
-    assertEquals(2, fixtures.scalar("SELECT count(*) FROM classrooms WHERE instructor_id=? AND name_key=?",
-        Integer.class, secondId, "transferred classroom"));
-    mvc.perform(write(post("/api/admin/classes"), admin, classBody(" TRANSFERRED Classroom ", secondId)))
-        .andExpect(status().isConflict());
+    String archived = read(write(put(lock), admin, Map.of("locked", true)), 200).path("archivedAt").asText();
+    assertFalse(archived.isBlank());
+    assertEquals(archived, read(write(put(lock), admin, Map.of("locked", true)), 200).path("archivedAt").asText());
+    mvc.perform(write(put("/api/instructor/classes/" + id), owner, original)).andExpect(status().isConflict());
+
+    var reopened = read(write(put(lock), admin, Map.of("locked", false)), 200);
+    assertFalse(reopened.hasNonNull("archivedAt"));
+    assertEquals(classroom.path("inviteCode"), reopened.path("inviteCode"));
+    assertEquals(classroom.path("instructorId"), reopened.path("instructorId"));
+    assertEquals(classroom.path("createdAt"), reopened.path("createdAt"));
+
+    read(write(put(lock), admin, Map.of("locked", true)), 200);
+    read(write(post("/api/instructor/classes"), owner, original), 201);
+    mvc.perform(write(put(lock), admin, Map.of("locked", false))).andExpect(status().isConflict());
   }
 
   @Test void archivedAssignmentsAndClassPreserveResultsAndStopNewWrites() throws Exception {
     var owner = login("instructor@algoventure.edu");
     var admin = login("admin@algoventure.edu");
     var classroom = read(write(post("/api/instructor/classes"), owner,
-        classBody("Archive history class", idOf("instructor@algoventure.edu"))), 201);
+        classBody("Archive history class")), 201);
     String cid = classroom.path("id").asText();
     String code = classroom.path("inviteCode").asText();
     String learner = register("archive-history@example.test");
     String outsider = register("archive-outsider@example.test");
     String uid = idOf("archive-history@example.test");
-    String outsiderId = idOf("archive-outsider@example.test");
     read(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", learner), 201);
 
     String challenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid)), 201).path("id").asText();
@@ -166,7 +146,8 @@ class ClassroomArchiveIntegrationTest {
     var gameAccess = get("/api/game/me/assignment-lesson-access").header("Authorization", learner)
         .param("assignmentId", openChallenge).param("lessonId", "graph-basics");
     mvc.perform(gameAccess).andExpect(status().isNoContent());
-    archive("/api/admin/classes/" + cid, admin).andExpect(status().isNoContent());
+    String lockPath = "/api/admin/classes/" + cid + "/lock";
+    read(write(put(lockPath), admin, Map.of("locked", true)), 200);
     mvc.perform(gameAccess).andExpect(status().isConflict());
     String classPath = "/api/instructor/classes/" + cid;
     archive(classPath, owner).andExpect(status().isNoContent());
@@ -175,10 +156,6 @@ class ClassroomArchiveIntegrationTest {
     mvc.perform(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", outsider))
         .andExpect(status().isConflict());
     mvc.perform(delete("/api/learner/classes/" + cid).header("Authorization", learner))
-        .andExpect(status().isConflict());
-    mvc.perform(write(post("/api/admin/classes/" + cid + "/members"), admin, Map.of("userId", outsiderId)))
-        .andExpect(status().isConflict());
-    mvc.perform(delete("/api/admin/classes/" + cid + "/members/" + uid).session(admin).with(csrf()))
         .andExpect(status().isConflict());
     mvc.perform(write(post("/api/instructor/assignments"), owner, challengeBody(cid))).andExpect(status().isConflict());
     mvc.perform(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Cannot publish"))).andExpect(status().isConflict());
@@ -197,16 +174,19 @@ class ClassroomArchiveIntegrationTest {
     var after = student(read(get(report).session(owner), 200), cid);
     assertEquals(before.path("completedLessons"), after.path("completedLessons"));
     assertEquals(before.path("score"), after.path("score"));
+
+    read(write(put(lockPath), admin, Map.of("locked", false)), 200);
+    mvc.perform(gameAccess).andExpect(status().isNoContent());
+    submitGraph(openProof, learner).andExpect(status().isOk());
+    mvc.perform(quizSubmit(secondQuiz, quizClaim(), learner)).andExpect(status().isCreated());
+    mvc.perform(graphIssue(challenge, learner)).andExpect(status().isConflict());
+    mvc.perform(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", outsider))
+        .andExpect(status().isCreated());
   }
 
   private String register(String email) throws Exception {
     return "Bearer " + read(payload(post("/api/game/auth/register"), Map.of("email", email, "fullName", "Archive learner",
         "password", "Learner@Test123")), 201).path("token").asText();
-  }
-
-  private String staff(MockHttpSession admin, String email, String role, String status) throws Exception {
-    return read(write(post("/api/admin/users"), admin, Map.of("email", email, "name", "Archive fixture",
-        "password", "Instructor@Test123", "role", role, "status", status)), 201).path("id").asText();
   }
 
   private MockHttpSession login(String email) throws Exception {
@@ -215,8 +195,8 @@ class ClassroomArchiveIntegrationTest {
         .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
   }
 
-  private Map<String, Object> classBody(String name, String instructor) {
-    return Map.of("name", name, "instructorId", instructor, "description", "", "topicId", "graphs", "level", "basic");
+  private Map<String, Object> classBody(String name) {
+    return Map.of("name", name, "description", "", "level", "basic");
   }
 
   private Map<String, Object> challengeBody(String cid) {

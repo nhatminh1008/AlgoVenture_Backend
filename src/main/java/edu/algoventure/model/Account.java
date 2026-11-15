@@ -94,10 +94,8 @@ public class Account {
     this.status = status;
   }
 
-  public void updateProfile(String name, UserRole role, UserStatus status) {
-    if (this.role != role || this.status != status) authVersion++;
-    this.name = name;
-    this.role = role;
+  public void updateStatus(UserStatus status) {
+    if (this.status != status) authVersion++;
     this.status = status;
   }
 

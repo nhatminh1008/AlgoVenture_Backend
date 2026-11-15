@@ -3,6 +3,7 @@ package edu.algoventure.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
+import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.FeatureResponse;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
@@ -11,15 +12,12 @@ import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
 import java.util.List;
 
-import edu.algoventure.dto.request.AssignInstructorRequest;
-import edu.algoventure.dto.request.SaveAdminClassroomRequest;
 import edu.algoventure.dto.request.CreateUserRequest;
-import edu.algoventure.dto.request.EnrollMemberRequest;
+import edu.algoventure.dto.request.SetClassroomLockRequest;
 import edu.algoventure.dto.request.UpdateAlgorithmRequest;
 import edu.algoventure.dto.request.UpdateFeatureRequest;
-import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
+import edu.algoventure.dto.request.UpdateAdminProfileRequest;
 import edu.algoventure.dto.request.UpdateSettingsRequest;
-import edu.algoventure.dto.request.UpdateUserRequest;
 
 import edu.algoventure.service.AdminService;
 import edu.algoventure.service.CatalogService;
@@ -50,31 +48,16 @@ public class AdminController {
                 .body(adminService.createUser(authentication, createUser));
     }
 
-    @PutMapping("/users/{userId}")
-    public ResponseEntity<AccountResponse> updateUser(Authentication authentication,
-                                        @PathVariable String userId,
-                                        @Valid @RequestBody UpdateUserRequest updateUser) {
-        return ResponseEntity.ok(adminService.updateUser(authentication, userId, updateUser));
-    }
-
-    /** Soft delete: retains the account row and related history, but revokes access immediately. */
-    @DeleteMapping("/users/{userId}")
-    public ResponseEntity<Void> deactivateUser(Authentication authentication, @PathVariable String userId) {
-        adminService.deactivateUser(authentication, userId);
+    @PutMapping("/users/{userId}/lock")
+    public ResponseEntity<Void> lockUser(Authentication authentication, @PathVariable String userId) {
+        adminService.lockUser(authentication, userId);
         return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/me/profile")
     public ResponseEntity<AccountResponse> updateMyProfile(Authentication authentication,
-                                             @Valid @RequestBody UpdatePersonalProfileRequest profile) {
+                                             @Valid @RequestBody UpdateAdminProfileRequest profile) {
         return ResponseEntity.ok(adminService.updateMyProfile(authentication, profile));
-    }
-
-    @PutMapping("/learners/{learnerId}/profile")
-    public ResponseEntity<AccountResponse> updateLearnerProfile(Authentication authentication,
-                                                  @PathVariable String learnerId,
-                                                  @Valid @RequestBody UpdatePersonalProfileRequest profile) {
-        return ResponseEntity.ok(adminService.updateLearnerProfile(authentication, learnerId, profile));
     }
 
     @GetMapping("/algorithms")
@@ -132,37 +115,10 @@ public class AdminController {
         return ResponseEntity.ok(adminService.classes());
     }
 
-    @PostMapping("/classes")
-    public ResponseEntity<ClassroomResponse> createClass(Authentication authentication,
-            @Valid @RequestBody SaveAdminClassroomRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(adminService.createClass(authentication, request));
-    }
-
-    @PutMapping("/classes/{classId}")
-    public ResponseEntity<ClassroomResponse> updateClass(Authentication authentication, @PathVariable String classId,
-            @Valid @RequestBody SaveAdminClassroomRequest request) {
-        return ResponseEntity.ok(adminService.updateClass(authentication, classId, request));
-    }
-
-    @DeleteMapping("/classes/{classId}")
-    public ResponseEntity<Void> archiveClass(Authentication authentication, @PathVariable String classId) {
-        adminService.archiveClass(authentication, classId);
-        return ResponseEntity.noContent().build();
-    }
-
-    @PutMapping("/classes/{classId}/instructor")
-    public ResponseEntity<List<ClassroomResponse>> assignInstructor(Authentication authentication,
-                                              @PathVariable String classId,
-                                              @Valid @RequestBody AssignInstructorRequest assignInstructor) {
-        return ResponseEntity.ok(adminService.assignInstructor(authentication, classId, assignInstructor));
-    }
-
-    @PostMapping("/classes/{classId}/members")
-    public ResponseEntity<List<ClassMemberResponse>> enrollMember(Authentication authentication,
-                                          @PathVariable String classId,
-                                          @Valid @RequestBody EnrollMemberRequest enrollment) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(adminService.enroll(authentication, classId, enrollment));
+    @PutMapping("/classes/{classId}/lock")
+    public ResponseEntity<ClassroomResponse> setClassLocked(Authentication authentication, @PathVariable String classId,
+            @Valid @RequestBody SetClassroomLockRequest lock) {
+        return ResponseEntity.ok(adminService.setClassLocked(authentication, classId, lock.locked()));
     }
 
     @GetMapping("/classes/{classId}/members")
@@ -170,11 +126,8 @@ public class AdminController {
         return ResponseEntity.ok(adminService.members(classId));
     }
 
-    @DeleteMapping("/classes/{classId}/members/{userId}")
-    public ResponseEntity<Void> unenrollMember(Authentication authentication,
-                                               @PathVariable String classId,
-                                               @PathVariable String userId) {
-        adminService.unenroll(authentication, classId, userId);
-        return ResponseEntity.noContent().build();
+    @GetMapping("/classes/{classId}/challenge-sets")
+    public ResponseEntity<List<AssignmentResponse>> getChallengeSets(@PathVariable String classId) {
+        return ResponseEntity.ok(adminService.challengeSets(classId));
     }
 }

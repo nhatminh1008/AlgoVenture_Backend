@@ -141,7 +141,7 @@ public class InstructorServiceImpl implements InstructorService {
 
   @Override
   public void archiveClass(Authentication authentication, String classId) {
-    classrooms.archive(owner(authentication), classId, false);
+    classrooms.archive(owner(authentication), classId);
   }
 
   @Override

@@ -27,6 +27,10 @@ public class Classroom {
     archivedAt = at;
   }
 
+  public void reopen() {
+    archivedAt = null;
+  }
+
   protected Classroom() {}
   public Classroom(String id, String instructorId, String name, String nameKey, String description,
       ClassroomLevel level, String inviteCode) {
@@ -46,6 +50,5 @@ public class Classroom {
   }
   public String getId() { return id; }
   public String getInviteCode() { return inviteCode; }
-  public void assignInstructor(String value) { instructorId = value; }
   @PrePersist void assignCreatedAt() { if (createdAt == null) createdAt = OffsetDateTime.now(java.time.ZoneOffset.UTC); }
 }

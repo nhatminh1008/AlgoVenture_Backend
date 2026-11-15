@@ -88,17 +88,19 @@ public class AccountServiceImpl implements AccountService {
     return accounts.countByRoleAndStatus(UserRole.ADMIN, UserStatus.ACTIVE);
   }
 
-  public AccountResponse updateProfile(String id, String name, UserRole role, UserStatus status) {
-    var account = accounts.findById(id).orElseThrow(ResourceNotFoundException::new);
-    account.updateProfile(name, role, status);
+  public void updateStatus(String id, UserStatus status) {
+    var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
+    account.updateStatus(status);
     accounts.flush();
-    return publicAccount(account);
   }
 
   public AccountResponse updatePersonal(
       String id, String email, String name, LocalDate dateOfBirth, String phone, String address) {
     var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
-    String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+    String normalizedEmail = email == null ? account.getEmail() : email.trim().toLowerCase(Locale.ROOT);
+    if (account.getRole() == UserRole.ADMIN && !account.getEmail().equals(normalizedEmail)) {
+      throw ApplicationException.validationFailed("Không thể thay đổi email quản trị viên.");
+    }
     accounts.findByEmail(normalizedEmail)
         .filter(other -> !other.getId().equals(id))
         .ifPresent(other -> { throw ApplicationException.resourceConflict("Email đã được sử dụng."); });
