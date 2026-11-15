@@ -54,7 +54,7 @@ class ConsolidationMigrationTest {
     return Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target(version).load();
   }
 
-  @Test void consolidatesTo26TablesWithoutInventingAwardsTimestampsOrProfiles() {
+  @Test void consolidatesTo28TablesWithoutInventingAwardsTimestampsOrProfiles() {
     var usersBefore=db.queryForList("SELECT to_jsonb(account)::text FROM app_users account ORDER BY id",String.class);
     var attemptsBefore=table("learning_attempts");
     var eventsBefore=table("learning_interactions");
@@ -63,7 +63,7 @@ class ConsolidationMigrationTest {
     assertEquals(1,flyway("28").migrate().migrationsExecuted);
     flyway("28").validate();
     assertEquals(0,flyway("28").migrate().migrationsExecuted);
-    assertEquals(26,applicationTableCount());
+    assertEquals(28,applicationTableCount());
     assertEquals(usersBefore,db.queryForList("SELECT (to_jsonb(account)-ARRAY['game_id','display_name','avatar','avatar_image'])::text "
         +"FROM app_users account ORDER BY id",String.class));
     assertEquals(attemptsBefore,table("learning_attempts"));
@@ -122,7 +122,7 @@ class ConsolidationMigrationTest {
     flyway("28").migrate();
     assertEquals(attempts,table("learning_attempts"));
     assertEquals(events,table("learning_interactions"));
-    assertEquals(26,applicationTableCount());
+    assertEquals(28,applicationTableCount());
   }
 
   @Test void retainsUncalledSequenceStateAndAdvancesPastExplicitIds() {
@@ -203,7 +203,7 @@ class ConsolidationMigrationTest {
     assertThrows(FlywayException.class,()->flyway("28").migrate());
     assertEquals(before,snapshot());
     assertEquals(sequence,db.queryForMap("SELECT last_value,is_called FROM learner_profiles_game_id_seq"));
-    assertEquals(35,applicationTableCount());
+    assertEquals(37,applicationTableCount());
     assertEquals("27",flyway("27").info().current().getVersion().getVersion());
     assertNull(db.queryForObject("SELECT to_regclass(?)::text",String.class,schema+".app_users_game_id_seq"));
     assertEquals(0,db.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='app_users' AND column_name='game_id'",Integer.class,schema));

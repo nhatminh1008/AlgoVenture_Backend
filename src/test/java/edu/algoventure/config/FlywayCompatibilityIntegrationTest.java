@@ -35,8 +35,15 @@ class FlywayCompatibilityIntegrationTest {
   private static final int CANONICAL = 1969684267;
   private static final String OLD_CONSOLIDATION = "V24__consolidate_game_persistence.sql";
   private static final String CONSOLIDATION = "V28__consolidate_game_persistence.sql";
+  private static final String CHALLENGE_TIMER = "V29__snapshot_game_challenge_time_limit.sql";
+  private static final String CLASSROOM_TOPICS = "V29_1__add_classroom_topic_ids.sql";
+  private static final String ALGORITHM_TOPICS = "V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql";
+  private static final String REMOVE_CLASSROOM_TOPICS = "V31__drop_classroom_topic_columns.sql";
+  private static final String OIDC = "V26__google_oidc_identities.sql";
+  private static final int OIDC_CHECKSUM = 953681239;
   private static final List<String> AUTH_TABLES = List.of("email_registrations",
-      "email_registration_rate_limits", "password_reset_otps", "password_reset_rate_limits");
+      "email_registration_rate_limits", "password_reset_otps", "password_reset_rate_limits",
+      "google_account_links", "google_oidc_challenges");
 
   @Autowired DataSource dataSource;
   @Autowired JdbcTemplate db;
@@ -138,15 +145,15 @@ class FlywayCompatibilityIntegrationTest {
       afterData.put("algorithms", algorithmRowsWithoutTopic(schema));
       afterData.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
       assertEquals(beforeData, afterData);
-      assertEquals("V29__snapshot_game_challenge_time_limit.sql", historyRow(schema, "29").get("script"));
-      assertEquals("V29_1__add_classroom_topic_ids.sql", historyRow(schema, "29.1").get("script"));
-      assertEquals("V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql", historyRow(schema, "30").get("script"));
-      assertEquals("V31__drop_classroom_topic_columns.sql", historyRow(schema, "31").get("script"));
+      assertEquals(CHALLENGE_TIMER, historyRow(schema, "29").get("script"));
+      assertEquals(CLASSROOM_TOPICS, historyRow(schema, "29.1").get("script"));
+      assertEquals(ALGORITHM_TOPICS, historyRow(schema, "30").get("script"));
+      assertEquals(REMOVE_CLASSROOM_TOPICS, historyRow(schema, "31").get("script"));
       assertEquals(List.of("array"), db.queryForList("SELECT DISTINCT topic_id FROM " + schema + ".algorithms", String.class));
       assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + schema
           + ".game_challenges WHERE time_limit_seconds IS NOT NULL", Integer.class));
       for (String table : AUTH_TABLES) assertTrue(tableExists(schema, table), table);
-      assertEquals(26, tableRows(schema).size());
+      assertEquals(28, tableRows(schema).size());
       assertEquals("data:image/png;base64,original-image-evidence", db.queryForObject(
           "SELECT avatar_image FROM " + schema + ".app_users WHERE id='u1'", String.class));
       assertEquals(1000000901L, db.queryForObject(
@@ -171,13 +178,13 @@ class FlywayCompatibilityIntegrationTest {
     String schema = newSchema();
     try {
       Path oldSql = copyMigrationSql(false, true);
-      for (String name : List.of(CONSOLIDATION, "V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql",
-          "V31__drop_classroom_topic_columns.sql")) {
+      for (String name : List.of(CONSOLIDATION, ALGORITHM_TOPICS,
+          REMOVE_CLASSROOM_TOPICS)) {
         try (var input = new ClassPathResource("db/migration/" + name).getInputStream()) {
           Files.copy(input, oldSql.resolve(name));
         }
       }
-      try (var input = new ClassPathResource("db/migration/V29_1__add_classroom_topic_ids.sql").getInputStream()) {
+      try (var input = new ClassPathResource("db/migration/" + CLASSROOM_TOPICS).getInputStream()) {
         Files.copy(input, oldSql.resolve("V29__add_classroom_topic_ids.sql"));
       }
       historicalFlyway(schema, oldSql, "23").migrate();
@@ -189,9 +196,11 @@ class FlywayCompatibilityIntegrationTest {
       strategy.migrate(upgrade);
       upgrade.validate();
       priorTopics.put("version", "29.1");
-      priorTopics.put("script", "V29_1__add_classroom_topic_ids.sql");
+      priorTopics.put("script", CLASSROOM_TOPICS);
       assertEquals(priorTopics, historyRow(schema, "29.1"));
-      assertEquals("V29__snapshot_game_challenge_time_limit.sql", historyRow(schema, "29").get("script"));
+      assertEquals(OIDC, historyRow(schema, "26").get("script"));
+      assertEquals(OIDC_CHECKSUM, checksum(schema, "26"));
+      assertEquals(CHALLENGE_TIMER, historyRow(schema, "29").get("script"));
       assertEquals(0, db.queryForObject("SELECT count(*) FROM " + schema + ".game_challenges WHERE time_limit_seconds IS NOT NULL", Integer.class));
       assertEquals(priorAssignments, tableRows(schema, priorAssignments.keySet()));
       assertNoClassroomTopicColumns(schema);
@@ -296,6 +305,119 @@ class FlywayCompatibilityIntegrationTest {
     } finally {
       db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"26", "27", "28", "29", "31"})
+  void preservesKnownHistoryWhenResolvingV26(String previousVersion) throws Exception {
+    String schema = newSchema();
+    try {
+      var prior = previousVersion.equals("26")
+          ? Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("26").load()
+          : historicalFlyway(schema, preOidcSql(), previousVersion);
+      prior.migrate();
+      db.update("INSERT INTO " + schema + ".app_users (id,email,name,password_hash,role,status)"
+          + " VALUES ('retained-learner','retained@example.test','Learner','fixture-hash',2,0)");
+      if (previousVersion.equals("26")) {
+        db.update("INSERT INTO " + schema + ".google_account_links (google_subject,user_id)"
+            + " VALUES ('fixture-subject','retained-learner')");
+        db.update("INSERT INTO " + schema + ".google_oidc_challenges (nonce_hash,client_type,expires_at)"
+            + " VALUES ('fixture-nonce','GAME','2099-01-01T00:00:00Z')");
+      }
+      var priorHistory = allHistory(schema);
+      var googleTables = List.of("google_account_links", "google_oidc_challenges");
+      var googleData = previousVersion.equals("26") ? tableRows(schema, googleTables) : null;
+      if (!previousVersion.equals("26")) {
+        assertFalse(tableExists(schema, "google_account_links"));
+        assertFalse(tableExists(schema, "google_oidc_challenges"));
+      }
+      var priorData = switch (previousVersion) {
+        case "28", "29", "31" -> dataUnaffectedByMigrationsAfterV28(schema);
+        default -> null;
+      };
+
+      var upgrade = flyway(schema);
+      strategy.migrate(upgrade);
+      upgrade.validate();
+      var upgradedHistory = allHistory(schema);
+      assertEquals(priorHistory, upgradedHistory.subList(0, priorHistory.size()));
+      var applied = upgradedHistory.subList(priorHistory.size(), upgradedHistory.size()).stream()
+          .map(row -> row.get("version")).toList();
+      assertEquals(switch (previousVersion) {
+        case "26" -> List.of("27", "28", "29", "29.1", "30", "31");
+        case "27" -> List.of("26", "28", "29", "29.1", "30", "31");
+        case "28" -> List.of("26", "29", "29.1", "30", "31");
+        case "29" -> List.of("26", "29.1", "30", "31");
+        case "31" -> List.of("26");
+        default -> throw new AssertionError(previousVersion);
+      }, applied);
+      assertEquals(OIDC, historyRow(schema, "26").get("script"));
+      assertEquals(OIDC_CHECKSUM, checksum(schema, "26"));
+      assertNoClassroomTopicColumns(schema);
+      if (googleData != null) assertEquals(googleData, tableRows(schema, googleTables));
+      if (priorData != null) assertEquals(priorData, dataUnaffectedByMigrationsAfterV28(schema));
+      assertEquals("fixture-hash", db.queryForObject("SELECT password_hash FROM " + schema
+          + ".app_users WHERE id='retained-learner'", String.class));
+      strategy.migrate(upgrade);
+      assertEquals(upgradedHistory, allHistory(schema));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"v25-checksum", "v27-checksum", "v28-checksum", "v26-checksum", "unknown-gap", "existing-google-table"})
+  void rejectsUnverifiedV26BackfillWithoutChangingHistoryOrData(String problem) throws Exception {
+    String schema = newSchema();
+    try {
+      var directory = preOidcSql();
+      var previousVersion = problem.equals("v25-checksum") || problem.equals("v27-checksum") ? "27" : "28";
+      historicalFlyway(schema, directory, previousVersion).migrate();
+      var upgrade = flyway(schema);
+      switch (problem) {
+        case "v25-checksum", "v27-checksum", "v28-checksum" ->
+            db.update("UPDATE " + schema + ".custom_history SET checksum=42 WHERE version=?", problem.substring(1, 3));
+        case "v26-checksum", "unknown-gap" -> {
+          String sql = new ClassPathResource("db/migration/" + OIDC).getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+          Files.writeString(directory.resolve(OIDC), problem.equals("v26-checksum") ? sql + "\n-- changed checksum\n" : sql);
+          if (problem.equals("unknown-gap")) {
+            Files.writeString(directory.resolve("V26_1__unexpected.sql"), "CREATE TABLE unexpected (id INTEGER);");
+          }
+          upgrade = historicalFlyway(schema, directory, "latest");
+        }
+        case "existing-google-table" -> db.execute("CREATE TABLE " + schema + ".google_oidc_challenges (id INTEGER)");
+        default -> throw new AssertionError(problem);
+      }
+      var beforeHistory = allHistory(schema);
+      var beforeData = tableRows(schema);
+      var candidate = upgrade;
+      assertThrows(org.flywaydb.core.api.FlywayException.class, () -> strategy.migrate(candidate));
+      assertEquals(beforeHistory, allHistory(schema));
+      assertEquals(beforeData, tableRows(schema));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  private Path preOidcSql() throws Exception {
+    Path directory = copyMigrationSql(false, true);
+    for (String script : List.of(CONSOLIDATION, CHALLENGE_TIMER, CLASSROOM_TOPICS,
+        ALGORITHM_TOPICS, REMOVE_CLASSROOM_TOPICS)) {
+      try (var input = new ClassPathResource("db/migration/" + script).getInputStream()) {
+        Files.copy(input, directory.resolve(script));
+      }
+    }
+    return directory;
+  }
+
+  private Map<String, List<String>> dataUnaffectedByMigrationsAfterV28(String schema) {
+    var rows = tableRows(schema);
+    rows.remove("google_account_links");
+    rows.remove("google_oidc_challenges");
+    rows.put("algorithms", algorithmRowsWithoutTopic(schema));
+    rows.put("classrooms", classroomRowsWithoutTopics(schema));
+    rows.put("game_challenges", gameChallengeRowsWithoutTimer(schema));
+    return rows;
   }
 
   @ParameterizedTest

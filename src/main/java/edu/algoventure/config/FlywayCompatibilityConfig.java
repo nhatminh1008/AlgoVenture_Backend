@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfo;
 import org.flywaydb.core.api.MigrationState;
 import org.flywaydb.core.api.MigrationVersion;
 import org.slf4j.LoggerFactory;
@@ -22,6 +23,14 @@ public class FlywayCompatibilityConfig {
   private static final String SCRIPT = "V1__portal.sql";
   private static final MigrationVersion REGISTRATION_VERSION = MigrationVersion.fromVersion("24");
   private static final String REGISTRATION_SCRIPT = "V24__registration_email_verification.sql";
+  private static final MigrationVersion OIDC_VERSION = MigrationVersion.fromVersion("26");
+  private static final String OIDC_SCRIPT = "V26__google_oidc_identities.sql";
+  private static final int OIDC_CHECKSUM = 953681239;
+  private static final String PASSWORD_RESET_OTP_SCRIPT = "V25__password_reset_otp.sql";
+  private static final int PASSWORD_RESET_OTP_CHECKSUM = 2112997907;
+  private static final MigrationVersion RATE_LIMITS_VERSION = MigrationVersion.fromVersion("27");
+  private static final String RATE_LIMITS_SCRIPT = "V27__password_reset_rate_limits.sql";
+  private static final int RATE_LIMITS_CHECKSUM = -189430541;
   private static final int LEGACY_CHECKSUM = -194258262;
   private static final int CANONICAL_CHECKSUM = 1969684267;
   private static final MigrationVersion V11 = MigrationVersion.fromVersion("11");
@@ -42,8 +51,9 @@ public class FlywayCompatibilityConfig {
   private static final int CLASSROOM_TOPICS_CHECKSUM = -1633392898;
   private static final Map<String, String> AUTH_BACKFILL = Map.of(
       "24", REGISTRATION_SCRIPT,
-      "25", "V25__password_reset_otp.sql",
-      "27", "V27__password_reset_rate_limits.sql");
+      "25", PASSWORD_RESET_OTP_SCRIPT,
+      "26", OIDC_SCRIPT,
+      "27", RATE_LIMITS_SCRIPT);
 
   @Bean
   FlywayMigrationStrategy compatibleFlywayMigration() {
@@ -52,31 +62,48 @@ public class FlywayCompatibilityConfig {
       upgradeKnownLegacyV11(flyway);
       alignKnownConsolidationVersion(flyway);
       alignKnownClassroomTopicsVersion(flyway);
-      var ignored = Arrays.stream(flyway.info().all())
+      var info = flyway.info();
+      var ignored = Arrays.stream(info.all())
           .filter(migration -> migration.getState() == MigrationState.IGNORED)
           .toList();
-      // Password reset shipped before registration. A separate branch also shipped
-      // consolidation as V24 without these auth migrations. Permit only those gaps;
-      // checking persisted V28 also makes a retry after an interrupted backfill safe.
       boolean registrationGap = ignored.size() == 1
           && REGISTRATION_VERSION.equals(ignored.getFirst().getVersion())
           && REGISTRATION_SCRIPT.equals(ignored.getFirst().getScript());
-      boolean consolidatedAuthGap = !ignored.isEmpty() && ignored.stream().allMatch(migration ->
-          migration.getVersion() != null && Objects.equals(migration.getScript(),
-              AUTH_BACKFILL.get(migration.getVersion().getVersion()))) && hasKnownConsolidation(flyway);
-      boolean timerGap = ignored.size() == 1 && TIMER_VERSION.equals(ignored.getFirst().getVersion())
-          && TIMER_SCRIPT.equals(ignored.getFirst().getScript())
-          && Objects.equals(ignored.getFirst().getResolvedChecksum(), TIMER_CHECKSUM)
-          && Arrays.stream(flyway.info().applied()).anyMatch(migration -> CLASSROOM_TOPICS_VERSION.equals(migration.getVersion())
+      boolean timerGap = ignored.stream().anyMatch(FlywayCompatibilityConfig::isKnownTimerGap)
+          && Arrays.stream(info.applied()).anyMatch(migration -> CLASSROOM_TOPICS_VERSION.equals(migration.getVersion())
               && CLASSROOM_TOPICS_SCRIPT.equals(migration.getScript())
               && Objects.equals(migration.getAppliedChecksum(), CLASSROOM_TOPICS_CHECKSUM)
               && migration.getState().isApplied() && !migration.getState().isFailed());
-      if (registrationGap || consolidatedAuthGap || timerGap) {
+      // A local classroom history can need both the timer and the V26 auth backfill.
+      boolean consolidatedAuthGap = !ignored.isEmpty() && ignored.stream().allMatch(migration ->
+          isKnownAuthGap(migration) || (timerGap && isKnownTimerGap(migration)))
+          && hasAppliedSql(flyway, "28", CONSOLIDATION_SCRIPT, CONSOLIDATION_CHECKSUM);
+      var current = info.current();
+      boolean passwordResetAuthGap = !ignored.isEmpty() && current != null
+          && RATE_LIMITS_VERSION.equals(current.getVersion())
+          && ignored.stream().allMatch(migration -> isKnownAuthGap(migration)
+              && (REGISTRATION_VERSION.equals(migration.getVersion()) || OIDC_VERSION.equals(migration.getVersion())))
+          && hasAppliedSql(flyway, "25", PASSWORD_RESET_OTP_SCRIPT, PASSWORD_RESET_OTP_CHECKSUM)
+          && hasAppliedSql(flyway, "27", RATE_LIMITS_SCRIPT, RATE_LIMITS_CHECKSUM);
+      if (registrationGap || consolidatedAuthGap || passwordResetAuthGap || (timerGap && ignored.size() == 1)) {
         Flyway.configure().configuration(flyway.getConfiguration()).outOfOrder(true).load().migrate();
       } else {
         flyway.migrate();
       }
     };
+  }
+
+  private static boolean isKnownAuthGap(MigrationInfo migration) {
+    var version = migration.getVersion();
+    if (version == null) return false;
+    String script = AUTH_BACKFILL.get(version.getVersion());
+    if (script == null || !script.equals(migration.getScript())) return false;
+    return !OIDC_VERSION.equals(version) || Objects.equals(migration.getResolvedChecksum(), OIDC_CHECKSUM);
+  }
+
+  private static boolean isKnownTimerGap(MigrationInfo migration) {
+    return TIMER_VERSION.equals(migration.getVersion()) && TIMER_SCRIPT.equals(migration.getScript())
+        && Objects.equals(migration.getResolvedChecksum(), TIMER_CHECKSUM);
   }
 
   private void alignKnownClassroomTopicsVersion(Flyway flyway) {
@@ -172,20 +199,21 @@ public class FlywayCompatibilityConfig {
     }
   }
 
-  private boolean hasKnownConsolidation(Flyway flyway) {
+  private boolean hasAppliedSql(Flyway flyway, String version, String script, int checksum) {
     try (var connection = flyway.getConfiguration().getDataSource().getConnection()) {
       String history = historyTable(flyway, connection);
       if (!historyExists(connection, history)) return false;
       try (var query = connection.prepareStatement("SELECT 1 FROM " + history
-          + " WHERE version='28' AND script=? AND type='SQL' AND success AND checksum=?")) {
-        query.setString(1, CONSOLIDATION_SCRIPT);
-        query.setInt(2, CONSOLIDATION_CHECKSUM);
+          + " WHERE version=? AND script=? AND type='SQL' AND success AND checksum=?")) {
+        query.setString(1, version);
+        query.setString(2, script);
+        query.setInt(3, checksum);
         try (var result = query.executeQuery()) {
           return result.next();
         }
       }
     } catch (SQLException ex) {
-      throw new IllegalStateException("Could not inspect consolidation history", ex);
+      throw new IllegalStateException("Could not inspect applied migration history", ex);
     }
   }
 

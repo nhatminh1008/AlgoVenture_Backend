@@ -150,7 +150,7 @@ class LegacyFlywayIntegrationTest {
       flyway(schema, "28").validate();
       inSchema(schema, () -> {
         assertEquals(before, consolidatedHistory());
-        assertEquals(26, db.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? "
+        assertEquals(28, db.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema=? "
             + "AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history'", Integer.class, schema));
         assertEquals(CURRENT_LESSONS, assignedLessons());
         assertEquals(5, db.queryForObject("SELECT stage FROM completion_records WHERE id='partial-5'", Integer.class));
