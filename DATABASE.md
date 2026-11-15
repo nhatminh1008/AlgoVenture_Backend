@@ -1,6 +1,6 @@
-# Database hiện hành — Flyway V28
+# Database hiện hành — Flyway V31
 
-Tài liệu mô tả schema của mã nguồn sau khi áp dụng [V28__consolidate_game_persistence.sql](src/main/resources/db/migration/V28__consolidate_game_persistence.sql), cùng các migration xác thực V24, V25 và V27. Schema có **26 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway; tài liệu này không thay cho kiểm tra database đã triển khai.
+Tài liệu mô tả schema sau khi áp dụng đến [V31__drop_classroom_topic_columns.sql](src/main/resources/db/migration/V31__drop_classroom_topic_columns.sql). Schema có **26 bảng nghiệp vụ và 1 bảng hạ tầng `flyway_schema_history`**. Trạng thái migration của từng database được xác định bằng lịch sử Flyway.
 
 Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentLessonId` là kiểu khóa Java, không phải bảng riêng. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học. Không có bảng `lessons` hoặc `topics` riêng.
 
@@ -92,7 +92,9 @@ Giữ nguyên các migration đã phát hành V1–V23, V24 xác thực email, V
 
 Với database đã chạy `V24__consolidate_game_persistence.sql` cũ, backend chỉ chuyển bản ghi lịch sử hợp nhất sang V28 khi script và checksum khớp chính xác bản đã biết; dữ liệu nghiệp vụ không bị chạy hợp nhất lần nữa. Các migration xác thực còn thiếu được áp dụng sau đó. Flyway vẫn validate các migration khác; lịch sử lạ hoặc không khớp cần được đối chiếu riêng, không dùng `flyway repair` tổng quát để bỏ qua sai lệch.
 
-Trước khi nâng database đang sử dụng, tạo backup có thể phục hồi, dừng ứng dụng ghi dữ liệu, chạy thử migration trên bản phục hồi riêng và so sánh dữ liệu/API. Chạy mã backend V28 cùng schema V28. Khôi phục về phiên bản trước cần bản backup và mã backend tương ứng; không có down-migration tự động.
+V30 cập nhật `algorithms.topic_id` sang `array`, `linked`, `stack`, `queue`, `tree` hoặc `graph` theo ID bài. V31 xóa `topic_id` và `topic_ids` khỏi `classrooms`. Các bài được chọn nằm trong `assignment_lessons`; danh mục bộ thử thách nhóm các bài theo `algorithms.topic_id`.
+
+Trước khi nâng database đang sử dụng, tạo backup có thể phục hồi, dừng ứng dụng ghi dữ liệu, chạy thử migration trên bản phục hồi riêng và so sánh dữ liệu/API. Dùng backend và frontend cùng bản khi thử luồng giao bài. Khôi phục về phiên bản trước cần bản backup và mã backend tương ứng; không có down-migration tự động.
 
 Các regression test gồm `ConsolidationMigrationTest` (bảo toàn và từ chối dữ liệu mâu thuẫn), `AccountGameProfileIntegrationTest` (profile và SQL không tải ảnh khi auth), `ConsolidatedCompletionIntegrationTest`, `NormalizedAssignmentIntegrationTest`, cùng các test lịch sử Flyway từ schema cũ. Test dùng PostgreSQL riêng, không trỏ vào database đang sử dụng.
 

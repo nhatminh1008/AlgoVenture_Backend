@@ -97,6 +97,8 @@ try {
             "spring.datasource.url=jdbc:postgresql://127.0.0.1:$DatabasePort/algoventure"
             'spring.datasource.username=algoventure'
             ('spring.datasource.password=' + (ConvertTo-DevProperty $secrets.databasePassword))
+            'spring.datasource.hikari.maximum-pool-size=${DB_POOL_MAX_SIZE:5}'
+            'spring.datasource.hikari.minimum-idle=${DB_POOL_MIN_IDLE:0}'
             'app.local-postgres.enabled=true'
             ('app.local-postgres.pg-ctl=' + (ConvertTo-DevProperty ((Join-Path $postgresBin 'pg_ctl.exe').Replace('\', '/'))))
             ('app.local-postgres.data-directory=' + (ConvertTo-DevProperty $runtime.DatabaseDirectory.Replace('\', '/')))

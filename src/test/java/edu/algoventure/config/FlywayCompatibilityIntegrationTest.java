@@ -71,6 +71,7 @@ class FlywayCompatibilityIntegrationTest {
           + ".app_users WHERE id='existing-admin'", String.class));
       assertEquals("existing-admin", db.queryForObject("SELECT instructor_id FROM " + schema
           + ".classrooms WHERE id='existing-class'", String.class));
+      assertNoClassroomTopicColumns(schema);
       strategy.migrate(upgrade);
       assertEquals(0, upgrade.migrate().migrationsExecuted);
     } finally {
@@ -105,6 +106,8 @@ class FlywayCompatibilityIntegrationTest {
     try {
       historicalConsolidation(schema);
       var beforeData = tableRows(schema);
+      beforeData.put("algorithms", algorithmRowsWithoutTopic(schema));
+      beforeData.put("classrooms", classroomRowsWithoutTopics(schema));
       var beforeHistory = historyRow(schema, "24");
       assertFalse(tableExists(schema, "email_registrations"));
       if (historyAlreadyRemapped) {
@@ -113,16 +116,31 @@ class FlywayCompatibilityIntegrationTest {
             CONSOLIDATION);
       }
 
+      var v30 = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("30").load();
+      strategy.migrate(v30);
+      assertEquals("{sorting}", db.queryForObject("SELECT topic_ids::text FROM " + schema
+          + ".classrooms WHERE id='class'", String.class));
+      var beforeV31 = tableRows(schema);
+      beforeV31.put("classrooms", classroomRowsWithoutTopics(schema));
+
       var upgrade = flyway(schema);
-      strategy.migrate(upgrade);
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
       upgrade.validate();
+      assertNoClassroomTopicColumns(schema);
+      assertEquals(beforeV31, tableRows(schema));
 
       var expectedHistory = new LinkedHashMap<>(beforeHistory);
       expectedHistory.put("version", "28");
       expectedHistory.put("script", CONSOLIDATION);
       assertEquals(expectedHistory, historyRow(schema, "28"));
       assertEquals("V24__registration_email_verification.sql", historyRow(schema, "24").get("script"));
-      assertEquals(beforeData, tableRows(schema, beforeData.keySet()));
+      var afterData = tableRows(schema, beforeData.keySet());
+      afterData.put("algorithms", algorithmRowsWithoutTopic(schema));
+      assertEquals(beforeData, afterData);
+      assertEquals("V29__add_classroom_topic_ids.sql", historyRow(schema, "29").get("script"));
+      assertEquals("V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql", historyRow(schema, "30").get("script"));
+      assertEquals("V31__drop_classroom_topic_columns.sql", historyRow(schema, "31").get("script"));
+      assertEquals(List.of("array"), db.queryForList("SELECT DISTINCT topic_id FROM " + schema + ".algorithms", String.class));
       for (String table : AUTH_TABLES) assertTrue(tableExists(schema, table), table);
       assertEquals(26, tableRows(schema).size());
       assertEquals("data:image/png;base64,original-image-evidence", db.queryForObject(
@@ -133,7 +151,9 @@ class FlywayCompatibilityIntegrationTest {
       var completeHistory = allHistory(schema);
       strategy.migrate(upgrade);
       assertEquals(completeHistory, allHistory(schema));
-      assertEquals(beforeData, tableRows(schema, beforeData.keySet()));
+      var rerunData = tableRows(schema, beforeData.keySet());
+      rerunData.put("algorithms", algorithmRowsWithoutTopic(schema));
+      assertEquals(beforeData, rerunData);
       assertEquals(0, upgrade.migrate().migrationsExecuted);
     } finally {
       db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
@@ -350,11 +370,27 @@ class FlywayCompatibilityIntegrationTest {
         String.class, schema));
   }
 
+  private List<String> algorithmRowsWithoutTopic(String schema) {
+    return db.queryForList("SELECT (to_jsonb(entry) - 'topic_id')::text FROM " + schema
+        + ".algorithms entry ORDER BY 1", String.class);
+  }
+
+  private List<String> classroomRowsWithoutTopics(String schema) {
+    return db.queryForList("SELECT (to_jsonb(entry) - 'topic_id' - 'topic_ids')::text FROM " + schema
+        + ".classrooms entry ORDER BY 1", String.class);
+  }
+
+  private void assertNoClassroomTopicColumns(String schema) {
+    assertEquals(List.of(), db.queryForList("SELECT column_name FROM information_schema.columns "
+        + "WHERE table_schema=? AND table_name='classrooms' AND column_name IN ('topic_id', 'topic_ids')",
+        String.class, schema));
+  }
+
   private Map<String, List<String>> tableRows(String schema, Iterable<String> tables) {
     var rows = new LinkedHashMap<String, List<String>>();
     for (String table : tables) {
       rows.put(table, db.queryForList("SELECT to_jsonb(entry)::text FROM " + schema + "." + table
-          + " entry ORDER BY to_jsonb(entry)::text", String.class));
+          + " entry ORDER BY 1", String.class));
     }
     return rows;
   }

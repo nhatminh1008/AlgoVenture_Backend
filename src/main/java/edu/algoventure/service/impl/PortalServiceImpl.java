@@ -99,7 +99,8 @@ public class PortalServiceImpl implements PortalService {
   }
   @Override public ClassroomResponse classroom(Classroom value) {
     return new ClassroomResponse(value.getId(), value.getInviteCode(), value.getInstructorId(), value.getName(),
-        value.getDescription(), value.getTopicId(), value.getLevel().value(), value.getCreatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
+        value.getDescription(), value.getLevel().value(),
+        value.getCreatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
   }
   @Override public ClassroomResponse ownedClass(String classId, String owner) {
     return classroom(classrooms.findByIdAndInstructorId(classId, owner).orElseThrow(ResourceNotFoundException::new));

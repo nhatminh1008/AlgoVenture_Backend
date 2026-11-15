@@ -14,6 +14,10 @@ public final class CollectionTrace {
     return LESSONS.contains(lessonId);
   }
 
+  public static boolean supportsAssignmentConfig(String lessonId) {
+    return supports(lessonId) && lessonId.startsWith("stack-");
+  }
+
   public static boolean validatePrefix(String lessonId, int size, List<GameplayActionRequest> actions) {
     if (!supports(lessonId) || size < 1 || size > 127 || actions == null) return false;
     String operation = lessonId.substring(lessonId.indexOf('-') + 1);

@@ -48,14 +48,20 @@ public class AssignmentServiceImpl implements AssignmentService {
   }
 
   public AssignmentResponse save(String owner, String assignmentId, SaveAssignmentRequest request) {
-    var classroom = portal.activeOwnedClassForWrite(request.getClassId(), owner);
-    Set<String> lessons = portal.catalog().lessons(classroom.getTopicId());
+    portal.activeOwnedClassForWrite(request.getClassId(), owner);
+    Set<String> lessons = new HashSet<>();
+    portal.catalog().algorithmTopics().forEach(topic -> topic.path("lessons")
+        .forEach(lesson -> lessons.add(lesson.get(0).asText())));
     if (new HashSet<>(request.getLessonIds()).size() != request.getLessonIds().size() || !lessons.containsAll(request.getLessonIds()))
-      throw ApplicationException.validationFailed("Bài học phải thuộc chủ đề của lớp và không trùng nhau.");
+      throw ApplicationException.validationFailed("Hãy chọn các bài học hiện hành, không trùng nhau.");
     var configs = request.getLessonConfigs() == null ? Map.<String, AssignmentLessonConfigRequest>of() : request.getLessonConfigs();
-    if (!request.getLessonIds().containsAll(configs.keySet())
-        || !Set.of("bubble", "selection", "insertion", "merge", "quick").containsAll(configs.keySet()))
-      throw ApplicationException.validationFailed("Chỉ được cấu hình các bài Sorting đã chọn.");
+    if (!request.getLessonIds().containsAll(configs.keySet())) {
+      throw ApplicationException.validationFailed("Chỉ được cấu hình các bài đã chọn.");
+    }
+    if (configs.entrySet().stream().anyMatch(entry -> entry.getValue().getInput() != null
+        && !AssignmentService.supportsCustomGameplay(entry.getKey()))) {
+      throw ApplicationException.validationFailed("Dữ liệu ban đầu dạng dãy số chỉ hỗ trợ cho bài sắp xếp và Stack.");
+    }
     if (request.getStatus() == AssignmentStatus.ACTIVE && request.getDue() == null)
       throw ApplicationException.validationFailed("Hãy đặt hạn hoàn thành trước khi giao bài.");
     if (request.getStatus() == AssignmentStatus.CLOSED) throw ApplicationException.validationFailed("Chỉ có thể lưu bản nháp hoặc giao bài.");

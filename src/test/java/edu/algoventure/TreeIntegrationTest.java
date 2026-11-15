@@ -53,9 +53,9 @@ class TreeIntegrationTest {
   String uid(String email) {
     return fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
   }
-  String classroom(String uid, String topic) {
+  String classroom(String uid) {
     String owner = uid("instructor@algoventure.edu");
-    var classroom = classrooms.save(owner, null, new SaveClassroomRequest("Tree QA", "", topic, ClassroomLevel.BASIC));
+    var classroom = classrooms.save(owner, null, new SaveClassroomRequest("Tree QA", "", ClassroomLevel.BASIC));
     String cid = classroom.getId();
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), cid, uid);
     return cid;
@@ -153,7 +153,7 @@ class TreeIntegrationTest {
 
   @Test void newLearnerCompletesTheCurrentTreeRouteAndInstructorReceivesResults() throws Exception {
     String token = learner("new.tree@example.test"), uid = uid("new.tree@example.test");
-    String cid = classroom(uid, "data-structures");
+    String cid = classroom(uid);
     var ids = List.of("tree-basics", "tree-dfs", "tree-bfs", "bst-search", "bst-insert", "bst-delete");
     var assignment = assignments.save(uid("instructor@algoventure.edu"), null,
         new SaveAssignmentRequest(cid, "Trees", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), ids));
@@ -277,7 +277,7 @@ class TreeIntegrationTest {
 
   @Test void freeCompletionDoesNotCompleteCustomOrExpiredAssignments() throws Exception {
     String token = learner("custom.isolation@example.test"), uid = uid("custom.isolation@example.test");
-    String cid = classroom(uid, "sorting"), owner = uid("instructor@algoventure.edu");
+    String cid = classroom(uid), owner = uid("instructor@algoventure.edu");
     completion(uid, "bubble");
     String regular = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Regular", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"))).getId();
     String custom = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Custom", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"), Map.of("selection", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, List.of(2,1))))).getId();

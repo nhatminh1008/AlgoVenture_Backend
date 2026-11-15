@@ -28,7 +28,7 @@ class NormalizedAssignmentIntegrationTest {
 
   @Test void draftUpdateReusesKeysReordersRemovesAndRetainsCustomConfiguration() throws Exception {
     String owner=accounts.byEmail("instructor@algoventure.edu").id();
-    String classroom=classrooms.save(owner,null,new SaveClassroomRequest("Normalized order", "", "sorting", ClassroomLevel.BASIC)).getId();
+    String classroom=classrooms.save(owner,null,new SaveClassroomRequest("Normalized order", "", ClassroomLevel.BASIC)).getId();
     var custom=new AssignmentLessonConfigRequest(120,GameDifficulty.MEDIUM,List.of(4,2,3,1));
     var created=assignments.save(owner,null,new SaveAssignmentRequest(classroom,"Draft","",AssignmentStatus.DRAFT,null,
         List.of("bubble","selection","merge"),Map.of("bubble",custom)));
@@ -48,7 +48,7 @@ class NormalizedAssignmentIntegrationTest {
 
   @Test void explicitlyConfiguredEmptyObjectRemainsDifferentFromMissingConfiguration() throws Exception {
     String owner=accounts.byEmail("instructor@algoventure.edu").id();
-    String classroom=classrooms.save(owner,null,new SaveClassroomRequest("Config presence", "", "sorting", ClassroomLevel.BASIC)).getId();
+    String classroom=classrooms.save(owner,null,new SaveClassroomRequest("Config presence", "", ClassroomLevel.BASIC)).getId();
     String id=UUID.randomUUID().toString();
     repository.saveAndFlush(new Assignment(id,classroom,"Imported","",AssignmentStatus.DRAFT,null,
         "[\"bubble\",\"selection\"]","{\"bubble\":{}}"));

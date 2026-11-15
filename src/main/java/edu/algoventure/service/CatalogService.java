@@ -2,7 +2,6 @@ package edu.algoventure.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
-import java.util.Set;
 
 public interface CatalogService {
   static List<String> currentLessons(String id) {
@@ -14,7 +13,6 @@ public interface CatalogService {
   }
 
   JsonNode topics();
-  JsonNode classroomTopics(boolean includeLegacyTopics);
+  JsonNode algorithmTopics();
   boolean isCurrent(String id);
-  Set<String> lessons(String topicId);
 }

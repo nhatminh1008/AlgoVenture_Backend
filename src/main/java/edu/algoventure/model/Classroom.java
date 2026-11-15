@@ -16,7 +16,6 @@ public class Classroom {
   @Column(nullable = false, length = 100) private String name;
   @Column(name = "name_key", nullable = false, length = 100) private String nameKey;
   @Column(nullable = false, length = 500) private String description;
-  @Column(name = "topic_id", nullable = false, length = 40) private String topicId;
   @Column(nullable = false, length = 20) private ClassroomLevel level;
   @Column(name = "invite_code", nullable = false, length = 8) private String inviteCode;
   @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
@@ -30,21 +29,19 @@ public class Classroom {
 
   protected Classroom() {}
   public Classroom(String id, String instructorId, String name, String nameKey, String description,
-      String topicId, ClassroomLevel level, String inviteCode) {
+      ClassroomLevel level, String inviteCode) {
     this.id = id;
     this.instructorId = instructorId;
     this.name = name;
     this.nameKey = nameKey;
     this.description = description;
-    this.topicId = topicId;
     this.level = level;
     this.inviteCode = inviteCode;
   }
-  public void update(String name, String nameKey, String description, String topicId, ClassroomLevel level) {
+  public void update(String name, String nameKey, String description, ClassroomLevel level) {
     this.name = name;
     this.nameKey = nameKey;
     this.description = description;
-    this.topicId = topicId;
     this.level = level;
   }
   public String getId() { return id; }

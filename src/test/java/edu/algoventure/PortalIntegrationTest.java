@@ -126,8 +126,6 @@ class PortalIntegrationTest {
                                 name,
                                 "description",
                                 "",
-                                "topicId",
-                                "sorting",
                                 "level",
                                 "basic"))))
             .andExpect(status().isCreated())
@@ -153,37 +151,73 @@ class PortalIntegrationTest {
   }
 
   @Test
-  void adminClassroomTopicsFollowDatabaseAndCanBeUsedForAssignments() throws Exception {
+  void createsClassWithoutTopicColumnsAndLearnerCanJoinAndReadMixedChallengeSet() throws Exception {
     var admin = login("admin");
     var instructor = login("instructor");
-    jdbc.update("UPDATE algorithms SET topic_id='tree' WHERE id='bst-delete'");
-
-    mvc.perform(get("/api/admin/curriculum").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$[?(@.id == 'tree')].label").value(org.hamcrest.Matchers.contains("Cây")))
-        .andExpect(jsonPath("$[?(@.id == 'tree')].lessons[0][0]").value(org.hamcrest.Matchers.contains("bst-delete")));
-    mvc.perform(get("/api/admin/curriculum").session(instructor)).andExpect(status().isForbidden());
-    mvc.perform(get("/api/instructor/curriculum").session(instructor))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$[?(@.id == 'tree')].id").value(org.hamcrest.Matchers.contains("tree")))
-        .andExpect(jsonPath("$[?(@.id == 'data-structures')].id")
-            .value(org.hamcrest.Matchers.contains("data-structures")));
-
-    String instructorId = users.byEmail("instructor@algoventure.edu").id();
     var classroom = body(mvc.perform(post("/api/admin/classes").session(admin).with(csrf())
             .contentType("application/json").content(json.writeValueAsString(Map.of(
-                "name", "Tree topic from database", "description", "", "topicId", "tree", "level", "basic",
-                "instructorId", instructorId))))
-        .andExpect(status().isCreated()).andExpect(jsonPath("$.topicId").value("tree")).andReturn());
+                "name", "General classroom", "description", "", "level", "basic",
+                "instructorId", users.byEmail("instructor@algoventure.edu").id()))))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.topicId").doesNotExist())
+        .andExpect(jsonPath("$.topicIds").doesNotExist()).andReturn());
     String classId = classroom.path("id").asText();
-    mvc.perform(put("/api/admin/classes/" + classId).session(admin).with(csrf())
-            .contentType("application/json").content(json.writeValueAsString(Map.of(
-                "name", "Updated tree classroom", "description", "", "topicId", "tree", "level", "basic",
-                "instructorId", instructorId))))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.topicId").value("tree"));
-    mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf()).contentType("application/json")
-            .content(json.writeValueAsString(assignment(classId, "Draft", List.of("bst-delete")))))
-        .andExpect(status().isCreated()).andExpect(jsonPath("$.lessonIds[0]").value("bst-delete"));
+    assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM information_schema.columns "
+        + "WHERE table_schema=current_schema() AND table_name='classrooms' AND column_name IN ('topic_id', 'topic_ids')",
+        Integer.class));
+
+    String email = "mixed-classroom-learner@example.test";
+    createActiveUser(admin, email, "learner");
+    String learner = gameLoginToken(json.writeValueAsString(Map.of("email", email, "password", "ApiTest@12345")));
+    mvc.perform(post("/api/learner/classes/join").header("Authorization", learner).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("code", classroom.path("inviteCode").asText()))))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(classId));
+
+    var lessons = List.of("tree-dfs", "stack-push", "bubble");
+    var published = body(mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(assignment(classId, "Active", lessons))))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("Active")).andReturn());
+    assertEquals(json.valueToTree(lessons), published.path("lessonIds"));
+    var received = body(mvc.perform(get("/api/learner/assignments/" + published.path("id").asText())
+        .header("Authorization", learner)).andExpect(status().isOk()).andReturn());
+    assertEquals(json.valueToTree(lessons), received.path("lessonIds"));
+    for (var invalid : List.of(List.of("stack-push", "stack-push"), List.of("stack-push", "unknown-lesson"))) {
+      mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf()).contentType("application/json")
+              .content(json.writeValueAsString(assignment(classId, "Draft", invalid))))
+          .andExpect(status().isBadRequest());
+    }
+
+    mvc.perform(put("/api/instructor/classes/" + classId).session(instructor).with(csrf())
+            .contentType("application/json")
+            .content("""
+                {"name":"Renamed classroom","description":"","level":"basic"}
+                """))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Renamed classroom"));
+  }
+
+  @Test
+  void curriculumReturnsTheDatabaseAlgorithmsUnderTheSixGameTopics() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+    var topics = body(mvc.perform(get("/api/admin/curriculum").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[*].id").value(org.hamcrest.Matchers.contains("array", "linked", "stack", "queue", "tree", "graph")))
+        .andExpect(jsonPath("$[*].label").value(org.hamcrest.Matchers.contains("Array", "Linked List", "Stack", "Queue", "Tree", "Graph")))
+        .andReturn());
+    Map<String, List<String>> byTopic = new LinkedHashMap<>();
+    topics.forEach(topic -> {
+      List<String> ids = new ArrayList<>();
+      topic.path("lessons").forEach(lesson -> ids.add(lesson.get(0).asText()));
+      byTopic.put(topic.path("id").asText(), ids);
+    });
+    assertEquals(List.of("linear", "binary", "bubble", "selection", "insertion", "merge", "quick",
+        "matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs"), byTopic.get("array"));
+    assertEquals(34, byTopic.values().stream().mapToInt(List::size).sum());
+    assertEquals(34, byTopic.values().stream().flatMap(List::stream).distinct().count());
+    byTopic.forEach((topicId, ids) -> assertEquals(new HashSet<>(ids), new HashSet<>(jdbc.queryForList(
+        "SELECT id FROM algorithms WHERE topic_id=? AND status <> 'Retired'", String.class, topicId))));
+    mvc.perform(get("/api/admin/curriculum").session(instructor)).andExpect(status().isForbidden());
+    assertEquals(topics, body(mvc.perform(get("/api/instructor/curriculum").session(instructor))
+        .andExpect(status().isOk()).andReturn()));
   }
 
   @Test
@@ -287,6 +321,33 @@ class PortalIntegrationTest {
   }
 
   @Test
+  void savesTimeAndDifficultyForSelectedLessonsAcrossAllTopics() throws Exception {
+    var instructor = login("instructor");
+    String classId = classroom(instructor, "Configure all topics");
+    var lessons = List.of("linear", "matrix-spiral", "linked-list", "stack-push", "queue-enqueue", "tree-basics", "graph-basics");
+    var configs = new LinkedHashMap<String, Object>();
+    for (int i = 0; i < lessons.size(); i++) {
+      configs.put(lessons.get(i), Map.of("timeLimitSeconds", 60 + i, "difficulty", "medium"));
+    }
+    var request = new LinkedHashMap<>(assignment(classId, "Active", lessons));
+    request.put("lessonConfigs", configs);
+    var saved = body(mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(request)))
+        .andExpect(status().isCreated()).andReturn());
+    var savedConfigs = saved.path("lessonConfigs");
+    assertEquals(lessons.size(), savedConfigs.size());
+    for (int i = 0; i < lessons.size(); i++) {
+      var config = savedConfigs.path(lessons.get(i));
+      assertEquals(60 + i, config.path("timeLimitSeconds").asInt());
+      assertEquals("medium", config.path("difficulty").asText());
+    }
+    configs.put("graph-basics", Map.of("input", List.of(1, 2), "difficulty", "medium"));
+    mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(request)))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
   void authenticationRolesCsrfAndLogout() throws Exception {
     mvc.perform(get("/api/admin/users")).andExpect(status().isUnauthorized());
     mvc.perform(post("/api/auth/login").contentType("application/json").content("{}"))
@@ -321,7 +382,7 @@ class PortalIntegrationTest {
                 .session(instructor)
                 .with(csrf())
                 .contentType("application/json")
-                .content(json.writeValueAsString(assignment(cid, "Draft", List.of("binary")))))
+                .content(json.writeValueAsString(assignment(cid, "Draft", List.of("unknown-lesson")))))
         .andExpect(status().isBadRequest());
     mvc.perform(
             put("/api/instructor/classes/unknown")
@@ -342,7 +403,7 @@ class PortalIntegrationTest {
             "Other");
     String otherClass =
         classrooms
-            .save(second, null, new SaveClassroomRequest("Private", "", "sorting", ClassroomLevel.BASIC))
+            .save(second, null, new SaveClassroomRequest("Private", "", ClassroomLevel.BASIC))
             .getId();
     mvc.perform(
             post("/api/instructor/assignments")
@@ -372,7 +433,7 @@ class PortalIntegrationTest {
   }
 
   @Test
-  void publicationIsImmutableAndLocksTopic() throws Exception {
+  void publicationIsImmutableAndClassCanBeRenamed() throws Exception {
     var instructor = login("instructor");
     String cid = classroom(instructor, "Assignments");
     String aid =
@@ -400,8 +461,8 @@ class PortalIntegrationTest {
                 .with(csrf())
                 .contentType("application/json")
                 .content(
-                    "{\"name\":\"Assignments\",\"description\":\"\",\"topicId\":\"graphs\",\"level\":\"basic\"}"))
-        .andExpect(status().isBadRequest());
+                    "{\"name\":\"Updated Assignments\",\"description\":\"\",\"level\":\"basic\"}"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Updated Assignments"));
   }
 
   @Test

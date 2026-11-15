@@ -124,7 +124,7 @@ public class AdminController {
 
     @GetMapping("/curriculum")
     public ResponseEntity<JsonNode> getCurriculum() {
-        return ResponseEntity.ok(catalog.classroomTopics(false));
+        return ResponseEntity.ok(catalog.algorithmTopics());
     }
 
     @GetMapping("/classes")

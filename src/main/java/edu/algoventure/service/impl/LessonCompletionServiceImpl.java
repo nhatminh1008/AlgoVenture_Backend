@@ -32,6 +32,7 @@ import edu.algoventure.model.Classroom;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.repository.LearningInteractionRepository;
 import edu.algoventure.service.CatalogService;
+import edu.algoventure.service.AssignmentService;
 import edu.algoventure.service.GameProgressService;
 import edu.algoventure.service.LessonCompletionService;
 import edu.algoventure.service.PortalService;
@@ -94,8 +95,8 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
     if (alreadyAccepted(userId, attemptId, lessonId, stage, assignmentId)) return;
 
-    boolean custom = assignmentId != null
-        && portal.learnerAssignment(userId, assignmentId, lessonId).getLessonConfigs().containsKey(lessonId);
+    var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
+    boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     if (searchChallenges.supports(lessonId)) searchChallenges.verify(userId, request);
     if (CollectionTrace.supports(lessonId)) collectionChallenges.verify(userId, request);
     if (GraphTrace.supports(lessonId)) graphChallenges.verify(userId, request);
@@ -193,12 +194,16 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
       var custom = portal.decode(assignment.getLessonConfigs(), new TypeReference<Map<String, JsonNode>>() {});
       for (String assignedLesson : ids) {
         var required = CatalogService.currentLessons(assignedLesson);
-        if (custom.containsKey(assignedLesson) || required.stream().anyMatch(custom::containsKey)) continue;
+        if (required.stream().anyMatch(id -> usesCustomGameplay(id, custom))) continue;
         boolean finished = assignedLesson.equals(lessonId)
             || required.contains(lessonId) && required.stream().allMatch(completion::isComplete);
         if (finished) completeAssignment(assignment.getId(), userId, assignedLesson);
       }
     }
+  }
+
+  private boolean usesCustomGameplay(String lessonId, Map<String, ?> configs) {
+    return configs.containsKey(lessonId) && AssignmentService.supportsCustomGameplay(lessonId);
   }
 
   private List<String> configuredPrerequisites(Algorithm algorithm) {

@@ -2,10 +2,12 @@ package edu.algoventure;
 
 import edu.algoventure.enums.ClassroomLevel;
 import edu.algoventure.enums.AssignmentStatus;
+import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
 
 import edu.algoventure.dto.request.SaveAssignmentRequest;
+import edu.algoventure.dto.request.AssignmentLessonConfigRequest;
 import edu.algoventure.dto.request.SaveClassroomRequest;
 import edu.algoventure.service.*;
 import edu.algoventure.repository.*;
@@ -163,7 +165,7 @@ class SharedGameIntegrationTest {
     String email="split.operations@example.test",token=bearer(register(email));
     String uid=fixtures.scalar("SELECT id FROM app_users WHERE email=?",String.class,email);
     String teacher=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
-    var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("Split operations","","data-structures",ClassroomLevel.BASIC));
+    var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("Split operations","", ClassroomLevel.BASIC));
     String cid=classroom.getId();
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),cid,uid);
     var ids=List.of("stack-push","stack-pop","stack-peek","queue-enqueue","queue-dequeue","queue-peek");
@@ -183,6 +185,60 @@ class SharedGameIntegrationTest {
     assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM algorithms WHERE id IN ('stack','queue')",Integer.class));
     mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(600));
+  }
+
+  @Test void assignedStackUsesSavedSettingsAndCompletesWithIssuedDeck() throws Exception {
+    var learner = register("configured.stack@example.test");
+    String userId = learner.path("userId").asText();
+    String token = bearer(learner);
+    String teacher = fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'", String.class);
+    String classId = classrooms.save(teacher, null,
+        new SaveClassroomRequest("Configured Stack", "", ClassroomLevel.BASIC)).getId();
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), classId, userId);
+    var session = (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json")
+        .content(body(Map.of("email", "instructor@algoventure.edu", "password", "Instructor@Test123"))))
+        .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
+    var lessons = List.of("stack-push", "stack-pop", "stack-peek");
+    var fixedInput = List.of(-99, 12, 12);
+    var settings = Map.of(
+        "stack-push", Map.of("difficulty", "easy", "timeLimitSeconds", 45, "input", fixedInput),
+        "stack-pop", Map.of("difficulty", "medium", "timeLimitSeconds", 75),
+        "stack-peek", Map.of("difficulty", "hard", "timeLimitSeconds", 120, "input", fixedInput));
+    var assigned = json.readTree(mvc.perform(post("/api/instructor/assignments").session(session).with(csrf())
+        .contentType("application/json").content(body(Map.of("classId", classId, "title", "Configured Stack",
+            "description", "", "status", "Active", "due", LocalDate.now().plusDays(7), "lessonIds", lessons,
+            "lessonConfigs", settings))))
+        .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    String assignmentId = assigned.path("id").asText();
+    for (String lesson : lessons) {
+      var expected = settings.get(lesson);
+      var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+          .param("lessonId", lesson).param("assignmentId", assignmentId))
+          .andExpect(status().isCreated()).andExpect(jsonPath("$.difficulty").value(expected.get("difficulty")))
+          .andExpect(jsonPath("$.timeLimitSeconds").value(expected.get("timeLimitSeconds")))
+          .andReturn().getResponse().getContentAsString());
+      if (expected.containsKey("input")) assertEquals(json.valueToTree(fixedInput), issued.path("input"));
+      else assertEquals(6, issued.path("input").size());
+      String attemptId = issued.path("clientAttemptId").asText();
+      var snapshot = Map.of("input", issued.path("input"));
+      var startedAt = Instant.now();
+      var started = Map.of("eventId", UUID.randomUUID(), "sequence", 1, "kind", "started", "elapsedMs", 0,
+          "occurredAt", startedAt, "inputSnapshot", snapshot);
+      var log = Map.ofEntries(Map.entry("schemaVersion", 1), Map.entry("engineVersion", "gameplay-v1"),
+          Map.entry("lessonId", lesson), Map.entry("mode", "play"), Map.entry("source", "classroom"),
+          Map.entry("assignmentId", assignmentId), Map.entry("difficulty", expected.get("difficulty")),
+          Map.entry("stage", 1), Map.entry("startedAt", startedAt), Map.entry("serverChallengeId", attemptId),
+          Map.entry("inputSnapshot", snapshot), Map.entry("events", List.of(started)));
+      mvc.perform(put("/api/game/me/learning-attempts/" + UUID.randomUUID()).param("format", "gameplay-v1")
+          .header("Authorization", token).contentType("application/json").content(body(log)))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
+      var completion = new LinkedHashMap<>(collectionCompletion(issued, lesson));
+      completion.put("assignmentId", assignmentId);
+      for (int retry = 0; retry < 2; retry++) submitSearch(token, completion).andExpect(status().isOk());
+      assertFalse(getState(token).path("completed").path(lesson).asBoolean(), lesson);
+    }
+    assertEquals(3, fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE award_recorded AND assignment_id=? AND user_id=?",
+        Integer.class, assignmentId, userId));
   }
 
   @Test
@@ -344,11 +400,13 @@ class SharedGameIntegrationTest {
     mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(100));
     String uid=fixtures.scalar("SELECT id FROM app_users WHERE email='construction.shared@example.test'",String.class);
     String teacher=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
-    var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("Linked stages","","data-structures",ClassroomLevel.BASIC));
+    var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("Linked stages","", ClassroomLevel.BASIC));
     String classId=classroom.getId();
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),classId,uid);
-    var assignment=assignments.save(teacher,null,new SaveAssignmentRequest(classId,"Traversal","",AssignmentStatus.ACTIVE,java.time.LocalDate.now().plusDays(7),List.of("linked-traversal")));
-    var traversalFirst=linkedRoute(token, "linked-traversal", 1);
+    var assignment = assignments.save(teacher, null, new SaveAssignmentRequest(classId, "Traversal", "",
+        AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("linked-traversal"),
+        Map.of("linked-traversal", new AssignmentLessonConfigRequest(75, GameDifficulty.MEDIUM, null))));
+    var traversalFirst = linkedRoute(token, "linked-traversal", 1, assignment.getId());
     var traversalSecond=linkedRoute(token, "linked-traversal", 2);
     var traversalThird=linkedRoute(token, "linked-traversal", 3);
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(traversalThird)))
@@ -498,8 +556,14 @@ class SharedGameIntegrationTest {
   }
 
   private Map<String, Object> linkedRoute(String token, String lesson, int stage) throws Exception {
-    var challenge = json.readTree(mvc.perform(post("/api/game/me/linked-route-challenges").header("Authorization", token)
-        .param("lessonId", lesson).param("stage", Integer.toString(stage))).andExpect(status().isCreated())
+    return linkedRoute(token, lesson, stage, null);
+  }
+
+  private Map<String, Object> linkedRoute(String token, String lesson, int stage, String assignmentId) throws Exception {
+    var request = post("/api/game/me/linked-route-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("stage", Integer.toString(stage));
+    if (assignmentId != null) request.param("assignmentId", assignmentId);
+    var challenge = json.readTree(mvc.perform(request).andExpect(status().isCreated())
         .andReturn().getResponse().getContentAsString());
     boolean search = "linked-search".equals(lesson);
     var actions = new java.util.ArrayList<Map<String, Object>>();
@@ -511,8 +575,10 @@ class SharedGameIntegrationTest {
       for (int i = 0; i < visits; i++) actions.add(Map.of("action", "visit", "index", i));
       if (search) actions.add(Map.of("action", "claim", "index", visits - 1));
     }
-    return Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(), "lessonId", lesson,
-        "stage", stage, "actions", actions);
+    var completion = new LinkedHashMap<String, Object>(Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(),
+        "lessonId", lesson, "stage", stage, "actions", actions));
+    if (assignmentId != null) completion.put("assignmentId", assignmentId);
+    return completion;
   }
 
   @Test void lessonsWithGameplayVerificationRequireCompletionEvidence() throws Exception {
@@ -523,8 +589,8 @@ class SharedGameIntegrationTest {
     for (var topic : store.catalog().topics()) {
       for (var lesson : topic.path("lessons")) {
         String id = lesson.get(0).asText();
-        // Matrix is a separate curriculum route and has no gameplay verifier yet.
-        if (store.catalog().isCurrent(id) && !topic.path("id").asText().equals("matrix")) current.add(id);
+        // Matrix lessons do not have a gameplay verifier yet.
+        if (store.catalog().isCurrent(id) && !id.equals("matrix") && !id.startsWith("matrix-")) current.add(id);
       }
     }
     assertEquals(29, current.size());
@@ -824,6 +890,10 @@ class SharedGameIntegrationTest {
   private Map<String, Object> collectionCompletion(String token, String lessonId) throws Exception {
     var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
         .param("lessonId", lessonId)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    return collectionCompletion(issued, lessonId);
+  }
+
+  private Map<String, Object> collectionCompletion(JsonNode issued, String lessonId) {
     int size = issued.path("input").size();
     String operation = lessonId.substring(6);
     boolean stack = lessonId.startsWith("stack-");

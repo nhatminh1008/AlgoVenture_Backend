@@ -103,7 +103,7 @@ class BubbleInteractionIntegrationTest {
     String token=register("bubble.custom"), stranger=register("bubble.custom-other");
     String owner=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
     String uid=fixtures.scalar("SELECT id FROM app_users WHERE email='bubble.custom@example.test'",String.class);
-    var c=classrooms.save(owner,null,new SaveClassroomRequest("Custom","","sorting",ClassroomLevel.BASIC));
+    var c=classrooms.save(owner,null,new SaveClassroomRequest("Custom","", ClassroomLevel.BASIC));
     var a=assignments.save(owner,null,new SaveAssignmentRequest(c.getId(),"Custom","",AssignmentStatus.ACTIVE,LocalDate.now().plusDays(1),List.of("bubble"),Map.of("bubble",new AssignmentLessonConfigRequest(60,GameDifficulty.EASY,List.of(3,-1,2)))));
     String assignment=a.getId();
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),c.getId(),uid);
@@ -140,7 +140,7 @@ class BubbleInteractionIntegrationTest {
     String uid = accounts.byEmail("bubble.closed@example.test").id();
     String teacher = accounts.byEmail("instructor@algoventure.edu").id();
     var classroom = classrooms.save(teacher, null,
-        new SaveClassroomRequest("Closed custom Bubble", "", "sorting", ClassroomLevel.BASIC));
+        new SaveClassroomRequest("Closed custom Bubble", "", ClassroomLevel.BASIC));
     var input = List.of(3, -1, 2);
     String assignment = assignments.save(teacher, null,
         new SaveAssignmentRequest(classroom.getId(), "Custom", "", AssignmentStatus.ACTIVE,
@@ -217,7 +217,7 @@ class BubbleInteractionIntegrationTest {
     String learner = accounts.byEmail(name + "@example.test").id();
     String instructor = accounts.byEmail("instructor@algoventure.edu").id();
     var classroom = classrooms.save(instructor, null,
-        new SaveClassroomRequest("Concurrent Bubble " + suffix, "", "sorting", ClassroomLevel.BASIC));
+        new SaveClassroomRequest("Concurrent Bubble " + suffix, "", ClassroomLevel.BASIC));
     try {
       mvc.perform(post("/api/learner/classes/join").header("Authorization", token).contentType("application/json")
           .content(json.writeValueAsString(Map.of("code", classroom.getInviteCode())))).andExpect(status().isCreated());

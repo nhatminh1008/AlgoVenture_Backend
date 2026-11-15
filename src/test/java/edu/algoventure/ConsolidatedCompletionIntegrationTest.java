@@ -126,7 +126,7 @@ class ConsolidatedCompletionIntegrationTest {
 
   private String assignment(String title) {
     String owner = accounts.byEmail("instructor@algoventure.edu").id();
-    var classroom = classrooms.save(owner, null, new SaveClassroomRequest(title, "", "sorting", ClassroomLevel.BASIC));
+    var classroom = classrooms.save(owner, null, new SaveClassroomRequest(title, "", ClassroomLevel.BASIC));
     return assignments.save(owner, null, new SaveAssignmentRequest(classroom.getId(), title, "", AssignmentStatus.ACTIVE,
         LocalDate.now().plusDays(1), List.of("bubble", "selection"))).getId();
   }

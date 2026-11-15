@@ -204,7 +204,7 @@ class AdaptiveIntegrationTest {
         String token = register("practice.class");
         String uid = users.byEmail("practice.class@example.test").id();
         String teacher = users.byEmail("instructor@algoventure.edu").id();
-        var classroom = classrooms.save(teacher, null, new SaveClassroomRequest("Practice class", "", "sorting", ClassroomLevel.BASIC));
+        var classroom = classrooms.save(teacher, null, new SaveClassroomRequest("Practice class", "", ClassroomLevel.BASIC));
         String cid = classroom.getId();
         fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), cid, uid);
         var assignment = assignments.save(teacher, null, new SaveAssignmentRequest(cid, "Bubble practice", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("bubble")));
