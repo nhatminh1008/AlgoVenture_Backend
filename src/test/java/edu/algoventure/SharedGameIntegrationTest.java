@@ -125,6 +125,35 @@ class SharedGameIntegrationTest {
     fail("Bubble lesson rules are missing");
   }
 
+  @Test void publishedLessonRulesReflectTheSavedAdminConfiguration() throws Exception {
+    var admin = loginAdmin();
+    var config = Map.of("timeLimit", 137, "starThresholds", List.of(120, 250, 600),
+        "hintsAllowed", false, "prerequisites", List.of("linear"));
+    var saved = mvc.perform(put("/api/admin/algorithms/insertion").session(admin).with(csrf())
+        .contentType("application/json").content(body(Map.of("name", "Insertion Lab", "difficulty", "Medium",
+            "status", "Published", "config", config)))).andExpect(status().isOk()).andReturn();
+    var row = rowWith(json.readTree(saved.getResponse().getContentAsString()), "id", "insertion");
+    assertEquals(json.valueToTree(config), row.path("config"));
+    assertEquals(json.valueToTree(List.of("bubble", "selection")), row.path("requiredPrerequisites"));
+    assertTrue(row.path("hasHints").asBoolean());
+    assertTrue(row.path("hasScoreThresholds").asBoolean());
+    assertTrue(row.path("hasDifficultyPresets").asBoolean());
+
+    String token = bearer(register("lesson-config@example.test"));
+    var rule = lessonRule(getState(token), "insertion");
+    assertEquals("Insertion Lab", rule.path("name").asText());
+    assertEquals("Medium", rule.path("difficulty").asText());
+    assertTrue(rule.path("published").asBoolean());
+    assertEquals(137, rule.path("timeLimit").asInt());
+    assertEquals(json.valueToTree(List.of(120, 250, 600)), rule.path("starThresholds"));
+    assertFalse(rule.path("hintsAllowed").asBoolean(true));
+    assertEquals(json.valueToTree(List.of("bubble", "selection", "linear")), rule.path("prerequisites"));
+    var publicRules = mvc.perform(get("/api/game/lesson-rules")).andExpect(status().isOk()).andReturn();
+    assertEquals(rule, rowWith(json.readTree(publicRules.getResponse().getContentAsString()), "id", "insertion"));
+    mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token).param("lessonId", "insertion"))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(137));
+  }
+
   @Test
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   void retiringCombinedModulesUpgradesExistingAssignmentsWithoutInventingProgress() throws Exception {

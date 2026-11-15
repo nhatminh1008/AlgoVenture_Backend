@@ -106,6 +106,14 @@ public class LearningLogServiceImpl implements LearningLogService {
             if (config != null && config.get("timeLimitSeconds") instanceof Number seconds)
                 timeLimitMs = seconds.intValue() * 1000;
         }
+        var issuedLimit = issued.map(challenge -> challenge.getTimeLimitSeconds()).orElse(null);
+        if (issuedLimit != null) {
+            if (v.getTimeLimitSeconds() != null && !issuedLimit.equals(v.getTimeLimitSeconds()))
+                throw ApplicationException.validationFailed("Giới hạn thời gian không khớp đề máy chủ đã cấp.");
+            timeLimitMs = issuedLimit * 1000;
+        } else if (issued.isEmpty() && (v.getAssignmentId() == null || v.getActivity() != null) && v.getTimeLimitSeconds() != null) {
+            timeLimitMs = v.getTimeLimitSeconds() * 1000;
+        }
         for (int i = 0; i < Math.min(old.size(), v.getEvents().size()); i++)
             if (!old.get(i).equals(s.encode(v.getEvents().get(i))))
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");

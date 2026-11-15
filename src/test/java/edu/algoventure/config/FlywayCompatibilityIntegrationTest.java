@@ -122,6 +122,9 @@ class FlywayCompatibilityIntegrationTest {
       expectedHistory.put("script", CONSOLIDATION);
       assertEquals(expectedHistory, historyRow(schema, "28"));
       assertEquals("V24__registration_email_verification.sql", historyRow(schema, "24").get("script"));
+      assertEquals("V29__snapshot_game_challenge_time_limit.sql", historyRow(schema, "29").get("script"));
+      assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + schema
+          + ".game_challenges WHERE time_limit_seconds IS NOT NULL", Integer.class));
       assertEquals(beforeData, tableRows(schema, beforeData.keySet()));
       for (String table : AUTH_TABLES) assertTrue(tableExists(schema, table), table);
       assertEquals(26, tableRows(schema).size());
@@ -353,8 +356,10 @@ class FlywayCompatibilityIntegrationTest {
   private Map<String, List<String>> tableRows(String schema, Iterable<String> tables) {
     var rows = new LinkedHashMap<String, List<String>>();
     for (String table : tables) {
-      rows.put(table, db.queryForList("SELECT to_jsonb(entry)::text FROM " + schema + "." + table
-          + " entry ORDER BY to_jsonb(entry)::text", String.class));
+      String row = "game_challenges".equals(table)
+          ? "(to_jsonb(entry) - 'time_limit_seconds')::text" : "to_jsonb(entry)::text";
+      rows.put(table, db.queryForList("SELECT " + row + " FROM " + schema + "." + table
+          + " entry ORDER BY 1", String.class));
     }
     return rows;
   }

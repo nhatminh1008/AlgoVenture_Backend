@@ -29,7 +29,7 @@ class HistoricalSchemaFixture {
     try {
       flyway(schema, Integer.toString(baseline)).migrate();
       inSchema(schema, seed, false);
-      var upgrade = flyway(schema, "28");
+      var upgrade = flyway(schema, null);
       upgrade.migrate();
       upgrade.validate();
       assertEquals(0, upgrade.migrate().migrationsExecuted);
@@ -54,7 +54,9 @@ class HistoricalSchemaFixture {
   }
 
   private Flyway flyway(String schema, String version) {
-    return Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema).target(version).load();
+    var config = Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema);
+    if (version != null) config.target(version);
+    return config.load();
   }
 
   private void inSchema(String schema, CheckedAction action, boolean rollback) throws Exception {
