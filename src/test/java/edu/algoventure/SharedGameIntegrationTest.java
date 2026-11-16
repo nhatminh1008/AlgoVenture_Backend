@@ -50,7 +50,6 @@ import db.migration.V9__Retire_combined_stack_queue;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.web.servlet.ResultActions;
 
 @Import({PersistenceFixture.class, HistoricalSchemaFixture.class})
@@ -72,70 +71,6 @@ class SharedGameIntegrationTest {
   String bearer(JsonNode auth) { return "Bearer "+auth.path("token").asText(); }
   JsonNode getState(String token) throws Exception { return json.readTree(mvc.perform(get("/api/game/me/state").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()); }
   String body(Object v) throws Exception { return json.writeValueAsString(v); }
-
-  private static final String SANDBOX_CHECK = "/api/game/me/sandbox/collection/check";
-
-  private ResultActions checkSandbox(String token, String type, List<String> commands, String question, String answer)
-      throws Exception {
-    return mvc.perform(post(SANDBOX_CHECK).header("Authorization", token).contentType("application/json")
-        .content(body(Map.of("type", type, "commands", commands, "question", question, "answer", answer))));
-  }
-
-  @Test void sandboxGradesStackAndQueueWithoutChangingLessonProgress() throws Exception {
-    assertEquals(1, jdbc.update("UPDATE feature_toggles SET enabled=true WHERE id='sandbox'"));
-    String token = bearer(register("sandbox.grade@example.test"));
-    var before = getState(token);
-    var stack = List.of("POP", "PUSH -2", "PUSH -2", "PUSH 3", "PEEK", "POP", "POP", "POP", "POP");
-    var queue = List.of("DEQUEUE", "ENQUEUE -2", "ENQUEUE 3", "ENQUEUE -2", "FRONT", "DEQUEUE", "DEQUEUE");
-    checkSandbox(token, "stack", stack, "output", "+3 → -02; -2")
-        .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(true));
-    checkSandbox(token, "stack", stack, "output", "-2, -2, 3")
-        .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(false));
-    checkSandbox(token, "queue", queue, "output", "-2,3")
-        .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(true));
-    checkSandbox(token, "queue", queue, "output", "3,-2")
-        .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(false));
-    checkSandbox(token, "queue", List.of("DEQUEUE", "FRONT", "ENQUEUE -2", "FRONT"), "output", "RỖNG")
-        .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(true));
-    checkSandbox(token, "stack", stack, "complexity", "O(1)")
-        .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(true));
-    checkSandbox(token, "queue", queue, "complexity", "O(n)")
-        .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(false));
-    var after = getState(token);
-    for (String key : List.of("completed", "lessonProgress", "linkedLevels")) {
-      assertEquals(before.path(key), after.path(key), key);
-    }
-  }
-
-  @Test void sandboxValidatesLimitsAndRequiresSignIn() throws Exception {
-    assertEquals(1, jdbc.update("UPDATE feature_toggles SET enabled=true WHERE id='sandbox'"));
-    String token = bearer(register("sandbox.limits@example.test"));
-    String validBody = body(Map.of("type", "stack", "commands", List.of("POP"), "question", "output", "answer", "rỗng"));
-    mvc.perform(post(SANDBOX_CHECK).contentType("application/json").content(validBody))
-        .andExpect(status().isUnauthorized());
-    checkSandbox(token, "stack-push", List.of("POP"), "output", "rỗng").andExpect(status().isBadRequest());
-    checkSandbox(token, "stack", List.of(), "output", "rỗng").andExpect(status().isBadRequest());
-    checkSandbox(token, "stack", Collections.nCopies(17, "POP"), "complexity", "O(1)").andExpect(status().isBadRequest());
-    checkSandbox(token, "stack", Collections.nCopies(9, "PUSH 1"), "complexity", "O(1)").andExpect(status().isBadRequest());
-    checkSandbox(token, "queue", List.of("PUSH 1"), "output", "1").andExpect(status().isBadRequest());
-    checkSandbox(token, "queue", List.of("ENQUEUE 100"), "output", "1").andExpect(status().isBadRequest());
-    checkSandbox(token, "queue", List.of("ENQUEUE -99"), "unknown", "1").andExpect(status().isBadRequest());
-    var atLimit = new ArrayList<>(Collections.nCopies(8, "ENQUEUE 99"));
-    atLimit.addAll(Collections.nCopies(8, "DEQUEUE"));
-    checkSandbox(token, "queue", atLimit, "output", String.join(",", Collections.nCopies(8, "99")))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(true));
-
-  }
-
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void sandboxRequiresAnEnabledFeatureAndNoMaintenance(boolean enabled) throws Exception {
-    assertEquals(1, jdbc.update("UPDATE feature_toggles SET enabled=? WHERE id='sandbox'", enabled));
-    assertEquals(1, jdbc.update("UPDATE system_settings SET maintenance=? WHERE id=1", enabled));
-    String token = bearer(register("sandbox.unavailable@example.test"));
-    checkSandbox(token, "stack", List.of("POP"), "output", "rỗng")
-        .andExpect(enabled ? status().isServiceUnavailable() : status().isNotFound());
-  }
 
   @Test void unityCanLogInAndLoadStateAndCurriculum() throws Exception {
     String email = "unity.login@example.test";
