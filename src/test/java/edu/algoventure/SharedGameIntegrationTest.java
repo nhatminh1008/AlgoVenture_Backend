@@ -385,8 +385,18 @@ class SharedGameIntegrationTest {
     submitSearch(token, searchCompletion(challenge, "linear")).andExpect(status().isOk())
         .andExpect(jsonPath("$.completed.linear").value(true));
     assertTrue(getState(token).path("completed").path("linear").asBoolean());
-    mvc.perform(get("/api/game/leaderboard").header("Authorization", token)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.entries").isArray()).andExpect(jsonPath("$.player").doesNotExist());
+    String learnerToken = bearer(register(role.value() + "-ranking@example.test"));
+    var learnerChallenge = searchChallenge(learnerToken, "linear");
+    submitSearch(learnerToken, searchCompletion(learnerChallenge, "linear")).andExpect(status().isOk());
+    for (String period : List.of("weekly", "all-time")) {
+      mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", period))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.entries").isArray())
+          .andExpect(jsonPath("$.entries[?(@.id == '" + id + "')]").isEmpty())
+          .andExpect(jsonPath("$.player").doesNotExist());
+      mvc.perform(get("/api/game/leaderboard").header("Authorization", learnerToken).param("period", period))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(100))
+          .andExpect(jsonPath("$.entries[?(@.id == '" + id + "')]").isEmpty());
+    }
     mvc.perform(get("/api/learner/classes").header("Authorization", token)).andExpect(status().isForbidden());
     mvc.perform(get("/api/admin/users").header("Authorization", token)).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/instructor/state").header("Authorization", token)).andExpect(status().isUnauthorized());

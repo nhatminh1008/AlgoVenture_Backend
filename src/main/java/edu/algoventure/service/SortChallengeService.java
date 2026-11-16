@@ -74,7 +74,7 @@ public class SortChallengeService {
         }
     }
 
-    private List<Integer> createInput(String lessonId, GameDifficulty difficulty) {
+    static List<Integer> createInput(String lessonId, GameDifficulty difficulty) {
         int count = switch (difficulty) {
             case EASY -> "merge".equals(lessonId) ? 7 : 5;
             case MEDIUM -> "merge".equals(lessonId) ? 8 : "insertion".equals(lessonId) ? 6 : 7;

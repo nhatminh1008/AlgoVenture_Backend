@@ -213,7 +213,7 @@ public class PortalServiceImpl implements PortalService {
     List<String> classIds = owned.stream().map(Classroom::getId).toList();
     if (classIds.isEmpty()) return new InstructorStateResponse(List.of(), List.of(), List.of(), List.of());
     var assigned = assignments.findAllByClassIdInOrderByTitle(classIds);
-    var enrolled = enrollments.findAllByClassIdIn(classIds);
+    var enrolled = enrollments.findLearnerEnrollmentsByClassIdIn(classIds);
     var userIds = enrolled.stream().map(Enrollment::getUserId).distinct().toList();
     var accountById = accounts.findAllById(userIds).stream().collect(Collectors.toMap(Account::getId, account -> account));
     var gradedByClass = assigned.stream().filter(assignment -> assignment.getStatus() != AssignmentStatus.DRAFT)

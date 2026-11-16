@@ -161,7 +161,7 @@ public class AssignmentServiceImpl implements AssignmentService {
   }
 
   private List<String> enrolledUserIds(String classroomId) {
-    return enrollments.findAllByClassIdIn(List.of(classroomId)).stream().map(Enrollment::getUserId).toList();
+    return enrollments.findLearnerEnrollmentsByClassIdIn(List.of(classroomId)).stream().map(Enrollment::getUserId).toList();
   }
 
   private AssignmentTemplate ownedTemplate(String instructorId, String assignmentTemplateId) {

@@ -60,6 +60,68 @@ class LearnerIntegrationTest {
     return json.readTree(mvc.perform(get(path).session(session)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
   }
 
+  @Test void instructorPreviewIsOwnerOnlyReadOnlyAndPreservesAssignmentConfiguration() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var admin = login("admin@algoventure.edu", "Admin@Test123");
+    String learnerToken = learner("preview-student@example.test");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Preview class", "description", "", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    var assignment = postJson("/api/instructor/assignments", teacher, Map.of(
+        "classId", classId, "title", "Preview sort", "description", "", "status", "Draft",
+        "lessonIds", List.of("bubble", "selection", "merge", "stack-push"), "due", "2099-12-01",
+        "lessonConfigs", Map.of(
+            "bubble", Map.of("input", List.of(8, 3, -1, 3, 2), "difficulty", "easy", "timeLimitSeconds", 90),
+            "stack-push", Map.of("input", List.of(4, 2), "difficulty", "medium", "timeLimitSeconds", 60))));
+    var question = Map.of("id", "q1", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "A is correct", "points", 3);
+    var quiz = postJson("/api/instructor/quizzes", teacher, Map.of("classId", classId,
+        "title", "Preview quiz", "description", "", "status", "Draft", "questions", List.of(question), "materialIds", List.of()));
+    postJson("/api/admin/users", admin, Map.of("email", "preview-other@example.test", "name", "Other teacher",
+        "password", "Instructor@Test123", "role", "instructor"));
+    String teacherToken = gameToken("instructor@algoventure.edu", "Instructor@Test123");
+    String otherToken = gameToken("preview-other@example.test", "Instructor@Test123");
+    String adminToken = gameToken("admin@algoventure.edu", "Admin@Test123");
+    var tables = List.of("game_challenges", "completion_records", "accepted_attempts", "learning_attempts", "quiz_attempts", "lesson_progress", "enrollments");
+    var before = new HashMap<String, Long>();
+    for (String table : tables) before.put(table, fixtures.scalar("SELECT COUNT(*) FROM " + table, Long.class));
+    String base = "/api/game/instructor-preview";
+    assertEquals(classId, getJson(base + "/classes", teacherToken).get(0).path("id").asText());
+    assertEquals(2, getJson(base + "/classes/" + classId + "/assignments", teacherToken).size());
+    String path = base + "/assignments/" + assignment.path("id").asText();
+    var preview = getJson(path, teacherToken);
+    assertEquals("2099-12-01T17:00:00Z", preview.at("/assignment/dueAt").asText());
+    assertEquals(json.valueToTree(List.of(4, 2)), preview.at("/assignment/lessonConfigs/stack-push/input"));
+    assertEquals("medium", preview.at("/assignment/lessonConfigs/stack-push/difficulty").asText());
+    assertEquals(60, preview.at("/assignment/lessonConfigs/stack-push/timeLimitSeconds").asInt());
+    assertEquals(json.valueToTree(List.of(8, 3, -1, 3, 2)), preview.at("/assignment/lessonConfigs/bubble/input"));
+    assertEquals(90, preview.at("/assignment/lessonConfigs/bubble/timeLimitSeconds").asInt());
+    assertEquals("easy", preview.at("/assignment/lessonConfigs/bubble/difficulty").asText());
+    assertEquals("hard", preview.at("/assignment/lessonConfigs/selection/difficulty").asText());
+    assertEquals(10, preview.at("/assignment/lessonConfigs/merge/input").size());
+    var quizPreview = getJson(base + "/assignments/" + quiz.path("id").asText(), teacherToken);
+    assertEquals(0, quizPreview.at("/assignment/questions/0/correctIndex").asInt(-1));
+    assertEquals(3, quizPreview.at("/assignment/questions/0/points").asInt());
+    for (String token : List.of(learnerToken, adminToken)) {
+      mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
+      mvc.perform(get(base + "/classes").header("Authorization", token)).andExpect(status().isForbidden());
+    }
+    mvc.perform(get(path).header("Authorization", otherToken)).andExpect(status().isNotFound());
+    mvc.perform(get(base + "/classes/" + classId + "/assignments").header("Authorization", otherToken)).andExpect(status().isNotFound());
+    mvc.perform(get(base + "/assignments/" + quiz.path("id").asText()).header("Authorization", otherToken)).andExpect(status().isNotFound());
+    mvc.perform(post("/api/learner/assignments/" + quiz.path("id").asText() + "/attempts")
+        .header("Authorization", teacherToken).contentType("application/json")
+        .content("{\"clientAttemptId\":\"" + UUID.randomUUID() + "\",\"answers\":[]}"))
+        .andExpect(status().isForbidden());
+    for (String table : tables) assertEquals(before.get(table), fixtures.scalar("SELECT COUNT(*) FROM " + table, Long.class), table);
+  }
+
+  private String gameToken(String email, String password) throws Exception {
+    return "Bearer " + postJson("/api/game/auth/login", (MockHttpSession)null,
+        Map.of("email", email, "password", password)).path("token").asText();
+  }
+
   @Test void reusableTemplateLocksAndDeliveryOnlyCountsForSelectedStudentsAndAssignment() throws Exception {
     var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
     String templatePath = "/api/instructor/assignment-templates";
@@ -380,6 +442,32 @@ class LearnerIntegrationTest {
         "kind", kind, "elapsedMs", sequence, "occurredAt", Instant.parse("2026-11-16T00:00:00Z")));
     event.putAll(fields);
     return event;
+  }
+
+  @Test void staffWithHistoricalEnrollmentsAreExcludedFromLearnerReports() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var admin = login("admin@algoventure.edu", "Admin@Test123");
+    long originalEnrollmentCount = getJson("/api/admin/analytics", admin).path("counts").path("enrollments").asLong();
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Learner reports only", "description", "", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    for (var role : edu.algoventure.enums.UserRole.values()) {
+      String email = "reports-" + role.value() + "@example.test";
+      String token = learner(email);
+      postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
+      // Preserve old memberships to cover imported data and historical role changes.
+      fixtures.update("UPDATE app_users SET role=? WHERE email=?", role.code(), email);
+    }
+    var students = getJson("/api/instructor/state", teacher).path("students");
+    assertEquals(1, students.size());
+    assertEquals("reports-learner@example.test", students.get(0).path("email").asText());
+    var practice = getJson("/api/instructor/classes/" + classId + "/practice", teacher).path("students");
+    assertEquals(1, practice.size());
+    var members = getJson("/api/admin/classes/" + classId + "/members", admin);
+    assertEquals(1, members.size());
+    assertEquals("reports-learner@example.test", members.get(0).path("email").asText());
+    assertEquals(originalEnrollmentCount + 1,
+        getJson("/api/admin/analytics", admin).path("counts").path("enrollments").asLong());
   }
 
   @Test void classroomMembershipAndQuizStayIsolatedFromGameProgress() throws Exception {

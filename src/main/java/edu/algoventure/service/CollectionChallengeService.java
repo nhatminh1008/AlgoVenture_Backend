@@ -55,7 +55,7 @@ public class CollectionChallengeService {
         return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit);
     }
 
-    private List<Integer> createInput(GameDifficulty difficulty) {
+    static List<Integer> createInput(GameDifficulty difficulty) {
         int size = switch (difficulty) {
             case EASY -> 4;
             case MEDIUM -> 6;
