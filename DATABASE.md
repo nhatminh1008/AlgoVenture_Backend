@@ -1,10 +1,10 @@
-# Database hiện hành — Flyway V34
+# Database hiện hành — Flyway V35
 
-Schema có **29 bảng nghiệp vụ và 1 bảng hạ tầng Flyway**. V28 hợp nhất dữ liệu game, V29 thêm giới hạn thời gian cho từng đề, V30 và V31 cập nhật chủ đề lớp học, V32 thêm liên kết Google, V33 thêm tên đăng nhập và phiên hoàn thiện tài khoản, V34 thêm đề dùng chung và danh sách người nhận. Dùng lịch sử Flyway để kiểm tra phiên bản của database đang triển khai.
+Schema có **31 bảng nghiệp vụ và 1 bảng hạ tầng Flyway**. V28 hợp nhất dữ liệu game, V29 thêm giới hạn thời gian cho từng đề, V30 và V31 cập nhật chủ đề lớp học, V32 thêm liên kết Google, V33 thêm tên đăng nhập và phiên hoàn thiện tài khoản, V34 thêm đề dùng chung và danh sách người nhận. V35 bổ sung chi tiết audit đổi vai trò. Dùng lịch sử Flyway để kiểm tra phiên bản của database đang triển khai.
 
 Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentTemplateAlgorithmId` là kiểu khóa Java. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học.
 
-## 29 bảng nghiệp vụ
+## 31 bảng nghiệp vụ
 
 | Nhóm | Bảng | Dữ liệu |
 | --- | --- | --- |
@@ -15,6 +15,8 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 | Xác thực | `email_registration_rate_limits` | Bộ đếm yêu cầu đăng ký theo cửa sổ thời gian và khóa giới hạn |
 | Xác thực | `password_reset_otps` | MAC của OTP đặt lại mật khẩu, phiên bản tài khoản, thời hạn và giới hạn thử/gửi |
 | Xác thực | `password_reset_rate_limits` | Bộ đếm yêu cầu đặt lại mật khẩu theo cửa sổ thời gian và khóa giới hạn |
+| Xác thực | `google_account_links` | Bảng liên kết tài khoản từ migration OIDC V26 |
+| Xác thực | `google_oidc_challenges` | Bảng challenge OIDC theo loại client và thời hạn từ V26 |
 | Lớp học | `classrooms` | Lớp, giảng viên, mã mời và trạng thái lưu trữ |
 | Lớp học | `enrollments` | Thành viên của lớp |
 | Bài giao | `assignment_templates` | Đề gốc của giảng viên và thời điểm khóa nội dung |
@@ -28,7 +30,7 @@ Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng
 | Nội dung/cấu hình | `algorithms` | Bài học và cấu hình thuật toán |
 | Nội dung/cấu hình | `feature_toggles` | Cờ bật/tắt tính năng |
 | Nội dung/cấu hình | `system_settings` | Cấu hình nền tảng |
-| Audit | `audit_events` | Nhật ký thao tác tài khoản/quản trị |
+| Audit | `audit_events` | Nhật ký quản trị, gồm vai trò cũ, vai trò yêu cầu, nguồn và kết quả cho thao tác đổi vai trò được ghi từ V35 |
 | Gameplay | `game_challenges` | Đề server đã cấp cho Bubble và các bài khác |
 | Gameplay | `learning_attempts` | Metadata, trạng thái và số sự kiện của lượt chơi |
 | Gameplay | `learning_interactions` | Sự kiện gốc theo thứ tự và kết quả server đánh giá |

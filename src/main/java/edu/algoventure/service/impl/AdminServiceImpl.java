@@ -23,10 +23,13 @@ import edu.algoventure.dto.response.FeatureResponse;
 import edu.algoventure.dto.response.RoleCountResponse;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.enums.AlgorithmStatus;
+import edu.algoventure.enums.AuditOutcome;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
+import edu.algoventure.exception.ApplicationError;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
+import edu.algoventure.model.Account;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AssignmentRepository;
@@ -129,27 +132,53 @@ public class AdminServiceImpl implements AdminService {
         auditService.logAccountChange(actor(a), "user.unlock", id, List.of("status"));
     }
 
+    @Transactional(noRollbackFor = RoleChangeRejected.class)
     public AccountResponse changeUserRole(Authentication a, String id, UserRole role) {
-        long activeAdminCount = users.lockAndCountActiveAdmins();
-        var previous = users.byIdForUpdate(id);
-        if (role.value().equals(previous.role())) return previous;
-        String auditActor = actor(a);
+        var actor = users.byEmail(a.getName());
+        String auditActor = actor.id();
         if (auditActor.equals(id)) {
-            throw ApplicationException.validationFailed("Bạn không thể tự thay đổi vai trò của mình.");
+            throw rejectRoleChange(auditActor, id, UserRole.fromValue(actor.role()), role,
+                    "Bạn không thể tự thay đổi vai trò của mình.");
         }
-        if (UserRole.ADMIN.value().equals(previous.role()) &&
-                UserStatus.ACTIVE.value().equals(previous.status()) && activeAdminCount <= 1) {
-            throw ApplicationException.validationFailed("Phải giữ ít nhất một Admin đang hoạt động.");
+        if (role != UserRole.LEARNER && role != UserRole.INSTRUCTOR) {
+            var previousRole = accounts.findById(id).map(Account::getRole).orElse(null);
+            throw rejectRoleChange(auditActor, id, previousRole, role,
+                    "Chỉ có thể chuyển sang vai trò học viên hoặc giảng viên.");
         }
+
+        var previous = users.byIdForUpdate(id);
+        var previousRole = UserRole.fromValue(previous.role());
+        if (previousRole != UserRole.LEARNER && previousRole != UserRole.INSTRUCTOR) {
+            throw rejectRoleChange(auditActor, id, previousRole, role,
+                    "Chỉ có thể đổi vai trò của học viên và giảng viên.");
+        }
+        if (previousRole == role) return previous;
         if (role != UserRole.INSTRUCTOR && classrooms.existsByInstructorId(id)) {
-            throw ApplicationException.validationFailed("Hãy chuyển các lớp cho giảng viên khác trước khi đổi vai trò.");
+            throw rejectRoleChange(auditActor, id, previousRole, role,
+                    "Hãy chuyển các lớp cho giảng viên khác trước khi đổi vai trò.");
         }
         if (role != UserRole.LEARNER && enrollments.existsByUserId(id)) {
-            throw ApplicationException.validationFailed("Hãy gỡ đăng ký lớp trước khi đổi vai trò học viên.");
+            throw rejectRoleChange(auditActor, id, previousRole, role,
+                    "Hãy gỡ đăng ký lớp trước khi đổi vai trò học viên.");
         }
         var updated = users.changeRole(id, role);
-        auditService.logAccountChange(auditActor, "user.role_change", id, List.of("role"));
+        auditService.logRoleChange(auditActor, id, previousRole, role, AuditOutcome.SUCCESS);
         return updated;
+    }
+
+    private RoleChangeRejected rejectRoleChange(String actor, String target, UserRole previous, UserRole requested,
+                                               String message) {
+        // These checks run before any role update, so the transaction can retain the rejection audit.
+        if (previous != null) {
+            auditService.logRoleChange(actor, target, previous, requested, AuditOutcome.REJECTED);
+        }
+        return new RoleChangeRejected(message);
+    }
+
+    private static final class RoleChangeRejected extends ApplicationException {
+        RoleChangeRejected(String message) {
+            super(ApplicationError.VALIDATION_FAILED, message);
+        }
     }
 
     public AccountResponse updateMyProfile(Authentication a, UpdateAdminProfileRequest v) {
@@ -280,7 +309,8 @@ public class AdminServiceImpl implements AdminService {
                 .map(event -> new AuditLogResponse(event.getAction(), event.getCreatedAt().toInstant().toString(),
                         event.getActor(), event.getId(), event.getActorId(), event.getActorEmail(),
                         event.getTargetAccountId(), event.getTargetAccountName(), event.getTargetAccountEmail(),
-                        event.getChangedFields() == null ? List.of() : List.of(event.getChangedFields().split(",")))).toList();
+                        event.getChangedFields() == null ? List.of() : List.of(event.getChangedFields().split(",")),
+                        event.getPreviousRole(), event.getRequestedRole(), event.getSource(), event.getOutcome())).toList();
         return new AdminAnalyticsResponse(counts, roles, logs, true);
     }
 

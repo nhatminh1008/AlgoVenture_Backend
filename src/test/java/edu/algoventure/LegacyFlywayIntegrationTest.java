@@ -160,9 +160,10 @@ class LegacyFlywayIntegrationTest {
 
       flyway(schema, "33").migrate();
       var current = flyway(schema, null);
-      assertEquals(1, current.migrate().migrationsExecuted);
+      assertEquals(2, current.migrate().migrationsExecuted);
       current.validate();
       inSchema(schema, () -> {
+        assertEquals(before, consolidatedHistory());
         assertEquals(CURRENT_LESSONS, db.queryForList("""
             SELECT algorithm.algorithm_id FROM assignments assignment
             JOIN assignment_template_algorithms algorithm ON algorithm.assignment_template_id = assignment.assignment_template_id

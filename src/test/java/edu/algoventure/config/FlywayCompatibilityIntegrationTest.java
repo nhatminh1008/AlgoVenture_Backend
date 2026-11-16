@@ -49,6 +49,7 @@ class FlywayCompatibilityIntegrationTest {
   private static final String GOOGLE_ONBOARDING = "V33__account_usernames_and_google_onboarding.sql";
   private static final String LEGACY_GOOGLE_LINKS = "V30__link_google_accounts.sql";
   private static final String LEGACY_GOOGLE_ONBOARDING = "V31__account_usernames_and_google_onboarding.sql";
+  private static final String ROLE_CHANGE_AUDIT = "V35__add_role_change_audit_details.sql";
   private static final String OIDC = "V26__google_oidc_identities.sql";
   private static final int OIDC_CHECKSUM = 953681239;
   private static final List<String> AUTH_TABLES = List.of("email_registrations",
@@ -59,6 +60,37 @@ class FlywayCompatibilityIntegrationTest {
   @Autowired JdbcTemplate db;
   @Autowired FlywayMigrationStrategy strategy;
   @TempDir Path temp;
+
+  @Test
+  void v35PreservesExistingAuditRowsAndLeavesNewFieldsNull() {
+    String schema = newSchema();
+    try {
+      Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("34").load().migrate();
+      db.update("INSERT INTO " + schema + ".app_users (id,email,name,password_hash,role,status)"
+          + " VALUES ('legacy-actor','legacy-actor@example.test','Admin','fixture-hash',0,0),"
+          + " ('legacy-target','legacy-target@example.test','Learner','fixture-hash',2,0)");
+      String auditTable = schema + ".audit_events";
+      db.update("INSERT INTO " + auditTable + " (id,actor_id,action,target_account_id,changed_fields,created_at)"
+          + " VALUES ('legacy-role','legacy-actor','user.role_change','legacy-target','role','2025-01-01T00:00:00Z'),"
+          + " ('legacy-log','legacy-actor','user.create','legacy-target',NULL,'2025-01-01T00:01:00Z')");
+      var originalAudit = tableRows(schema, List.of("audit_events")).get("audit_events");
+
+      var assignmentMigration = historyRow(schema, "34");
+      var upgrade = latestFlyway(schema);
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      upgrade.validate();
+      assertEquals(assignmentMigration, historyRow(schema, "34"));
+
+      assertEquals(ROLE_CHANGE_AUDIT, historyRow(schema, "35").get("script"));
+      assertEquals(originalAudit, auditRowsWithoutRoleChangeFields(schema));
+      assertEquals(2, db.queryForObject("SELECT count(*) FROM " + auditTable
+          + " WHERE previous_role IS NULL AND requested_role IS NULL AND source IS NULL AND outcome IS NULL",
+          Integer.class));
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
@@ -80,10 +112,11 @@ class FlywayCompatibilityIntegrationTest {
       db.update("INSERT INTO " + schema + ".classrooms(id,instructor_id,name,name_key,description,topic_id,level) "
           + "VALUES ('existing-class','existing-admin','Existing class','existing class','','sorting','basic')");
 
-      var upgrade = flyway(schema);
+      var upgrade = latestFlyway(schema);
       strategy.migrate(upgrade);
       upgrade.validate();
       assertEquals(CANONICAL, checksum(schema, "1"));
+      assertEquals(ROLE_CHANGE_AUDIT, historyRow(schema, "35").get("script"));
       assertEquals("retained-hash", db.queryForObject("SELECT password_hash FROM " + schema
           + ".app_users WHERE id='existing-admin'", String.class));
       assertEquals("existing-admin", db.queryForObject("SELECT instructor_id FROM " + schema
@@ -620,6 +653,11 @@ class FlywayCompatibilityIntegrationTest {
         String.class, schema));
   }
 
+  private List<String> auditRowsWithoutRoleChangeFields(String schema) {
+    return db.queryForList("SELECT (to_jsonb(entry) - 'previous_role' - 'requested_role' - 'source' - 'outcome')::text FROM "
+        + schema + ".audit_events entry ORDER BY 1", String.class);
+  }
+
   private List<String> algorithmRowsWithoutTopic(String schema) {
     return db.queryForList("SELECT (to_jsonb(entry) - 'topic_id')::text FROM " + schema
         + ".algorithms entry ORDER BY 1", String.class);
@@ -653,6 +691,10 @@ class FlywayCompatibilityIntegrationTest {
           + " entry ORDER BY 1", String.class));
     }
     return rows;
+  }
+
+  private Flyway latestFlyway(String schema) {
+    return Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").load();
   }
 
   private Flyway flyway(String schema) {

@@ -146,7 +146,7 @@ Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặ
 
 ## Database V34
 
-Schema hiện hành của mã nguồn có **29 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê các bảng và cách đối chiếu migration.
+Schema hiện hành của mã nguồn có **31 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê các bảng và cách đối chiếu migration.
 
 V30 chuẩn hóa `algorithms.topic_id` theo sáu chủ đề trên bản đồ Unity. `curriculum.json` cung cấp cùng danh mục cho database mới. V31 xóa `classrooms.topic_id` và `classrooms.topic_ids`. Instructor chọn chủ đề và các bài cần giao khi tạo bộ thử thách. Danh sách bài được lưu trong `assignment_lessons` và trả qua `lessonIds`.
 

@@ -176,16 +176,17 @@ class LearnerIntegrationTest {
     var classroom=postJson("/api/instructor/classes",teacher,Map.of("name","Connected Classroom","description","","topicId","sorting","level","basic"));
     String cid=classroom.path("id").asText();
     assertEquals(8,classroom.path("inviteCode").asText().length());
-    var student=learner("classroom-student@example.test");
-    var outsider=learner("classroom-outsider@example.test");
+    String studentEmail = "classroom-student@example.test";
+    String outsiderEmail = "classroom-outsider@example.test";
+    var student=learner(studentEmail);
+    var outsider=learner(outsiderEmail);
     mvc.perform(get("/api/learner/classes")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes").session(teacher)).andExpect(status().isUnauthorized());
     postJson("/api/learner/classes/join",student,Map.of("code",classroom.path("inviteCode").asText()));
     assertEquals(cid,getJson("/api/learner/classes",student).get(0).path("id").asText());
     assertTrue(getJson("/api/learner/classes",outsider).isEmpty());
     // Game profile fields are initialized lazily on first game API access (not at login).
-    assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM app_users WHERE game_id IS NOT NULL AND email IN (?, ?)",
-        Integer.class, "classroom-student@example.test", "classroom-outsider@example.test"));
+    assertNoGameProfiles(studentEmail, outsiderEmail);
     mvc.perform(get("/api/learner/classes").header("Authorization","Bearer expired")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",outsider)).andExpect(status().isNotFound());
     var q=Map.of("id","q1","prompt","Pick A","options",List.of(Map.of("id","a","text","A"),Map.of("id","b","text","B")),"correctOptionId","a","explanation","A is correct","points",3);
@@ -204,9 +205,16 @@ class LearnerIntegrationTest {
     mvc.perform(get("/api/learner/assignments/"+qid).header("Authorization",student)).andExpect(status().isNotFound());
     postJson("/api/learner/classes/join",student,Map.of("code",classroom.path("inviteCode").asText()));
     assertEquals(1,getJson("/api/learner/assignments/"+qid+"/attempts",student).size());
+    assertNoGameProfiles(studentEmail, outsiderEmail);
     assertEquals(0, fixtures.scalar("""
-        SELECT COUNT(*) FROM completion_records result JOIN app_users learner ON learner.id = result.user_id
-        WHERE learner.email IN (?, ?) AND result.award_recorded
-        """, Integer.class, "classroom-student@example.test", "classroom-outsider@example.test"));
+        SELECT COUNT(*) FROM completion_records completion
+        JOIN app_users account ON account.id = completion.user_id
+        WHERE account.email IN (?, ?) AND completion.award_recorded
+        """, Integer.class, studentEmail, outsiderEmail));
+  }
+
+  private void assertNoGameProfiles(String studentEmail, String outsiderEmail) {
+    assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM app_users WHERE email IN (?, ?) AND game_id IS NOT NULL",
+        Integer.class, studentEmail, outsiderEmail));
   }
 }

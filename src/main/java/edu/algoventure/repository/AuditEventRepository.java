@@ -1,5 +1,7 @@
 package edu.algoventure.repository;
 
+import edu.algoventure.enums.AuditOutcome;
+import edu.algoventure.enums.UserRole;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -14,7 +16,9 @@ public interface AuditEventRepository extends JpaRepository<AuditEvent, String> 
             select event.id as id, event.action as action, event.createdAt as createdAt,
               event.actorId as actorId, account.name as actor, account.email as actorEmail,
               event.targetAccountId as targetAccountId, target.name as targetAccountName,
-              target.email as targetAccountEmail, event.changedFields as changedFields
+              target.email as targetAccountEmail, event.changedFields as changedFields,
+              event.previousRole as previousRole, event.requestedRole as requestedRole,
+              event.source as source, event.outcome as outcome
             from AuditEvent event
             left join Account account on account.id = event.actorId
             left join Account target on target.id = event.targetAccountId
@@ -42,5 +46,9 @@ public interface AuditEventRepository extends JpaRepository<AuditEvent, String> 
         String getTargetAccountEmail();
 
         String getChangedFields();
+        UserRole getPreviousRole();
+        UserRole getRequestedRole();
+        String getSource();
+        AuditOutcome getOutcome();
     }
 }

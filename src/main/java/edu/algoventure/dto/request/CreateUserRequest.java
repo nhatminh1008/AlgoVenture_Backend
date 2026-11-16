@@ -5,8 +5,9 @@ import edu.algoventure.enums.UserStatus;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.security.PasswordPolicy;
 
-import jakarta.validation.constraints.Email;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -29,11 +30,17 @@ public class CreateUserRequest {
     private String name;
     @NotNull
     private UserRole role;
-    @NotNull
     private UserStatus status;
     @NotBlank
     @Size(min = PasswordPolicy.ACCOUNT_PASSWORD_MIN, max = PasswordPolicy.BCRYPT_MAX_BYTES)
     private String password;
     @Valid
     private AccountProfileFields profile;
+
+    @NotNull
+    @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+            description = "Required for Admin creation. New Instructor and Learner accounts are always Active.")
+    public UserStatus getStatus() {
+        return role == UserRole.INSTRUCTOR || role == UserRole.LEARNER ? UserStatus.ACTIVE : status;
+    }
 }

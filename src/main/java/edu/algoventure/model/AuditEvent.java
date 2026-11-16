@@ -1,6 +1,10 @@
 package edu.algoventure.model;
 
+import edu.algoventure.enums.AuditOutcome;
+import edu.algoventure.enums.UserRole;
 import jakarta.persistence.Column;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
@@ -31,6 +35,19 @@ public class AuditEvent {
     @Column(name = "changed_fields", length = 255)
     private String changedFields;
 
+    @Column(name = "previous_role")
+    private UserRole previousRole;
+
+    @Column(name = "requested_role")
+    private UserRole requestedRole;
+
+    @Column(length = 32)
+    private String source;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 16)
+    private AuditOutcome outcome;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -47,6 +64,17 @@ public class AuditEvent {
         this.action = action;
         this.targetAccountId = targetAccountId;
         this.changedFields = changedFields;
+    }
+
+    public static AuditEvent roleChange(String id, String actorId, String targetId, UserRole previousRole,
+                                       UserRole requestedRole, AuditOutcome outcome) {
+        var event = new AuditEvent(id, actorId, "user.role_change", targetId,
+                outcome == AuditOutcome.SUCCESS ? "role" : null);
+        event.previousRole = previousRole;
+        event.requestedRole = requestedRole;
+        event.source = "PORTAL_API";
+        event.outcome = outcome;
+        return event;
     }
 
     @PrePersist

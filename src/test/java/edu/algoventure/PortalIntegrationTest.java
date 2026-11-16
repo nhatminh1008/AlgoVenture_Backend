@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -29,6 +30,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -42,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.hamcrest.Matchers;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 
 @Import(PersistenceFixture.class)
 @SpringBootTest
@@ -69,6 +72,8 @@ class PortalIntegrationTest {
         .andExpect(jsonPath("$.paths['/api/auth/logout'].post").exists())
         .andExpect(jsonPath("$.paths['/api/auth/csrf'].get.parameters").doesNotExist())
         .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.email").exists())
+        .andExpect(jsonPath("$.components.schemas.CreateUserRequest.required")
+            .value(Matchers.not(Matchers.hasItem("status"))))
         .andExpect(jsonPath("$.components.schemas.GameStateResponse.properties.lessonProgress").exists())
         .andExpect(jsonPath("$.components.schemas.GameTokenResponse.properties.userId.type").value("string"))
         .andExpect(jsonPath("$.paths['/api/game/me/learning-attempts/{attemptId}'].put.requestBody.content['application/json'].schema.oneOf.length()").value(2))
@@ -334,6 +339,214 @@ class PortalIntegrationTest {
     return body(mvc.perform(post("/api/admin/users").session(admin).with(csrf())
             .contentType("application/json").content(json.writeValueAsString(request)))
         .andExpect(status().isCreated()).andReturn()).path("id").asText();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"instructor, false", "instructor, true", "learner, false", "learner, true"})
+  void createsInstructorAndLearnerAsActiveRegardlessOfRequestedStatus(String role, boolean sendsSuspended) throws Exception {
+    var admin = login("admin");
+    var request = new LinkedHashMap<>(Map.of(
+        "email", "create-" + role + "-" + sendsSuspended + "@example.test",
+        "name", "New account", "role", role, "password", "ApiTest@12345"));
+    if (sendsSuspended) request.put("status", "Suspended");
+
+    var created = body(mvc.perform(post("/api/admin/users").session(admin).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(request)))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.role").value(role))
+        .andExpect(jsonPath("$.status").value("Active"))
+        .andReturn());
+
+    Integer persistedStatus = fixtures.scalar("SELECT status FROM app_users WHERE id = ?", Integer.class,
+        created.path("id").asText());
+    assertEquals(UserStatus.ACTIVE.code(), persistedStatus);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"instructor", "learner"})
+  void creatingAnotherAccountPreservesExistingSuspendedAccount(String role) throws Exception {
+    var admin = login("admin");
+    String previousId = createActiveUser(admin, "existing-suspended-" + role + "@example.test", role);
+    mvc.perform(put("/api/admin/users/{id}/lock", previousId).session(admin).with(csrf()))
+        .andExpect(status().isNoContent());
+    long authVersion = users.byId(previousId).getAuthVersion();
+    var request = Map.of("email", "new-active-" + role + "@example.test", "name", "New account",
+        "role", role, "password", "ApiTest@12345");
+
+    mvc.perform(post("/api/admin/users").session(admin).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(request)))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.status").value("Active"));
+
+    assertEquals("Suspended", users.byId(previousId).status());
+    assertEquals(authVersion, users.byId(previousId).getAuthVersion());
+  }
+
+  @Test
+  void creatingAdminStillRequiresAndHonorsTheSelectedStatus() throws Exception {
+    var admin = login("admin");
+    var request = new LinkedHashMap<>(Map.of("email", "new-admin-status@example.test",
+        "name", "New Admin", "role", "admin", "password", "ApiTest@12345"));
+
+    mvc.perform(post("/api/admin/users").session(admin).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(request)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.status").isString());
+
+    request.put("status", "Suspended");
+    mvc.perform(post("/api/admin/users").session(admin).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(request)))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.status").value("Suspended"));
+  }
+
+  @Test
+  void adminCanChangeRoleBetweenLearnerAndInstructorAndInvalidateOldTokens() throws Exception {
+    var admin = login("admin");
+    String email = "role-change@example.test";
+    String id = createActiveUser(admin, email, "learner");
+    String credentials = json.writeValueAsString(Map.of("email", email, "password", "ApiTest@12345"));
+    String learnerToken = gameLoginToken(credentials);
+
+    changeRole(admin, id, "instructor").andExpect(status().isOk())
+        .andExpect(jsonPath("$.role").value("instructor"));
+    mvc.perform(get("/api/game/me/state").header("Authorization", learnerToken))
+        .andExpect(status().isUnauthorized());
+    String instructorToken = gameLoginToken(credentials);
+    mvc.perform(get("/api/learner/classes").header("Authorization", instructorToken))
+        .andExpect(status().isForbidden());
+
+    changeRole(admin, id, "learner").andExpect(status().isOk())
+        .andExpect(jsonPath("$.role").value("learner"));
+    mvc.perform(get("/api/game/me/state").header("Authorization", instructorToken))
+        .andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/learner/classes").header("Authorization", gameLoginToken(credentials)))
+        .andExpect(status().isOk());
+    assertEquals("learner", users.byId(id).role());
+    assertEquals(2, roleAuditCount(id));
+    assertRoleAudit(admin, id, "learner", "instructor", "SUCCESS");
+    assertRoleAudit(admin, id, "instructor", "learner", "SUCCESS");
+  }
+
+  @Test
+  void adminCannotChangeOwnRole() throws Exception {
+    var admin = login("admin");
+    String id = users.byEmail("admin@algoventure.edu").id();
+
+    changeRole(admin, id, "instructor").andExpect(status().isBadRequest());
+
+    assertEquals("admin", users.byId(id).role());
+    assertEquals(1, roleAuditCount(id));
+    assertRoleAudit(admin, id, "admin", "instructor", "REJECTED");
+  }
+
+  @Test
+  void adminCannotChangeRoleOfAnotherAdmin() throws Exception {
+    var admin = login("admin");
+    String id = createActiveUser(admin, "other-admin-role@example.test", "admin");
+
+    changeRole(admin, id, "learner").andExpect(status().isBadRequest());
+
+    assertEquals("admin", users.byId(id).role());
+    assertEquals(1, roleAuditCount(id));
+    assertRoleAudit(admin, id, "admin", "learner", "REJECTED");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"learner", "instructor"})
+  void adminCannotPromoteAnotherAccountToAdmin(String currentRole) throws Exception {
+    var admin = login("admin");
+    String id = createActiveUser(admin, "role-promotion-" + currentRole + "@example.test", currentRole);
+    long authVersion = users.byId(id).getAuthVersion();
+
+    changeRole(admin, id, "admin").andExpect(status().isBadRequest());
+
+    var account = users.byId(id);
+    assertEquals(currentRole, account.role());
+    assertEquals(authVersion, account.getAuthVersion());
+    assertEquals(1, roleAuditCount(id));
+    assertRoleAudit(admin, id, currentRole, "admin", "REJECTED");
+  }
+
+  @Test
+  void adminCannotSetAnUnknownRole() throws Exception {
+    var admin = login("admin");
+    String id = createActiveUser(admin, "unknown-role@example.test", "learner");
+
+    changeRole(admin, id, "unknown").andExpect(status().isBadRequest());
+
+    assertEquals("learner", users.byId(id).role());
+    assertEquals(0, roleAuditCount(id));
+  }
+
+  @Test
+  void nonAdminsCannotChangeRoles() throws Exception {
+    var admin = login("admin");
+    String email = "role-unauthorized@example.test";
+    String id = createActiveUser(admin, email, "learner");
+    var learner = learnerPortalSession(json.writeValueAsString(Map.of("email", email, "password", "ApiTest@12345")));
+    var instructor = login("instructor");
+
+    changeRole(learner, id, "instructor").andExpect(status().isForbidden());
+    changeRole(instructor, id, "instructor").andExpect(status().isForbidden());
+
+    assertEquals("learner", users.byId(id).role());
+    assertEquals(0, roleAuditCount(id));
+  }
+
+  @Test
+  void auditResponsePreservesLegacyRoleChangeFields() throws Exception {
+    var admin = login("admin");
+    String actorId = users.byEmail("admin@algoventure.edu").id();
+    String targetId = createActiveUser(admin, "legacy-role-log@example.test", "learner");
+    String logId = UUID.randomUUID().toString();
+    fixtures.update("""
+        INSERT INTO audit_events(id, actor_id, action, target_account_id, changed_fields, created_at)
+        VALUES (?, ?, 'user.role_change', ?, 'role', CURRENT_TIMESTAMP)
+        """, logId, actorId, targetId);
+
+    var logs = body(mvc.perform(get("/api/admin/analytics").session(admin))
+        .andExpect(status().isOk()).andReturn()).path("logs");
+    var legacy = StreamSupport.stream(logs.spliterator(), false)
+        .filter(event -> logId.equals(event.path("id").asText())).findFirst().orElseThrow();
+
+    assertEquals(actorId, legacy.path("actorId").asText());
+    assertEquals(targetId, legacy.path("targetAccountId").asText());
+    assertEquals(json.valueToTree(List.of("role")), legacy.path("changedFields"));
+    assertFalse(legacy.has("previousRole"));
+    assertFalse(legacy.has("requestedRole"));
+    assertFalse(legacy.has("source"));
+    assertFalse(legacy.has("outcome"));
+  }
+
+  private void assertRoleAudit(MockHttpSession admin, String target, String previous, String requested, String outcome)
+      throws Exception {
+    var logs = body(mvc.perform(get("/api/admin/analytics").session(admin))
+        .andExpect(status().isOk()).andReturn()).path("logs");
+    var event = StreamSupport.stream(logs.spliterator(), false)
+        .filter(row -> "user.role_change".equals(row.path("action").asText())
+            && target.equals(row.path("targetAccountId").asText())
+            && requested.equals(row.path("requestedRole").asText()))
+        .findFirst().orElseThrow();
+
+    assertEquals(users.byEmail("admin@algoventure.edu").id(), event.path("actorId").asText());
+    assertEquals(previous, event.path("previousRole").asText());
+    assertEquals("PORTAL_API", event.path("source").asText());
+    assertEquals(outcome, event.path("outcome").asText());
+    assertDoesNotThrow(() -> Instant.parse(event.path("createdAt").asText()));
+    assertEquals(json.valueToTree("SUCCESS".equals(outcome) ? List.of("role") : List.of()),
+        event.path("changedFields"));
+  }
+
+  private ResultActions changeRole(MockHttpSession session, String id, String role)
+      throws Exception {
+    return mvc.perform(put("/api/admin/users/{id}/role", id).session(session).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(Map.of("role", role))));
+  }
+
+  private int roleAuditCount(String id) {
+    return fixtures.scalar("SELECT count(*) FROM audit_events WHERE action = 'user.role_change' AND target_account_id = ?",
+        Integer.class, id);
   }
 
   @Test

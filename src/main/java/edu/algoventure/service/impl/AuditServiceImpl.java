@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.enums.AuditOutcome;
+import edu.algoventure.enums.UserRole;
 import edu.algoventure.model.AuditEvent;
 import edu.algoventure.repository.AuditEventRepository;
 import edu.algoventure.service.AuditService;
@@ -25,5 +27,11 @@ public class AuditServiceImpl implements AuditService {
     public void logAccountChange(String actorId, String action, String targetId, List<String> changedFields) {
         auditEvents.save(new AuditEvent(UUID.randomUUID().toString(), actorId, action, targetId,
                 changedFields.isEmpty() ? null : String.join(",", changedFields)));
+    }
+
+    public void logRoleChange(String actorId, String targetId, UserRole previousRole, UserRole requestedRole,
+                              AuditOutcome outcome) {
+        auditEvents.save(AuditEvent.roleChange(UUID.randomUUID().toString(), actorId, targetId, previousRole,
+                requestedRole, outcome));
     }
 }
