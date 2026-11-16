@@ -42,6 +42,7 @@ import edu.algoventure.service.SortChallengeService;
 import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
+import edu.algoventure.service.MatrixChallengeService;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -77,6 +78,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final LinkedRouteChallengeService linkedRoutes;
   private final TreeTraversalChallengeService treeTraversals;
   private final TreeWorkChallengeService treeWork;
+  private final MatrixChallengeService matrixChallenges;
 
   @Override
   public void complete(String userId, CompleteLessonRequest request) {
@@ -97,10 +99,13 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (CollectionTrace.supports(lessonId)) collectionChallenges.verify(userId, request, submittedAt);
     if (GraphTrace.supports(lessonId)) graphChallenges.verify(userId, request);
     if (SortTrace.supports(lessonId)) sortChallenges.verify(userId, request, submittedAt);
-    if (MatrixTrace.supports(lessonId)) verifyMatrixCompletion(userId, attemptId, lessonId, stage, assignmentId);
     if (linkedRoutes.supports(lessonId)) linkedRoutes.verify(userId, request);
     if (treeTraversals.supports(lessonId)) treeTraversals.verify(userId, request);
     if (TreeWorkTrace.supports(lessonId)) treeWork.verify(userId, request);
+    if (MatrixTrace.supports(lessonId)) {
+      matrixChallenges.verify(userId, request);
+      verifyMatrixCompletion(userId, attemptId, lessonId, stage, assignmentId);
+    }
     Instant completedAt = assignment == null
         ? completeMapLesson(userId, lessonId, attemptId, stage)
         : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
@@ -117,7 +122,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (stage != 1 || metadata.path("stage").asInt() != stage || !source.equals(metadata.path("source").asText())
         || !Objects.equals(assignmentId, metadata.path("assignmentId").asText(null))
         || !"gameplay-v1".equals(metadata.path("engineVersion").asText()) || !"play".equals(metadata.path("mode").asText())
-        || metadata.hasNonNull("activity")) {
+        || !attemptId.equals(metadata.path("serverChallengeId").asText()) || metadata.hasNonNull("activity")) {
       throw ApplicationException.validationFailed("Nhật ký Matrix không khớp lượt hoàn thành.");
     }
     var terminalId = new LearningInteractionId(userId, attemptId, attempt.getEventCount());

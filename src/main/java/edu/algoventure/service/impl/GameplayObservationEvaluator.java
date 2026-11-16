@@ -48,6 +48,7 @@ public class GameplayObservationEvaluator {
         private String unavailable;
         private boolean paused;
         private boolean reportedContextSet;
+        private final JsonNode matrixBoards;
         private int matrixStage;
         private boolean matrixCourseValid;
         private final List<GameplayActionRequest> accepted = new ArrayList<>();
@@ -58,7 +59,8 @@ public class GameplayObservationEvaluator {
             this.lesson = lesson;
             this.stage = stage;
             this.serverInput = serverInput;
-            setInput(input);
+            matrixBoards = serverInput && MatrixTrace.supports(lesson) && input != null ? input.path("boards") : null;
+            setInput(matrixBoards == null ? input : matrixBoards.path(0));
         }
 
         private void setInput(JsonNode snapshot) {
@@ -105,7 +107,7 @@ public class GameplayObservationEvaluator {
             result.put("firstResponse", false);
             if (!"action".equals(event.getKind())) {
                 if (MatrixTrace.supports(lesson)) checkMatrixStage(event);
-                if (serverInput && Set.of("started", "stage").contains(event.getKind()))
+                if (serverInput && matrixBoards == null && Set.of("started", "stage").contains(event.getKind()))
                     checkReportedInput(event.getInputSnapshot());
                 if (!serverInput && Set.of("started", "stage").contains(event.getKind()) && event.getInputSnapshot() != null) {
                     JsonNode previous = input;
@@ -197,7 +199,8 @@ public class GameplayObservationEvaluator {
         private void checkMatrixStage(GameplayEventRequest event) {
             if ("started".equals(event.getKind())) {
                 matrixStage = 1;
-                matrixCourseValid = stage == 1 && !serverInput && event.getSequence() == 1
+                matrixCourseValid = stage == 1 && event.getSequence() == 1 && unavailable == null
+                        && (matrixBoards == null || matrixBoards.isArray() && matrixBoards.size() == 3)
                         && MatrixTrace.matchesCourseStage(lesson, input, matrixStage)
                         && (event.getInputSnapshot() == null || Objects.equals(input,
                                 normalizedInput(lesson, stage, event.getInputSnapshot())));
@@ -205,6 +208,12 @@ public class GameplayObservationEvaluator {
                 matrixCourseValid = matrixCourseValid && completionVerified()
                         && MatrixTrace.matchesCourseStage(lesson, event.getInputSnapshot(), matrixStage + 1);
                 matrixStage++;
+                if (matrixBoards != null) {
+                    accepted.clear();
+                    setInput(matrixBoards.path(matrixStage - 1));
+                    checkReportedInput(event.getInputSnapshot());
+                    matrixCourseValid = matrixCourseValid && unavailable == null;
+                }
             }
         }
 
@@ -409,7 +418,7 @@ public class GameplayObservationEvaluator {
             normalized.put("roundIndex", offset);
             normalized.set("rounds", json.valueToTree(rounds));
         } else if (lesson.startsWith("matrix")) {
-            for (String name : List.of("rows", "columns", "phase", "targets", "holes", "walls"))
+            for (String name : List.of("rows", "columns", "phase", "targets", "holes", "walls", "values"))
                 if (value.has(name)) normalized.set(name, value.get(name));
             if (value.has("stage")) {
                 JsonNode round = value.path("stage");

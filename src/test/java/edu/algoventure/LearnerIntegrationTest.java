@@ -1,4 +1,6 @@
 package edu.algoventure;
+import edu.algoventure.dto.request.CompleteLessonRequest;
+import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.service.*;
 import edu.algoventure.repository.*;
 import edu.algoventure.model.*;
@@ -12,6 +14,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.StreamSupport;
@@ -170,9 +173,9 @@ class LearnerIntegrationTest {
     var completion = Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", "matrix-transpose", "stage", 1, "assignmentId", assignmentId);
     mvc.perform(post("/api/game/me/completions").header("Authorization", excluded)
         .contentType("application/json").content(json.writeValueAsString(completion))).andExpect(status().isNotFound());
-    uploadMatrix(selected, (UUID) completion.get("clientAttemptId"), "matrix-transpose", assignmentId,
-        matrixLog("matrix-transpose"));
-    var mapState = postJson("/api/game/me/completions", selected, completion);
+    var issued = issuedMatrix(selected, "matrix-transpose", assignmentId);
+    uploadMatrix(selected, issued);
+    var mapState = postJson("/api/game/me/completions", selected, issued.completion());
     assertFalse(mapState.path("completed").has("matrix-transpose"));
     assertTrue(mapState.path("profile").path("history").isEmpty());
     assertEquals(0, fixtures.scalar("SELECT count(*) FROM learner_activity_days WHERE user_id=?", Integer.class, selectedUserId));
@@ -220,45 +223,65 @@ class LearnerIntegrationTest {
     assertEquals(json.valueToTree(ids.subList(0, 4)), rule.path("prerequisites"));
 
     completion(student, first).andExpect(status().isBadRequest());
-    var outOfOrder = matrixLog("matrix");
-    Collections.swap(outOfOrder, 1, 2);
-    matrixUpload(student, UUID.randomUUID(), "matrix", assignmentId, outOfOrder).andExpect(status().isBadRequest());
-    var invalid = matrixLog("matrix");
-    invalid.get(1).put("index", 1);
-    invalid.get(1).put("clientOutcome", "accepted");
-    UUID invalidId = UUID.randomUUID();
-    uploadMatrix(student, invalidId, "matrix", assignmentId, invalid);
-    completion(student, Map.of("clientAttemptId", invalidId, "lessonId", "matrix",
-        "stage", 1, "assignmentId", assignmentId)).andExpect(status().isBadRequest());
-    var skipped = matrixLog("matrix");
-    skipped.subList(1, 4).clear();
-    for (int index = 0; index < skipped.size(); index++) skipped.get(index).put("sequence", index + 1);
-    UUID skippedId = UUID.randomUUID();
-    uploadMatrix(student, skippedId, "matrix", assignmentId, skipped);
-    completion(student, Map.of("clientAttemptId", skippedId, "lessonId", "matrix",
-        "stage", 1, "assignmentId", assignmentId)).andExpect(status().isBadRequest());
-    assertTrue(getJson(detailPath, student).path("completedLessonIds").isEmpty());
+    mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", outsider)
+        .param("lessonId", "matrix").param("assignmentId", assignmentId)).andExpect(status().isNotFound());
 
-    var valid = matrixLog("matrix");
-    uploadMatrix(student, firstId, "matrix", assignmentId, valid);
-    completion(student, Map.of("clientAttemptId", firstId, "lessonId", "matrix-transpose",
-        "stage", 1, "assignmentId", assignmentId)).andExpect(status().isBadRequest());
-    completion(student, Map.of("clientAttemptId", firstId, "lessonId", "matrix",
-        "stage", 2, "assignmentId", assignmentId)).andExpect(status().isBadRequest());
-    completion(student, Map.of("clientAttemptId", firstId, "lessonId", "matrix",
-        "stage", 1)).andExpect(status().isBadRequest());
-    completion(outsider, Map.of("clientAttemptId", firstId, "lessonId", "matrix",
-        "stage", 1)).andExpect(status().isBadRequest());
-    valid.get(1).put("index", 4);
-    matrixUpload(student, firstId, "matrix", assignmentId, valid).andExpect(status().isConflict());
-    postJson(completePath, student, first);
-    postJson(completePath, student, first);
-    assertEquals(1, getJson(detailPath, student).path("completedLessonIds").size());
-    for (String id : ids.subList(1, ids.size())) {
-      UUID attempt = UUID.randomUUID();
-      uploadMatrix(student, attempt, id, assignmentId, matrixLog(id));
-      postJson(completePath, student, Map.of("clientAttemptId", attempt, "lessonId", id,
-          "stage", 1, "assignmentId", assignmentId));
+    var invalid = issuedMatrix(student, "matrix", assignmentId);
+    var invalidId = invalid.completion().getClientAttemptId();
+    Collections.swap(invalid.events(), 1, 2);
+    matrixUpload(student, invalidId, invalid).andExpect(status().isBadRequest());
+    Collections.swap(invalid.events(), 1, 2);
+    matrixUpload(student, UUID.randomUUID(), invalid).andExpect(status().isBadRequest());
+    invalid.events().get(1).put("index", 126);
+    uploadMatrix(student, invalid);
+    completion(student, invalid.completion()).andExpect(status().isBadRequest());
+
+    var changedBoard = issuedMatrix(student, "matrix", assignmentId);
+    var changedStage = changedBoard.events().stream().filter(event -> "stage".equals(event.get("kind"))).findFirst().orElseThrow();
+    var snapshot = ((JsonNode) changedStage.get("inputSnapshot")).deepCopy();
+    ((ArrayNode) snapshot.path("values"))
+        .set(0, json.getNodeFactory().numberNode(999));
+    changedStage.put("inputSnapshot", snapshot);
+    uploadMatrix(student, changedBoard);
+    completion(student, changedBoard.completion()).andExpect(status().isBadRequest());
+
+    var skipped = issuedMatrix(student, "matrix", assignmentId);
+    int stageTwo = 1;
+    while (!"stage".equals(skipped.events().get(stageTwo).get("kind"))) stageTwo++;
+    skipped.events().subList(1, stageTwo).clear();
+    for (int index = 0; index < skipped.events().size(); index++) skipped.events().get(index).put("sequence", index + 1);
+    uploadMatrix(student, skipped);
+    completion(student, skipped.completion()).andExpect(status().isBadRequest());
+
+    for (int index = 0; index < ids.size(); index++) {
+      var issued = issuedMatrix(student, ids.get(index), assignmentId);
+      var submission = issued.completion();
+      var actions = submission.getActions();
+      completion(student, submission).andExpect(status().isBadRequest()); // Full proof without its log.
+      uploadMatrix(student, issued);
+      var mismatch = new CompleteLessonRequest(submission.getClientAttemptId(), ids.get((index + 1) % ids.size()),
+          1, assignmentId, actions);
+      completion(student, mismatch).andExpect(status().isBadRequest());
+      mismatch = new CompleteLessonRequest(submission.getClientAttemptId(), submission.getLessonId(),
+          2, assignmentId, actions);
+      completion(student, mismatch).andExpect(status().isBadRequest());
+      mismatch = new CompleteLessonRequest(submission.getClientAttemptId(), submission.getLessonId(), 1, null, actions);
+      completion(student, mismatch).andExpect(status().isBadRequest());
+      completion(outsider, mismatch).andExpect(status().isBadRequest());
+
+      int thirdRound = actions.indexOf(new GameplayActionRequest("round", 2));
+      submission.setActions(actions.subList(0, thirdRound));
+      completion(student, submission).andExpect(status().isBadRequest()); // Complete log, incomplete proof.
+      assertEquals(index, getJson(detailPath, student).path("completedLessonIds").size());
+      assertEquals(0, fixtures.scalar("SELECT count(*) FROM accepted_attempts WHERE client_attempt_id=?",
+          Integer.class, submission.getClientAttemptId().toString()));
+      issued.events().get(1).put("index", 126);
+      matrixUpload(student, submission.getClientAttemptId(), issued).andExpect(status().isConflict());
+
+      submission.setActions(actions);
+      postJson(completePath, student, submission);
+      postJson(completePath, student, submission);
+      assertEquals(index + 1, getJson(detailPath, student).path("completedLessonIds").size());
     }
     assertEquals(5, fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE assignment_id=?", Integer.class, assignmentId));
 
@@ -364,77 +387,103 @@ class LearnerIntegrationTest {
         .contentType("application/json").content(json.writeValueAsString(body)));
   }
 
-  private void uploadMatrix(String token, UUID id, String lesson, String assignment,
-                            List<Map<String, Object>> events) throws Exception {
-    matrixUpload(token, id, lesson, assignment, events).andExpect(status().isOk());
+  private record MatrixRun(CompleteLessonRequest completion, List<Map<String, Object>> events) {}
+
+  private void uploadMatrix(String token, MatrixRun run) throws Exception {
+    matrixUpload(token, run.completion().getClientAttemptId(), run).andExpect(status().isOk());
   }
 
-  private ResultActions matrixUpload(String token, UUID id, String lesson, String assignment,
-                                     List<Map<String, Object>> events) throws Exception {
+  private ResultActions matrixUpload(String token, UUID logId, MatrixRun run) throws Exception {
+    var submission = run.completion();
+    var events = run.events();
     var payload = Map.ofEntries(Map.entry("schemaVersion", 1), Map.entry("engineVersion", "gameplay-v1"),
-        Map.entry("lessonId", lesson), Map.entry("mode", "play"), Map.entry("source", "classroom"),
-        Map.entry("assignmentId", assignment), Map.entry("difficulty", "easy"), Map.entry("stage", 1),
+        Map.entry("lessonId", submission.getLessonId()), Map.entry("mode", "play"), Map.entry("source", "classroom"),
+        Map.entry("assignmentId", submission.getAssignmentId()), Map.entry("difficulty", "easy"), Map.entry("stage", 1),
+        Map.entry("serverChallengeId", submission.getClientAttemptId()),
         Map.entry("startedAt", events.getFirst().get("occurredAt")), Map.entry("inputSnapshot", events.getFirst().get("inputSnapshot")),
         Map.entry("events", events));
-    return mvc.perform(put("/api/game/me/learning-attempts/" + id).header("Authorization", token)
+    return mvc.perform(put("/api/game/me/learning-attempts/" + logId).header("Authorization", token)
         .param("format", "gameplay-v1").contentType("application/json").content(json.writeValueAsString(payload)));
   }
 
-  private List<Map<String, Object>> matrixLog(String lesson) {
+  private MatrixRun issuedMatrix(String token, String lesson, String assignment) throws Exception {
+    var response = mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("assignmentId", assignment))
+        .andExpect(status().isCreated()).andReturn().getResponse();
+    var challenge = json.readTree(response.getContentAsString());
+    var boards = challenge.path("boards");
+    assertEquals(3, boards.size());
+    var actions = new ArrayList<GameplayActionRequest>();
     var events = new ArrayList<Map<String, Object>>();
-    var bfs = List.of(List.of(0,1,4,2,8,3,6,9,10,11), List.of(0,1,4,2,8,3,9,12,10,11,14,15),
-        List.of(0,1,4,2,8,3,6,12,10,13,11,14,15));
-    var dfs = List.of(List.of(0,1,2,3,6,10,11), List.of(0,1,2,3,4,8,9,10,11,15), List.of(0,1,2,3,6,10,11,15));
-    var walls = List.of(Set.of(5,7), Set.of(5,6,7,13), Set.of(5,7,9));
-    var spiral = List.of(List.of(0,1,2,5,4,3), List.of(0,1,2,5,8,7,6,3,4),
-        List.of(0,1,2,3,7,11,10,9,8,4,5,6));
-    for (int stage = 1; stage <= 3; stage++) {
-      var snapshot = new HashMap<String, Object>(Map.of("stage", stage, "phase", "traverse"));
-      List<Integer> selects = List.of(), placements = List.of();
-      int rows = stage == 1 ? 2 : 3, columns = stage == 3 ? 4 : 3;
-      switch (lesson) {
-        case "matrix" -> {
-          rows = stage == 3 ? 3 : 2;
-          columns = 3;
-          if (stage == 1) {
-            snapshot.put("phase", "locate");
-            snapshot.put("targets", List.of(2,4,0));
-            selects = List.of(2,4,0);
-          } else if (stage == 2) {
-            snapshot.put("phase", "place");
-            placements = List.of(1,3,5);
-          } else selects = List.of(0,1,2,3,4,5,6,7,8);
+    for (int round = 0; round < boards.size(); round++) {
+      actions.add(new GameplayActionRequest("round", round));
+      var board = boards.get(round);
+      assertEquals(round + 1, board.path("stage").asInt());
+      events.add(matrixEvent(events.size() + 1, round == 0 ? "started" : "stage", Map.of("inputSnapshot", board)));
+      int first = actions.size();
+      int rows = board.path("rows").asInt(), columns = board.path("columns").asInt();
+      switch (board.path("phase").asText()) {
+        case "locate" -> board.path("targets").forEach(cell ->
+            actions.add(new GameplayActionRequest("select", cell.asInt())));
+        case "place" -> {
+          var holes = board.path("holes");
+          for (int card = 0; card < holes.size(); card++)
+            actions.add(new GameplayActionRequest("place", card, holes.get(card).asInt()));
         }
-        case "matrix-transpose" -> {
-          rows = stage == 3 ? 4 : 3;
-          columns = stage == 1 ? 2 : 3;
-          snapshot.put("phase", "place");
-          var transpose = new ArrayList<Integer>();
-          for (int card = 0; card < rows * columns; card++) transpose.add(card % rows * columns + card / rows);
-          placements = transpose;
-        }
-        case "matrix-spiral" -> selects = spiral.get(stage - 1);
-        case "matrix-bfs", "matrix-dfs" -> {
-          rows = stage == 1 ? 3 : 4;
-          columns = 4;
-          var blocked = walls.get(stage - 1);
-          snapshot.put("walls", java.util.stream.IntStream.range(0, rows * columns).mapToObj(blocked::contains).toList());
-          selects = ("matrix-bfs".equals(lesson) ? bfs : dfs).get(stage - 1);
-        }
-        default -> throw new IllegalArgumentException(lesson);
+        case "traverse" -> traverseMatrix(lesson, board, rows, columns).forEach(cell ->
+            actions.add(new GameplayActionRequest("select", cell)));
+        default -> fail("Unexpected Matrix phase");
       }
-      snapshot.put("rows", rows);
-      snapshot.put("columns", columns);
-      if (!placements.isEmpty()) snapshot.put("holes", placements);
-      events.add(matrixEvent(events.size() + 1, stage == 1 ? "started" : "stage", Map.of("inputSnapshot", snapshot)));
-      for (int cell : selects)
-        events.add(matrixEvent(events.size() + 1, "action", Map.of("action", "select", "index", cell, "clientOutcome", "rejected")));
-      for (int card = 0; card < placements.size(); card++)
-        events.add(matrixEvent(events.size() + 1, "action",
-            Map.of("action", "place", "index", card, "target", placements.get(card), "clientOutcome", "accepted")));
+      for (var action : actions.subList(first, actions.size())) {
+        var fields = new HashMap<String, Object>(Map.of("action", action.action(), "index", action.index(),
+            "clientOutcome", "accepted"));
+        if (action.target() != null) fields.put("target", action.target());
+        events.add(matrixEvent(events.size() + 1, "action", fields));
+      }
     }
     events.add(matrixEvent(events.size() + 1, "completed", Map.of()));
-    return events;
+    var completion = new CompleteLessonRequest(UUID.fromString(challenge.path("clientAttemptId").asText()), lesson, 1, assignment, actions);
+    return new MatrixRun(completion, events);
+  }
+
+  private static List<Integer> traverseMatrix(String lesson, JsonNode board, int rows, int columns) {
+    var order = new ArrayList<Integer>();
+    if ("matrix-bfs".equals(lesson) || "matrix-dfs".equals(lesson)) {
+      var walls = board.path("walls");
+      var frontier = new ArrayDeque<Integer>();
+      var visited = new HashSet<Integer>();
+      frontier.add(0);
+      boolean depthFirst = "matrix-dfs".equals(lesson);
+      while (!frontier.isEmpty()) {
+        int cell = frontier.removeFirst();
+        if (!visited.add(cell)) continue;
+        order.add(cell);
+        if (cell == rows * columns - 1) break;
+        int r = cell / columns, c = cell % columns;
+        var neighbors = new ArrayList<Integer>(4);
+        if (r > 0) neighbors.add(cell - columns);
+        if (c + 1 < columns) neighbors.add(cell + 1);
+        if (r + 1 < rows) neighbors.add(cell + columns);
+        if (c > 0) neighbors.add(cell - 1);
+        for (int next : depthFirst ? neighbors.reversed() : neighbors)
+          if (!walls.get(next).asBoolean() && !visited.contains(next)) {
+            if (depthFirst) frontier.addFirst(next);
+            else frontier.addLast(next);
+          }
+      }
+    } else if ("matrix-spiral".equals(lesson)) {
+      int[] dr = {0, 1, 0, -1}, dc = {1, 0, -1, 0};
+      int r = 0, c = 0, direction = 0;
+      for (int step = 0; step < rows * columns; step++) {
+        order.add(r * columns + c);
+        int nr = r + dr[direction], nc = c + dc[direction];
+        if (nr < 0 || nr >= rows || nc < 0 || nc >= columns || order.contains(nr * columns + nc))
+          direction = (direction + 1) % 4;
+        r += dr[direction];
+        c += dc[direction];
+      }
+    } else for (int cell = 0; cell < rows * columns; cell++) order.add(cell);
+    return order;
   }
 
   private Map<String, Object> matrixEvent(int sequence, String kind, Map<String, Object> fields) {

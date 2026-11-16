@@ -3,17 +3,30 @@ package edu.algoventure.domain.game;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.request.GameplayActionRequest;
 
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 /**
  * Replays matrix gestures against a bounded board, independently of client-reported outcomes.
  */
 public final class MatrixTrace {
     private static final Set<String> LESSONS = Set.of("matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs");
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final List<List<String>> MAZES = List.of(
+            List.of("....", ".#.#", "...."),
+            List.of("....", ".###", "....", ".#.."),
+            List.of("....", ".#.#", ".#..", "...."));
+
+    public record Board(int rows, int columns, int stage, String phase, List<Integer> values, List<Integer> targets,
+                        List<Integer> holes, List<Boolean> walls) {
+    }
 
     private MatrixTrace() {
     }
@@ -65,6 +78,67 @@ public final class MatrixTrace {
                 && phase.equals(input.path("phase").asText()) && validatePrefix(lesson, input, List.of());
     }
 
+    public static List<Board> issue(String lesson) {
+        if (!supports(lesson)) throw new IllegalArgumentException("Unsupported Matrix lesson.");
+        return IntStream.range(0, 3).mapToObj(round -> createBoard(lesson, round)).toList();
+    }
+
+    private static Board createBoard(String lesson, int round) {
+        boolean rowTraversal = "matrix".equals(lesson);
+        boolean transpose = "matrix-transpose".equals(lesson);
+        boolean walk = "matrix-bfs".equals(lesson) || "matrix-dfs".equals(lesson);
+        int rows = round == 0 || rowTraversal && round == 1 ? 2 : 3;
+        int columns = round == 2 && !rowTraversal ? 4 : 3;
+        if (transpose) {
+            int sourceRows = rows;
+            rows = columns;
+            columns = sourceRows;
+        }
+        if (walk) {
+            rows = MAZES.get(round).size();
+            columns = 4;
+        }
+        int count = rows * columns;
+        String phase = transpose || rowTraversal && round == 1 ? "place"
+                : rowTraversal && round == 0 ? "locate" : "traverse";
+        var values = shuffled(IntStream.rangeClosed(1, 99), count);
+        var targets = shuffled(IntStream.range(0, count), 3);
+        var holes = transpose ? transposeHoles(rows, columns)
+                : "place".equals(phase) ? shuffled(IntStream.range(0, count), 3) : List.<Integer>of();
+        var walls = walk ? String.join("", MAZES.get(round)).chars().mapToObj(tile -> tile == '#').toList()
+                : Collections.nCopies(count, false);
+        return new Board(rows, columns, round + 1, phase, values, targets, holes, walls);
+    }
+
+    private static List<Integer> shuffled(IntStream source, int count) {
+        var pool = new ArrayList<>(source.boxed().toList());
+        Collections.shuffle(pool, RANDOM);
+        return List.copyOf(pool.subList(0, count));
+    }
+
+    public static boolean verifiesCourse(String lesson, JsonNode boards, List<GameplayActionRequest> actions) {
+        if (boards == null || !boards.isArray() || boards.size() != 3 || actions == null) return false;
+        int cursor = 0;
+        for (int round = 0; round < boards.size(); round++) {
+            if (cursor >= actions.size() || !new GameplayActionRequest("round", round).equals(actions.get(cursor++)))
+                return false;
+            int start = cursor;
+            while (cursor < actions.size()) {
+                var move = actions.get(cursor);
+                if (move == null) return false;
+                if ("round".equals(move.action())) break;
+                cursor++;
+            }
+            if (!verifies(lesson, boards.get(round), actions.subList(start, cursor))) return false;
+        }
+        return cursor == actions.size();
+    }
+
+    private static List<Integer> transposeHoles(int rows, int columns) {
+        // Rows and columns are the output dimensions.
+        return IntStream.range(0, rows * columns).mapToObj(card -> card % rows * columns + card / rows).toList();
+    }
+
     public static boolean validatePrefix(String lesson, JsonNode input, List<GameplayActionRequest> actions) {
         return evaluate(lesson, input, actions).valid();
     }
@@ -100,9 +174,7 @@ public final class MatrixTrace {
             if ("place".equals(phase)) {
                 List<Integer> holes;
                 if ("matrix-transpose".equals(lesson)) {
-                    holes = new ArrayList<>();
-                    // Output rows/columns are the transposed dimensions.
-                    for (int card = 0; card < count; card++) holes.add(card % rows * columns + card / rows);
+                    holes = transposeHoles(rows, columns);
                     if (input.has("holes") && !indices(input.get("holes"), count).equals(holes)) return INVALID;
                 } else {
                     holes = indices(input.get("holes"), count);

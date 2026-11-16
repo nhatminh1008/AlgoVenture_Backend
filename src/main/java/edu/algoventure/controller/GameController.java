@@ -27,6 +27,7 @@ import edu.algoventure.service.SortChallengeService;
 import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
+import edu.algoventure.service.MatrixChallengeService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -49,6 +50,7 @@ public class GameController {
     private final LinkedRouteChallengeService linkedRoutes;
     private final TreeTraversalChallengeService treeTraversals;
     private final TreeWorkChallengeService treeWork;
+    private final MatrixChallengeService matrixChallenges;
 
     @GetMapping("/features")
     public ResponseEntity<List<FeatureFlagResponse>> getFeatures() {
@@ -144,6 +146,14 @@ public class GameController {
                                                                                  @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(treeWork.issue(authentication, lessonId, assignmentId));
+    }
+
+    @PostMapping("/me/matrix-challenges")
+    public ResponseEntity<MatrixChallengeService.IssuedMatrixChallenge> issueMatrixChallenge(
+            Authentication authentication, @RequestParam String lessonId,
+            @RequestParam(required = false) String assignmentId) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(matrixChallenges.issue(authentication, lessonId, assignmentId));
     }
 
     @GetMapping("/curriculum")
