@@ -2,8 +2,8 @@ package edu.algoventure.repository;
 
 import edu.algoventure.model.Enrollment;
 
-import java.util.Optional;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -19,9 +19,5 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, String> 
     @Query("select count(enrollment) from Enrollment enrollment join Account account on account.id = enrollment.userId where account.role = edu.algoventure.enums.UserRole.LEARNER")
     long countLearnerEnrollments();
 
-    boolean existsByClassIdAndUserId(String classId, String userId);
-
     boolean existsByUserId(String userId);
-
-    List<Enrollment> findAllByUserIdOrderByClassId(String userId);
 }

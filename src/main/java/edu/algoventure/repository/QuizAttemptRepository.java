@@ -11,8 +11,6 @@ import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, String> {
-    List<QuizAttempt> findAllByQuizIdInAndUserId(List<String> quizIds, String userId);
-
     boolean existsByUserIdAndQuizId(String userId, String quizId);
 
     Optional<QuizAttempt> findByUserIdAndClientId(String userId, String clientId);
