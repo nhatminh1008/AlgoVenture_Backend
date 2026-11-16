@@ -11,6 +11,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 public interface EnrollmentRepository extends JpaRepository<Enrollment, String> {
+    String REPORT_SEARCH = " and locate(:search, lower(collate(concat(a.name, ' ', a.email) as pg_unicode_fast))) > 0 ";
+
     boolean existsByUserIdAndClassId(String userId, String classId);
 
     Optional<Enrollment> findByUserIdAndClassId(String userId, String classId);
@@ -29,12 +31,31 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, String> 
             select e.id as enrollmentId, e.userId as userId, a.name as name, a.email as email
             from Enrollment e join Account a on a.id = e.userId
             where e.classId = :classId and a.role = edu.algoventure.enums.UserRole.LEARNER
+            """ + REPORT_SEARCH + """
             order by a.name, e.id
             """, countQuery = """
             select count(e) from Enrollment e join Account a on a.id = e.userId
             where e.classId = :classId and a.role = edu.algoventure.enums.UserRole.LEARNER
-            """)
-    Page<ReportStudent> findReportStudents(String classId, Pageable page);
+            """ + REPORT_SEARCH)
+    Page<ReportStudent> findReportStudents(String classId, String search, Pageable page);
+
+    @Query(value = """
+            select e.id as enrollmentId, e.userId as userId, a.name as name, a.email as email
+            from Enrollment e join Account a on a.id = e.userId
+            where e.classId = :classId and a.role = edu.algoventure.enums.UserRole.LEARNER
+              and exists (select 1 from Assignment assignment
+                          where assignment.id = :assignmentId and assignment.classId = e.classId
+                            and e.userId member of assignment.recipientUserIds)
+            """ + REPORT_SEARCH + """
+            order by a.name, e.id
+            """, countQuery = """
+            select count(e) from Enrollment e join Account a on a.id = e.userId
+            where e.classId = :classId and a.role = edu.algoventure.enums.UserRole.LEARNER
+              and exists (select 1 from Assignment assignment
+                          where assignment.id = :assignmentId and assignment.classId = e.classId
+                            and e.userId member of assignment.recipientUserIds)
+            """ + REPORT_SEARCH)
+    Page<ReportStudent> findReportAssignmentRecipients(String classId, String assignmentId, String search, Pageable page);
 
     interface ReportStudent {
         String getEnrollmentId();

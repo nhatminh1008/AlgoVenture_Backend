@@ -30,6 +30,7 @@ import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.PortalService;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.HashMap;
@@ -46,7 +47,7 @@ import lombok.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import static edu.algoventure.dto.response.InstructorProgressResponse.Timing;
+import static edu.algoventure.dto.response.InstructorProgressResponse.Reception;
 import static edu.algoventure.service.impl.InstructorProgressRules.*;
 
 @Service
@@ -226,9 +227,9 @@ public class PortalServiceImpl implements PortalService {
     var archivedClasses = owned.stream().filter(row -> row.getArchivedAt() != null)
         .map(Classroom::getId).collect(Collectors.toSet());
     var quizRows = quizzes.findAllByClassIdInOrderByCreatedAt(classIds);
-    var overdueQuizzesByClass = quizRows.stream().filter(quiz -> applies(quiz, archivedClasses.contains(quiz.getClassId())))
-        .filter(quiz -> ClassroomDeadline.expired(quiz.getDue(), now))
-        .collect(Collectors.groupingBy(Quiz::getClassId, Collectors.mapping(Quiz::getId, Collectors.toSet())));
+    var datedQuizzesByClass = quizRows.stream()
+        .filter(quiz -> quiz.getDue() != null && applies(quiz, archivedClasses.contains(quiz.getClassId())))
+        .collect(Collectors.groupingBy(Quiz::getClassId));
     var scores = (userIds.isEmpty() ? List.<QuizAttemptRepository.BestScore>of()
         : quizAttempts.findBestScores(classIds, userIds)).stream()
         .collect(Collectors.groupingBy(score -> new StudentClass(score.getUserId(), score.getClassId())));
@@ -253,7 +254,7 @@ public class PortalServiceImpl implements PortalService {
           var key = new StudentClass(row.getUserId(), row.getClassId());
           return studentResponse(row.getId(), row.getUserId(), row.getClassId(), account.getName(), account.getEmail(),
               scores.getOrDefault(key, List.of()), byRecipient.getOrDefault(key, List.of()), assignedLessons,
-              completed.getOrDefault(row.getUserId(), Map.of()), overdueQuizzesByClass.getOrDefault(row.getClassId(), Set.of()),
+              completed.getOrDefault(row.getUserId(), Map.of()), datedQuizzesByClass.getOrDefault(row.getClassId(), List.of()),
               archivedClasses.contains(row.getClassId()), now);
         }).toList();
     return new InstructorStateResponse(owned.stream().map(this::classroom).toList(),
@@ -274,12 +275,11 @@ public class PortalServiceImpl implements PortalService {
     var lessons = assigned.stream().collect(Collectors.toMap(Assignment::getId, assignment -> lessonIds(this, assignment)));
     var completions = lessons.isEmpty() ? List.<CompletionRecord>of()
         : assignmentCompletions.findAllByAssignmentIdInAndUserIdIn(List.copyOf(lessons.keySet()), List.of(userId));
-    var overdueQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream()
-        .filter(quiz -> applies(quiz, archived) && ClassroomDeadline.expired(quiz.getDue(), now))
-        .map(Quiz::getId).collect(Collectors.toSet());
+    var datedQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream()
+        .filter(quiz -> quiz.getDue() != null && applies(quiz, archived)).toList();
     return studentResponse(enrollmentId, userId, classId, name, email,
         quizAttempts.findBestScores(List.of(classId), List.of(userId)), assigned, lessons,
-        completedLessonIds(completions), overdueQuizzes, archived, now);
+        completedLessonIds(completions), datedQuizzes, archived, now);
   }
 
   private static Map<String, Set<String>> completedLessonIds(List<CompletionRecord> completions) {
@@ -291,22 +291,33 @@ public class PortalServiceImpl implements PortalService {
   private StudentProgressResponse studentResponse(String enrollmentId, String userId, String classId,
       String name, String email, List<QuizAttemptRepository.BestScore> scores, List<Assignment> assigned,
       Map<String, List<String>> lessonIds, Map<String, Set<String>> completedIds,
-      Set<String> overdueQuizIds, boolean archived, Instant now) {
+      List<Quiz> datedQuizzes, boolean archived, Instant now) {
     int required = 0, finished = 0, overdueAssignments = 0;
+    LocalDate nextDue = null;
     for (var assignment : assigned) {
       var lessons = lessonIds.get(assignment.getId());
       var completed = completedIds.getOrDefault(assignment.getId(), Set.of());
       int finishedInAssignment = (int) lessons.stream().filter(completed::contains).count();
       required += lessons.size();
       finished += finishedInAssignment;
-      if (timing(finishedInAssignment < lessons.size(), reception(assignment, archived, now),
-          assignment.getDue(), now) == Timing.OVERDUE) overdueAssignments++;
+      if (finishedInAssignment == lessons.size()) continue;
+      var reception = reception(assignment, archived, now);
+      if (reception == Reception.EXPIRED) overdueAssignments++;
+      var due = assignment.getDue();
+      if (reception == Reception.OPEN && due != null && (nextDue == null || due.isBefore(nextDue))) nextDue = due;
     }
-    int quizOverdue = (int) (overdueQuizIds.size() - scores.stream().filter(score -> overdueQuizIds.contains(score.getQuizId())).count());
+    int quizOverdue = 0;
+    var submitted = scores.stream().map(QuizAttemptRepository.BestScore::getQuizId).collect(Collectors.toSet());
+    for (var quiz : datedQuizzes) {
+      if (submitted.contains(quiz.getId())) continue;
+      var due = quiz.getDue();
+      if (ClassroomDeadline.expired(due, now)) quizOverdue++;
+      else if (nextDue == null || due.isBefore(nextDue)) nextDue = due;
+    }
     return new StudentProgressResponse(enrollmentId, classId, name, email,
         averageBest(scores.stream().map(QuizAttemptRepository.BestScore::getScore).toList()), scores.size(),
         finished, required, required == 0 ? null : Math.round(finished * 100.0 / required),
-        userId, overdueAssignments, quizOverdue);
+        userId, overdueAssignments, quizOverdue, nextDue);
   }
 
     @Override

@@ -40,8 +40,8 @@ public class InstructorController {
 
     @GetMapping("/classes/{classId}/students/{enrollmentId}/progress")
     public StudentReport getStudentProgress(Authentication authentication, @PathVariable String classId,
-                                             @PathVariable String enrollmentId) {
-        return progress.student(authentication, classId, enrollmentId);
+            @PathVariable String enrollmentId, @RequestParam(required = false) String quizId) {
+        return progress.student(authentication, classId, enrollmentId, quizId);
     }
 
     @GetMapping("/classes/{classId}/students/{enrollmentId}/assignments/{assignmentId}")
@@ -64,10 +64,18 @@ public class InstructorController {
         return progress.practiceAttempt(authentication, classId, enrollmentId, assignmentId, lessonId, attemptId, page);
     }
 
+    @GetMapping("/classes/{classId}/assignments/{assignmentId}/results")
+    public ResultPage<AssignmentStudent> getAssignmentResults(Authentication authentication, @PathVariable String classId,
+            @PathVariable String assignmentId, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "") String q) {
+        return progress.assignmentResults(authentication, classId, assignmentId, page, q);
+    }
+
     @GetMapping("/classes/{classId}/quizzes/{quizId}/results")
     public ResultPage<QuizStudent> getQuizResults(Authentication authentication, @PathVariable String classId,
-                                                 @PathVariable String quizId, @RequestParam(defaultValue = "0") int page) {
-        return progress.quizResults(authentication, classId, quizId, page);
+            @PathVariable String quizId, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "") String q) {
+        return progress.quizResults(authentication, classId, quizId, page, q);
     }
 
     @GetMapping("/classes/{classId}/quizzes/{quizId}/results/questions")

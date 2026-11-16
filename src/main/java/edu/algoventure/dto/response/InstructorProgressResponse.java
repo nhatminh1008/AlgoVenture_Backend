@@ -27,6 +27,8 @@ public final class InstructorProgressResponse {
     public record AssignmentDetail(String className, Student student, AssignmentProgress assignment,
             List<PracticeItem> items, List<PracticeEvidence> practiceEvidence) {}
 
+    public record AssignmentStudent(Student student, AssignmentProgress assignment) {}
+
     public record PracticeItem(String lessonId, Instant completedAt, Map<String, Object> configuration) {}
 
     public record PracticeEvidence(String lessonId, int minigameAttempts, int supplementaryAttempts,

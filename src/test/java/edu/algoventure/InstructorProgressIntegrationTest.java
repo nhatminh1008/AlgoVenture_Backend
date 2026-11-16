@@ -90,6 +90,9 @@ class InstructorProgressIntegrationTest {
         String secondEnrollment = enroll(second, userId);
         String foreignEnrollment = enroll(foreign, userId);
         var selective = assignment(first, owner, "A selective", AssignmentStatus.ACTIVE, userId);
+        var secondDelivery = new Assignment(id(), second, selective.getAssignmentTemplate(),
+                AssignmentStatus.ACTIVE, PAST_DUE, List.of(userId), null);
+        em.persist(secondDelivery);
         var closed = assignment(first, owner, "B closed", AssignmentStatus.CLOSED, userId);
         var archived = assignment(first, owner, "C archived", AssignmentStatus.ACTIVE, userId);
         archived.archive(LATEST);
@@ -110,6 +113,8 @@ class InstructorProgressIntegrationTest {
         String closedQuiz = quiz(first, "Closed", QuizStatus.CLOSED, PAST_DUE);
         em.persist(new QuizAttempt(id(), userId, closedQuiz, id(), FIRST, "{}", 80));
         String missingQuiz = quiz(first, "Overdue", QuizStatus.PUBLISHED, PAST_DUE);
+        var futureDue = LocalDate.of(2099, 1, 1);
+        quiz(first, "Upcoming", QuizStatus.PUBLISHED, futureDue);
         String archivedQuiz = quiz(first, "Archived", QuizStatus.PUBLISHED, PAST_DUE);
         em.find(Quiz.class, archivedQuiz).archive(LATEST);
         String otherQuiz = quiz(second, "Other class quiz", QuizStatus.PUBLISHED, null);
@@ -137,6 +142,7 @@ class InstructorProgressIntegrationTest {
         report("/state").andExpect(status().isOk())
                 .andExpect(jsonPath("$.students[?(@.id == '%s')].overdueAssignments", enrollment).value(contains(1)))
                 .andExpect(jsonPath("$.students[?(@.id == '%s')].overdueQuizzes", enrollment).value(contains(1)))
+                .andExpect(jsonPath("$.students[?(@.id == '%s')].nextDue", enrollment).value(contains(futureDue.toString())))
                 .andExpect(jsonPath("$.students[?(@.id == '%s')].assignedLessons", otherEnrollment).value(contains(0)));
         report(student + "/progress").andExpect(status().isOk())
                 .andExpect(jsonPath("$.student.email").value("report-first@algoventure.edu"))
@@ -153,6 +159,29 @@ class InstructorProgressIntegrationTest {
                 .andExpect(jsonPath("$.assignments").isEmpty());
         report(student(second, secondEnrollment) + "/progress").andExpect(status().isOk())
                 .andExpect(jsonPath("$.className").value("Progress B")).andExpect(jsonPath("$.score").value(20));
+
+        String deliveryResults = "/classes/" + first + "/assignments/" + selective.getId() + "/results";
+        report(deliveryResults).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].student.enrollmentId").value(enrollment))
+                .andExpect(jsonPath("$.items[0].assignment.completedItems").value(1))
+                .andExpect(jsonPath("$.items[0].assignment.assignedItems").value(2))
+                .andExpect(jsonPath("$.items[0].assignment.timing").value("OVERDUE"));
+        report(deliveryResults + "?page=1").andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items").isEmpty());
+        report(deliveryResults + "?q=REPORT-FIRST").andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1));
+        report(deliveryResults + "?q=report-second").andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
+        report("/classes/" + second + "/assignments/" + secondDelivery.getId() + "/results").andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].student.enrollmentId").value(secondEnrollment))
+                .andExpect(jsonPath("$.items[0].assignment.completedItems").value(0));
+        report("/classes/" + first + "/assignments/" + secondDelivery.getId() + "/results").andExpect(status().isNotFound());
+        report("/classes/" + first + "/assignments/" + draft.getId() + "/results").andExpect(status().isNotFound());
+        report("/classes/" + foreign + "/assignments/" + selective.getId() + "/results").andExpect(status().isNotFound());
+        mvc.perform(get("/api/instructor" + deliveryResults)
+                .session(login("report-first@algoventure.edu", "Learner@Test123"))).andExpect(status().isForbidden());
 
         report(student + "/assignments/" + selective.getId()).andExpect(status().isOk())
                 .andExpect(jsonPath("$.assignment.cutoff").value("2020-01-01T17:00:00Z"))
@@ -198,10 +227,22 @@ class InstructorProgressIntegrationTest {
                 .andExpect(jsonPath("$.quiz.timing").value("OVERDUE"));
         report(other + "/quizzes/" + closedQuiz).andExpect(status().isOk())
                 .andExpect(jsonPath("$.quiz.applicabilityKnown").value(false));
+        report(other + "/progress?quizId=" + closedQuiz).andExpect(status().isOk())
+                .andExpect(jsonPath("$.quizzes[?(@.id == '%s')].applicabilityKnown", closedQuiz).value(contains(false)));
         report("/classes/" + first + "/quizzes/" + gradedQuiz + "/results").andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(2))
                 .andExpect(jsonPath("$.items[?(@.student.enrollmentId == '%s')].quiz.statistics.latestScore",
                         otherEnrollment).value(contains(0)));
+        report("/classes/" + first + "/quizzes/" + gradedQuiz + "/results?q=report-second").andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].quiz.statistics.bestScore").value(0));
+        mvc.perform(get("/api/instructor/classes/" + first + "/quizzes/" + gradedQuiz + "/results")
+                .param("q", "đỗ ánh").session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2));
+        report("/classes/" + first + "/quizzes/" + missingQuiz + "/results?q=report-second").andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].quiz.statistics.submissions").value(0))
+                .andExpect(jsonPath("$.items[0].quiz.timing").value("OVERDUE"));
         report("/classes/" + first + "/quizzes/" + gradedQuiz + "/results/questions").andExpect(status().isOk())
                 .andExpect(jsonPath("$.latestSubmissions").value(2))
                 .andExpect(jsonPath("$.questions[0].questionId").value("q3"))
@@ -381,7 +422,7 @@ class InstructorProgressIntegrationTest {
 
     private String createAccount(String email, UserRole role) {
         String id = id();
-        accounts.create(id, email, "Same Name", passwords.encode("Learner@Test123"), role, UserStatus.ACTIVE);
+        accounts.create(id, email, "Đỗ Ánh", passwords.encode("Learner@Test123"), role, UserStatus.ACTIVE);
         return id;
     }
 

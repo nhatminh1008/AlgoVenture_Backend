@@ -43,6 +43,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
@@ -71,7 +72,7 @@ public class InstructorProgressService {
     private final LearningAttemptRepository learningAttempts;
     private final LearningInteractionRepository learningInteractions;
 
-    public StudentReport student(Authentication auth, String classId, String enrollmentId) {
+    public StudentReport student(Authentication auth, String classId, String enrollmentId, String quizId) {
         var classroom = ownedClass(auth, classId);
         var student = enrollment(classId, enrollmentId);
         var now = Instant.now();
@@ -95,7 +96,7 @@ public class InstructorProgressService {
                 practice.stream().mapToInt(AssignmentProgress::assignedItems).sum(),
                 (int) practice.stream().filter(assignment -> assignment.timing() == Timing.OVERDUE).count(),
                 (int) results.stream().filter(quiz -> quiz.timing() == Timing.OVERDUE).count(), practice,
-                results.stream().filter(QuizProgress::applicabilityKnown).toList(),
+                results.stream().filter(quiz -> quiz.applicabilityKnown() || quiz.id().equals(quizId)).toList(),
                 results.stream().anyMatch(quiz -> !quiz.applicabilityKnown()));
     }
 
@@ -116,6 +117,24 @@ public class InstructorProgressService {
         return new AssignmentDetail(scope.classroom().getName(), studentIdentity(student),
                 assignmentProgress(assignment, lessonIds, completed, scope.classroom().getArchivedAt() != null, Instant.now()),
                 items, evidence);
+    }
+
+    public ResultPage<AssignmentStudent> assignmentResults(Authentication auth, String classId, String assignmentId,
+            int page, String query) {
+        var classroom = ownedClass(auth, classId);
+        var assignment = assignments.findReportAssignment(assignmentId, classId).orElseThrow(ResourceNotFoundException::new);
+        var recipients = enrollments.findReportAssignmentRecipients(classId, assignmentId,
+                query.strip().toLowerCase(Locale.ROOT), pageRequest(page));
+        var userIds = recipients.map(ReportStudent::getUserId).getContent();
+        var records = userIds.isEmpty() ? Map.<String, List<CompletionRecord>>of()
+                : completions.findAllByAssignmentIdInAndUserIdIn(List.of(assignmentId), userIds).stream()
+                        .collect(Collectors.groupingBy(CompletionRecord::getUserId));
+        var lessons = lessonIds(portal, assignment);
+        var now = Instant.now();
+        boolean archivedClass = classroom.getArchivedAt() != null;
+        return resultPage(recipients.map(student -> new AssignmentStudent(studentIdentity(student),
+                assignmentProgress(assignment, lessons, completionTimes(records.getOrDefault(student.getUserId(), List.of())),
+                        archivedClass, now))));
     }
 
     public PracticeHistory practiceHistory(Authentication auth, String classId, String enrollmentId,
@@ -230,10 +249,10 @@ public class InstructorProgressService {
         return node.isIntegralNumber() && node.canConvertToInt() ? node.intValue() : null;
     }
 
-    public ResultPage<QuizStudent> quizResults(Authentication auth, String classId, String quizId, int page) {
+    public ResultPage<QuizStudent> quizResults(Authentication auth, String classId, String quizId, int page, String query) {
         var classroom = ownedClass(auth, classId);
         var quiz = quiz(classId, quizId);
-        var members = enrollments.findReportStudents(classId, pageRequest(page));
+        var members = enrollments.findReportStudents(classId, query.strip().toLowerCase(Locale.ROOT), pageRequest(page));
         var stats = statistics(List.of(quizId),
                 members.stream().map(ReportStudent::getUserId).toList(), QuizStatisticsRow::getUserId);
         var now = Instant.now();

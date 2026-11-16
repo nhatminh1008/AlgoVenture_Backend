@@ -39,6 +39,13 @@ public interface AssignmentRepository extends JpaRepository<Assignment, String> 
       """)
   Optional<Assignment> findStudentAssignment(String id, String classId, String userId);
 
+  @Query("""
+      select assignment from Assignment assignment join fetch assignment.assignmentTemplate
+      where assignment.id = :id and assignment.classId = :classId
+        and assignment.status <> edu.algoventure.enums.AssignmentStatus.DRAFT
+      """)
+  Optional<Assignment> findReportAssignment(String id, String classId);
+
   boolean existsByClassId(String classId);
 
   List<Assignment> findAllByClassIdAndStatusAndArchivedAtIsNullOrderByTitle(String classId, AssignmentStatus status);
