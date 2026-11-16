@@ -8,7 +8,10 @@ import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.response.SearchChallengeResponse;
 import edu.algoventure.dto.response.CollectionChallengeResponse;
 
+import edu.algoventure.domain.game.SandboxCollectionTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
+import edu.algoventure.dto.request.SandboxCollectionCheckRequest;
+import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.dto.request.UpdateGameProfileRequest;
 
 import edu.algoventure.service.GameService;
@@ -18,6 +21,7 @@ import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.FeatureFlagResponse;
 
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.http.CacheControl;
 import edu.algoventure.service.SearchChallengeService;
@@ -110,6 +114,16 @@ public class GameController {
                                                                                 @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(collectionChallenges.issue(authentication, lessonId, assignmentId));
+    }
+
+    @PostMapping("/me/sandbox/collection/check")
+    public Map<String, Boolean> checkSandboxCollection(@Valid @RequestBody SandboxCollectionCheckRequest request) {
+        gameFeatures.requireEnabled("sandbox");
+        if (adminService.settings().isMaintenance()) {
+            throw ApplicationException.serviceUnavailable("Sandbox tạm dừng trong thời gian bảo trì.");
+        }
+        return Map.of("correct", SandboxCollectionTrace.grade(
+                request.type(), request.commands(), request.question(), request.answer()));
     }
 
     @PostMapping("/me/graph-challenges")
