@@ -16,15 +16,10 @@ import edu.algoventure.dto.response.PracticeReportStudentResponse;
 import edu.algoventure.dto.response.QuizResponse;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
-import edu.algoventure.model.Account;
-import edu.algoventure.model.LearningAttempt;
-import edu.algoventure.model.LearningAttemptId;
-import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.model.Material;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
-import edu.algoventure.repository.LearningInteractionRepository;
 import edu.algoventure.repository.MaterialRepository;
 import edu.algoventure.repository.QuizMaterialRepository;
 import edu.algoventure.service.AccountService;
@@ -46,6 +41,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.*;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -66,7 +62,6 @@ public class InstructorServiceImpl implements InstructorService {
     private final AccountRepository accounts;
     private final AssignmentRepository assignmentRows;
     private final LearningAttemptRepository learningAttempts;
-    private final LearningInteractionRepository learningInteractions;
     private final QuizMaterialRepository quizMaterials;
 
     public String owner(Authentication a) {
@@ -86,7 +81,7 @@ public class InstructorServiceImpl implements InstructorService {
         return updated;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public InstructorStateResponse state(Authentication a) {
         return store.state(owner(a));
     }
@@ -99,34 +94,17 @@ public class InstructorServiceImpl implements InstructorService {
     @Transactional(readOnly = true)
     public PracticeReportResponse practice(Authentication a, String id) {
         store.ownedClass(id, owner(a));
-        var assignmentIds = assignmentRows.findAllByClassId(id).stream()
-                .map(assignment -> assignment.getId()).collect(Collectors.toSet());
         var members = accounts.findClassMembers(id);
-        var userIds = members.stream().map(Account::getId).toList();
-        var attemptsByUser = learningAttempts.findAllByUserIdInOrderByReceivedAt(userIds).stream()
-                .collect(Collectors.groupingBy(LearningAttempt::getUserId));
-        var movesByAttempt = learningInteractions.findAllByUserIdInAndKind(userIds, "move").stream()
-                .collect(Collectors.groupingBy(event -> new LearningAttemptId(event.getUserId(), event.getClientAttemptId())));
+        var evidence = learningAttempts.findClassroomPractice(id, null, null).stream()
+                .collect(Collectors.groupingBy(LearningAttemptRepository.ClassroomPractice::getUserId));
         var students = new ArrayList<PracticeReportStudentResponse>();
         for (var member : members) {
             int minigames = 0, supplementary = 0, observations = 0, correct = 0;
-            var attempts = attemptsByUser.getOrDefault(member.getId(), List.of());
-            for (var attempt : attempts) {
-                var metadata = (Map<?, ?>) store.decode(attempt.getMetadata());
-                // Only evidence explicitly attached to this class; free practice remains private here.
-                if (!"classroom".equals(metadata.get("source")) || !assignmentIds.contains(metadata.get("assignmentId")))
-                    continue;
-                if ("supplementary".equals(metadata.get("activity"))) supplementary++;
-                else minigames++;
-                if (!"bubble-v1".equals(metadata.get("engineVersion"))) continue;
-                var attemptId = new LearningAttemptId(attempt.getUserId(), attempt.getClientAttemptId());
-                for (LearningInteraction row : movesByAttempt.getOrDefault(attemptId, List.of())) {
-                    var evaluation = (Map<?, ?>) store.decode(row.getEvaluation());
-                    if (Boolean.TRUE.equals(evaluation.get("firstResponse"))) {
-                        observations++;
-                        if (Boolean.TRUE.equals(evaluation.get("correct"))) correct++;
-                    }
-                }
+            for (var row : evidence.getOrDefault(member.getId(), List.of())) {
+                minigames += row.getMinigameAttempts();
+                supplementary += row.getSupplementaryAttempts();
+                observations += row.getObservations();
+                correct += row.getCorrectFirstResponses();
             }
             students.add(new PracticeReportStudentResponse(member.getId(), member.getName(), minigames,
                     supplementary, observations, correct));

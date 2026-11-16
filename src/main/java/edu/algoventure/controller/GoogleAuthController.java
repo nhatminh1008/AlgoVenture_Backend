@@ -38,11 +38,13 @@ public class GoogleAuthController {
     private final JwtTokenService tokens;
     private final RegistrationRateLimiter rateLimiter;
 
+    // Cho cổng web biết đăng nhập Google có được bật hay không.
     @GetMapping("/api/auth/google")
     public ResponseEntity<PortalAvailability> portalStatus() {
         return ResponseEntity.ok().cacheControl(NO_STORE).body(new PortalAvailability(google.portalEnabled()));
     }
 
+    // Tạo URL đăng nhập Google và lưu thông tin để đối chiếu khi Google trả về.
     @PostMapping("/api/auth/google/start")
     public ResponseEntity<Authorization> startPortal(HttpServletRequest request) {
         var attempt = new Attempt(GoogleOpenId.newSecret(), GoogleOpenId.newSecret(), GoogleOpenId.newSecret(),
@@ -55,6 +57,7 @@ public class GoogleAuthController {
         return ResponseEntity.ok().cacheControl(NO_STORE).body(new Authorization(url));
     }
 
+    // Xử lý phản hồi từ Google để đăng nhập hoặc chuyển sang bước bổ sung hồ sơ.
     @GetMapping("/api/auth/google/callback")
     public ResponseEntity<Void> callback(@RequestParam(required = false) String state,
             @RequestParam(required = false) String code, @RequestParam(required = false) String error,
@@ -81,12 +84,14 @@ public class GoogleAuthController {
         }
     }
 
+    // Lấy email và thời hạn bổ sung hồ sơ từ phiên hiện tại.
     @GetMapping("/api/auth/google/onboarding")
     public ResponseEntity<OnboardingEmail> portalOnboarding(HttpServletRequest request) {
         var grant = portalGrant(request);
         return ResponseEntity.ok().cacheControl(NO_STORE).body(new OnboardingEmail(grant.email(), grant.expiresAt()));
     }
 
+    // Lưu hồ sơ bổ sung để hoàn tất đăng ký Google trên web.
     @PostMapping("/api/auth/google/onboarding")
     public ResponseEntity<Void> finishPortal(@Valid @RequestBody Form form, HttpServletRequest request) {
         var grant = portalGrant(request);
@@ -96,11 +101,13 @@ public class GoogleAuthController {
         return ResponseEntity.noContent().cacheControl(NO_STORE).build();
     }
 
+    // Trả về mã ứng dụng Google dùng để đăng nhập trong game.
     @GetMapping("/api/game/auth/google")
     public ResponseEntity<DesktopAvailability> desktopStatus() {
         return ResponseEntity.ok().cacheControl(NO_STORE).body(new DesktopAvailability(google.desktopClientId()));
     }
 
+    // Đổi mã Google lấy token game hoặc thông tin để bổ sung hồ sơ.
     @PostMapping("/api/game/auth/google")
     public ResponseEntity<?> desktopLogin(@Valid @RequestBody DesktopCode code, HttpServletRequest request) {
         rateLimiter.check("google-desktop", request.getRemoteAddr(), 60);
@@ -114,6 +121,7 @@ public class GoogleAuthController {
         return ResponseEntity.ok().cacheControl(NO_STORE).body(tokens.issueToken(account));
     }
 
+    // Hoàn tất hồ sơ Google và cấp token đăng nhập game.
     @PostMapping("/api/game/auth/google/onboarding")
     public ResponseEntity<?> finishDesktop(@Valid @RequestBody DesktopOnboarding form, HttpServletRequest request) {
         rateLimiter.check("google-u-form", request.getRemoteAddr(), 60);
@@ -121,6 +129,7 @@ public class GoogleAuthController {
         return ResponseEntity.ok().cacheControl(NO_STORE).body(tokens.issueToken(account));
     }
 
+    // Lấy thông tin bổ sung hồ sơ còn hiệu lực từ phiên web.
     private static Grant portalGrant(HttpServletRequest request) {
         var session = request.getSession(false);
         if (session != null && session.getAttribute(ONBOARDING) instanceof Grant grant
@@ -128,10 +137,12 @@ public class GoogleAuthController {
         throw GoogleOnboardingService.expired();
     }
 
+    // Chuyển về trang đăng nhập kèm mã lỗi nếu có.
     private static ResponseEntity<Void> backToPortal(String error) {
         return redirect(error == null ? "/login" : "/login?google=" + error);
     }
 
+    // Tạo phản hồi HTTP để chuyển trình duyệt đến đường dẫn được chỉ định.
     private static ResponseEntity<Void> redirect(String path) {
         return ResponseEntity.status(HttpStatus.SEE_OTHER).cacheControl(NO_STORE)
                 .header("Referrer-Policy", "no-referrer")
@@ -144,10 +155,12 @@ public class GoogleAuthController {
     public record Authorization(String url) {}
     public record OnboardingEmail(String email, Instant expiresAt) {}
     public record DesktopGrant(String onboardingToken, String email, Instant onboardingExpiresAt) {
+        // Trả chuỗi mô tả mà không hiển thị token hay email.
         @Override public String toString() { return "Google desktop onboarding grant"; }
     }
     public record DesktopOnboarding(@NotBlank @Pattern(regexp = "[-_A-Za-z0-9]{43}") String onboardingToken,
             @jakarta.validation.constraints.NotNull @Valid Form profile) {
+        // Trả chuỗi mô tả mà không hiển thị token hay dữ liệu hồ sơ.
         @Override public String toString() { return "Google desktop onboarding submission"; }
     }
     public record DesktopCode(@NotBlank @Size(max = 2048) String code,

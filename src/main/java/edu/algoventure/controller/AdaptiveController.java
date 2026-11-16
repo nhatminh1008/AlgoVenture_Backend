@@ -22,6 +22,7 @@ public class AdaptiveController {
 
     private final AdaptiveService adaptiveService;
 
+    // Lấy bài luyện tập phù hợp với bài học hoặc bài được giao.
     @GetMapping("/exercises")
     public ResponseEntity<PracticeExercisesResponse> getEligibleExercises(Authentication authentication,
                                                                           @RequestParam(required = false) UUID assignmentId,
@@ -29,6 +30,7 @@ public class AdaptiveController {
         return ResponseEntity.ok(adaptiveService.exercises(authentication, assignmentId, lessonId));
     }
 
+    // Đề xuất bài luyện tập cho người chơi.
     @PostMapping("/recommendations")
     public ResponseEntity<PracticeRecommendationResponse> getRecommendation(Authentication authentication,
                                                                             @Valid @RequestBody RecommendPracticeRequest recommendRequest) {

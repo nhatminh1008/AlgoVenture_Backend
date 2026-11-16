@@ -56,21 +56,25 @@ public class GameController {
     private final TreeWorkChallengeService treeWork;
     private final MatrixChallengeService matrixChallenges;
 
+    // Lấy trạng thái bật hoặc tắt của các tính năng trong game.
     @GetMapping("/features")
     public ResponseEntity<List<FeatureFlagResponse>> getFeatures() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(gameFeatures.list());
     }
 
+    // Lấy cấu hình hệ thống mà game sử dụng.
     @GetMapping("/settings")
     public ResponseEntity<SystemSettingsResponse> getGameSettings() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(adminService.settings());
     }
 
+    // Lấy quy tắc áp dụng cho các bài học trong game.
     @GetMapping("/lesson-rules")
     public ResponseEntity<List<LessonRuleResponse>> getLessonRules() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(gameService.lessonRules());
     }
 
+    // Kiểm tra người chơi có quyền mở bài học trong bài được giao hay không.
     @GetMapping("/me/assignment-lesson-access")
     public ResponseEntity<Void> checkAssignmentLessonAccess(Authentication authentication,
                                                             @RequestParam String assignmentId, @RequestParam String lessonId) {
@@ -78,17 +82,20 @@ public class GameController {
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
+    // Lấy trạng thái và tiến độ hiện tại của người chơi.
     @GetMapping("/me/state")
     public ResponseEntity<GameStateResponse> getGameState(Authentication authentication) {
         return ResponseEntity.ok(gameService.state(authentication));
     }
 
+    // Cập nhật hồ sơ trong game của người chơi.
     @PutMapping("/me/profile")
     public ResponseEntity<GameStateResponse> updateProfile(Authentication authentication,
                                                            @Valid @RequestBody UpdateGameProfileRequest profile) {
         return ResponseEntity.ok(gameService.profile(authentication, profile));
     }
 
+    // Cấp đề thử thách Bubble Sort cho người chơi.
     @PostMapping("/me/bubble-challenges")
     public ResponseEntity<BubbleChallengeResponse> issueBubbleChallenge(Authentication authentication,
                                                                         @RequestParam(required = false) String assignmentId) {
@@ -96,12 +103,14 @@ public class GameController {
                 .body(gameService.issueBubbleChallenge(authentication, assignmentId));
     }
 
+    // Gửi kết quả hoàn thành bài học và lấy tiến độ mới.
     @PostMapping("/me/completions")
     public ResponseEntity<GameStateResponse> completeLesson(Authentication authentication,
                                                             @Valid @RequestBody CompleteLessonRequest completion) {
         return ResponseEntity.ok(gameService.complete(authentication, completion));
     }
 
+    // Cấp đề thử thách tìm kiếm cho người chơi.
     @PostMapping("/me/search-challenges")
     public ResponseEntity<SearchChallengeResponse> issueSearchChallenge(Authentication authentication,
                                                                         @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
@@ -109,6 +118,7 @@ public class GameController {
                 .body(searchChallenges.issue(authentication, lessonId, assignmentId));
     }
 
+    // Cấp đề thử thách về cấu trúc dữ liệu tuyến tính.
     @PostMapping("/me/collection-challenges")
     public ResponseEntity<CollectionChallengeResponse> issueCollectionChallenge(Authentication authentication,
                                                                                 @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
@@ -116,6 +126,7 @@ public class GameController {
                 .body(collectionChallenges.issue(authentication, lessonId, assignmentId));
     }
 
+    // Chấm chuỗi thao tác Stack hoặc Queue trong Sandbox.
     @PostMapping("/me/sandbox/collection/check")
     public Map<String, Boolean> checkSandboxCollection(@Valid @RequestBody SandboxCollectionCheckRequest request) {
         gameFeatures.requireEnabled("sandbox");
@@ -126,6 +137,7 @@ public class GameController {
                 request.type(), request.commands(), request.question(), request.answer()));
     }
 
+    // Cấp đề thử thách đồ thị cho người chơi.
     @PostMapping("/me/graph-challenges")
     public ResponseEntity<GraphChallengeService.IssuedGraphChallenge> issueGraphChallenge(Authentication authentication,
                                                                                           @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
@@ -134,6 +146,7 @@ public class GameController {
                 .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level));
     }
 
+    // Cấp đề thử thách sắp xếp cho người chơi.
     @PostMapping("/me/sort-challenges")
     public ResponseEntity<SortChallengeService.IssuedSortChallenge> issueSortChallenge(Authentication authentication,
                                                                                        @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
@@ -141,6 +154,7 @@ public class GameController {
                 .body(sortChallenges.issue(authentication, lessonId, assignmentId));
     }
 
+    // Cấp đề thử thách tuyến đường trên danh sách liên kết.
     @PostMapping("/me/linked-route-challenges")
     public ResponseEntity<LinkedRouteChallengeService.IssuedLinkedRoute> issueLinkedRoute(Authentication authentication,
                                                                                           @RequestParam String lessonId, @RequestParam int stage, @RequestParam(required = false) String assignmentId) {
@@ -148,6 +162,7 @@ public class GameController {
                 .body(linkedRoutes.issue(authentication, lessonId, stage, assignmentId));
     }
 
+    // Cấp đề thử thách duyệt cây cho người chơi.
     @PostMapping("/me/tree-traversal-challenges")
     public ResponseEntity<TreeTraversalChallengeService.IssuedTreeTraversal> issueTreeTraversal(Authentication authentication,
                                                                                                 @RequestParam String lessonId, @RequestParam String client, @RequestParam(required = false) String assignmentId) {
@@ -155,6 +170,7 @@ public class GameController {
                 .body(treeTraversals.issue(authentication, lessonId, client, assignmentId));
     }
 
+    // Cấp đề thử thách thao tác trên cây.
     @PostMapping("/me/tree-work-challenges")
     public ResponseEntity<TreeWorkChallengeService.IssuedTreeWork> issueTreeWork(Authentication authentication,
                                                                                  @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
@@ -162,6 +178,7 @@ public class GameController {
                 .body(treeWork.issue(authentication, lessonId, assignmentId));
     }
 
+    // Cấp đề thử thách ma trận cho người chơi.
     @PostMapping("/me/matrix-challenges")
     public ResponseEntity<MatrixChallengeService.IssuedMatrixChallenge> issueMatrixChallenge(
             Authentication authentication, @RequestParam String lessonId,
@@ -170,6 +187,7 @@ public class GameController {
                 .body(matrixChallenges.issue(authentication, lessonId, assignmentId));
     }
 
+    // Lấy chương trình học hiển thị trong game.
     @GetMapping("/curriculum")
     public ResponseEntity<CurriculumResponse> getCurriculum() {
         return ResponseEntity.ok(gameService.curriculum());

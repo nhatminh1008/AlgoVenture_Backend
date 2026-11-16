@@ -4,6 +4,7 @@ import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.model.LearningInteractionId;
 
 import java.util.List;
+import org.springframework.data.domain.Page;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -11,6 +12,9 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface LearningInteractionRepository extends JpaRepository<LearningInteraction, LearningInteractionId> {
     List<LearningInteraction> findAllByUserIdAndClientAttemptIdOrderBySequenceNo(String userId, String clientAttemptId);
+
+    Page<LearningInteraction> findAllByUserIdAndClientAttemptIdAndKindInOrderBySequenceNo(
+            String userId, String clientAttemptId, List<String> kinds, Pageable page);
 
     boolean existsByUserIdAndClientAttemptIdAndKind(String userId, String clientAttemptId, String kind);
 

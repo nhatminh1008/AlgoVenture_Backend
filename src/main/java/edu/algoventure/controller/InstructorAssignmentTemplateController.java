@@ -20,29 +20,34 @@ public class InstructorAssignmentTemplateController {
     private final AssignmentService assignments;
     private final AccountService accounts;
 
+    // Lấy danh sách bộ thử thách đã đươc tạo của instructor.
     @GetMapping("/assignment-templates")
     public List<AssignmentTemplateResponse> templates(Authentication authentication) {
         return assignments.templates(instructorId(authentication));
     }
 
+    // Instructor tạo bộ thử thách mới.
     @PostMapping("/assignment-templates")
     @ResponseStatus(HttpStatus.CREATED)
     public AssignmentTemplateResponse create(Authentication authentication, @Valid @RequestBody SaveAssignmentTemplateRequest request) {
         return assignments.saveTemplate(instructorId(authentication), null, request);
     }
 
+    // Cập nhật bộ thử thách chưa được giao.
     @PutMapping("/assignment-templates/{assignmentTemplateId}")
     public AssignmentTemplateResponse update(Authentication authentication, @PathVariable String assignmentTemplateId,
         @Valid @RequestBody SaveAssignmentTemplateRequest request) {
         return assignments.saveTemplate(instructorId(authentication), assignmentTemplateId, request);
     }
 
+    // Nhân bản bộ thử thách để có thể chỉnh sửa bản sao.
     @PostMapping("/assignment-templates/{assignmentTemplateId}/duplicate")
     @ResponseStatus(HttpStatus.CREATED)
     public AssignmentTemplateResponse duplicate(Authentication authentication, @PathVariable String assignmentTemplateId) {
         return assignments.duplicateTemplate(instructorId(authentication), assignmentTemplateId);
     }
 
+    // Giao bộ thử thách cho sinh viên được chọn và khóa bộ thử thách gốc khi giao bài thành công.
     @PostMapping("/classes/{classroomId}/assignment-deliveries")
     @ResponseStatus(HttpStatus.CREATED)
     public AssignmentResponse deliver(Authentication authentication, @PathVariable String classroomId,
@@ -50,6 +55,7 @@ public class InstructorAssignmentTemplateController {
         return assignments.deliver(instructorId(authentication), classroomId, request);
     }
 
+    // Tra ID giảng viên từ email của tài khoản đang đăng nhập.
     private String instructorId(Authentication authentication) {
         return accounts.byEmail(authentication.getName()).id();
     }

@@ -24,6 +24,7 @@ public class PasswordResetController {
     private final PasswordResetService passwords;
     private final PasswordResetOtpService otps;
 
+    // Yêu cầu gửi liên kết đặt lại mật khẩu qua email.
     @PostMapping("/password-reset-requests")
     public ResponseEntity<Accepted> request(@Valid @RequestBody PasswordResetEmailRequest request) {
         passwords.request(request.email());
@@ -31,6 +32,7 @@ public class PasswordResetController {
                 .body(new Accepted("Nếu tài khoản có thể đặt lại mật khẩu, hướng dẫn sẽ được gửi qua email."));
     }
 
+    // Yêu cầu gửi hoặc gửi lại mã OTP đặt lại mật khẩu.
     @PostMapping({"/password-reset-otp-requests", "/password-reset-otp-resends"})
     public ResponseEntity<Accepted> requestOtp(@Valid @RequestBody PasswordResetEmailRequest body,
                                                HttpServletRequest request) {
@@ -39,6 +41,7 @@ public class PasswordResetController {
                 .body(new Accepted("Nếu tài khoản có thể đặt lại mật khẩu, mã xác thực sẽ được gửi qua email."));
     }
 
+    // Xác minh OTP và nhận token đặt lại mật khẩu.
     @PostMapping("/password-reset-otp-verifications")
     public ResponseEntity<PasswordResetOtpService.Verified> verifyOtp(@Valid @RequestBody PasswordResetOtpRequest body,
                                                                       HttpServletRequest request) {
@@ -46,6 +49,7 @@ public class PasswordResetController {
                 .body(otps.verify(body.email(), body.otp(), request.getRemoteAddr()));
     }
 
+    // Đặt mật khẩu mới bằng token hợp lệ.
     @PostMapping("/password-resets")
     public ResponseEntity<Void> reset(@Valid @RequestBody PasswordResetRequest request) {
         passwords.reset(request.token(), request.newPassword());

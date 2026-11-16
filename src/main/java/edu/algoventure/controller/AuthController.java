@@ -30,11 +30,13 @@ public class AuthController {
     private final AuthService authService;
     private final PasswordChangeService passwordChange;
 
+    // Kiểm tra trạng thái hoạt động của Backend.
     @GetMapping("/health")
     public ResponseEntity<HealthResponse> health() {
         return ResponseEntity.ok(authService.health());
     }
 
+    // Lấy token CSRF để gửi các yêu cầu thay đổi dữ liệu từ web.
     @GetMapping("/auth/csrf")
     public ResponseEntity<CsrfTokenResponse> getCsrfToken(
             @Parameter(hidden = true) CsrfToken csrfToken) {
@@ -59,6 +61,7 @@ public class AuthController {
         return ResponseEntity.ok(authService.updateProfile(authentication, profile));
     }
 
+    // Lấy thông tin tài khoản theo phiên đăng nhập hiện tại.
     @GetMapping("/auth/me")
     public ResponseEntity<AccountResponse> getCurrentUser(Authentication authentication) {
         return ResponseEntity.ok(authService.me(authentication));

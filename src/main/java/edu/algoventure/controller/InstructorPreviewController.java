@@ -16,16 +16,19 @@ import org.springframework.web.bind.annotation.*;
 public class InstructorPreviewController {
     private final InstructorPreviewService previews;
 
+    // Lấy các lớp giảng viên có thể mở trong chế độ xem trước.
     @GetMapping("/classes")
     public ResponseEntity<List<LearnerClassResponse>> classes(Authentication auth) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(previews.classes(auth));
     }
 
+    // Lấy danh sách bài giao để xem trước trong một lớp.
     @GetMapping("/classes/{id}/assignments")
     public ResponseEntity<List<LearnerAssignmentResponse>> assignments(Authentication auth, @PathVariable String id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(previews.assignments(auth, id));
     }
 
+    // Lấy chi tiết bài giao để giảng viên xem thử trong game.
     @GetMapping("/assignments/{id}")
     public ResponseEntity<InstructorPreviewService.Preview> assignment(Authentication auth, @PathVariable String id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(previews.assignment(auth, id));

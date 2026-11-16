@@ -3,6 +3,7 @@ package edu.algoventure.repository;
 import edu.algoventure.enums.AssignmentStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 import edu.algoventure.model.Assignment;
 
@@ -19,7 +20,24 @@ public interface AssignmentRepository extends JpaRepository<Assignment, String> 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   Optional<Assignment> findByIdAndClassId(String id, String classId);
 
+  @EntityGraph(attributePaths = {"assignmentTemplate", "recipientUserIds"})
   List<Assignment> findAllByClassIdInOrderByTitle(List<String> classIds);
+
+  @Query("""
+      select assignment from Assignment assignment join fetch assignment.assignmentTemplate
+      where assignment.classId = :classId and assignment.status <> edu.algoventure.enums.AssignmentStatus.DRAFT
+        and :userId member of assignment.recipientUserIds
+      order by assignment.title, assignment.id
+      """)
+  List<Assignment> findStudentAssignments(String classId, String userId);
+
+  @Query("""
+      select assignment from Assignment assignment join fetch assignment.assignmentTemplate
+      where assignment.id = :id and assignment.classId = :classId
+        and assignment.status <> edu.algoventure.enums.AssignmentStatus.DRAFT
+        and :userId member of assignment.recipientUserIds
+      """)
+  Optional<Assignment> findStudentAssignment(String id, String classId, String userId);
 
   boolean existsByClassId(String classId);
 

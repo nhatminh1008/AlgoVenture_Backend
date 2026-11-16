@@ -19,7 +19,6 @@ public interface CompletionRecordRepository extends JpaRepository<CompletionReco
     @Query("select c from CompletionRecord c where c.assignmentId in :assignmentIds and c.userId = :userId and c.awardRecorded = true")
     List<CompletionRecord> findAllByAssignmentIdInAndUserId(List<String> assignmentIds, String userId);
 
-    @Query("select c from CompletionRecord c where c.assignmentId in :assignmentIds and c.userId in :userIds and c.awardRecorded = true")
     List<CompletionRecord> findAllByAssignmentIdInAndUserIdIn(List<String> assignmentIds, List<String> userIds);
 
     Optional<CompletionRecord> findByAssignmentIdAndUserIdAndLessonId(String assignmentId, String userId, String lessonId);
