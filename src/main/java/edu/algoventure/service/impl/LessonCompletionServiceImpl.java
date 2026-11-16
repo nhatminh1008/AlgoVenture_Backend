@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.GraphTrace;
+import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.domain.game.LessonPrerequisites;
@@ -40,6 +41,7 @@ import edu.algoventure.service.SortChallengeService;
 import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
+import edu.algoventure.service.MatrixChallengeService;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -75,6 +77,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final LinkedRouteChallengeService linkedRoutes;
   private final TreeTraversalChallengeService treeTraversals;
   private final TreeWorkChallengeService treeWork;
+  private final MatrixChallengeService matrixChallenges;
 
   @Override
   public void complete(String userId, CompleteLessonRequest request) {
@@ -97,6 +100,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (linkedRoutes.supports(lessonId)) linkedRoutes.verify(userId, request);
     if (treeTraversals.supports(lessonId)) treeTraversals.verify(userId, request);
     if (TreeWorkTrace.supports(lessonId)) treeWork.verify(userId, request);
+    if (MatrixTrace.supports(lessonId)) matrixChallenges.verify(userId, request);
     Instant completedAt = assignment == null
         ? completeMapLesson(userId, lessonId, attemptId, stage)
         : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
