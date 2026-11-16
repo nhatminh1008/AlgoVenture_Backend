@@ -13,6 +13,7 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -55,16 +56,18 @@ public class SortChallengeService {
         List<Integer> input = config != null && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
         String id = portal.id();
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
-                portal.encode(new SortDeck(input))));
+        challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
+                portal.encode(new SortDeck(input)), limit));
         return new IssuedSortChallenge(id, input, difficulty.value(), limit);
     }
 
-    public void verify(String userId, CompleteLessonRequest request) {
+    public void verify(String userId, CompleteLessonRequest request, Instant submittedAt) {
         var challenge = challenges.findById(request.getClientAttemptId().toString())
                 .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
                         && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt sắp xếp không khớp đề máy chủ đã cấp."));
+        if (!challenge.acceptsSubmissionAt(submittedAt))
+            throw ApplicationException.validationFailed("Lượt sắp xếp đã hết hạn hoặc thiếu thời hạn đã cấp. Hãy bắt đầu lượt mới.");
         var deck = portal.decode(challenge.getInputJson(), SortDeck.class);
         if (!SortTrace.verifies(challenge.getLessonId(), deck.input(), request.getActions())) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài sắp xếp.");

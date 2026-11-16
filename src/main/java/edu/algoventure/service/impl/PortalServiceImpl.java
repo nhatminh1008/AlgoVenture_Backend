@@ -149,7 +149,12 @@ public class PortalServiceImpl implements PortalService {
 
   @Override
   public Classroom activeOwnedClassForWrite(String classId, String owner) {
-    return requireActive(requireOwner(classrooms.lockForUse(classId).orElseThrow(ResourceNotFoundException::new), owner));
+    return requireActive(ownedClassForWrite(classId, owner));
+  }
+
+  @Override
+  public Classroom ownedClassForWrite(String classId, String owner) {
+    return requireOwner(classrooms.lockForUse(classId).orElseThrow(ResourceNotFoundException::new), owner);
   }
 
   @Override

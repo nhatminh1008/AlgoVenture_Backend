@@ -14,6 +14,7 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -50,7 +51,7 @@ public class CollectionChallengeService {
         List<Integer> input = config != null && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(difficulty);
         String id = portal.id();
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(input), timeLimit));
+        challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(input), timeLimit));
         return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit);
     }
 
@@ -65,11 +66,13 @@ public class CollectionChallengeService {
         return List.copyOf(pool.subList(0, size));
     }
 
-    public void verify(String userId, CompleteLessonRequest request) {
+    public void verify(String userId, CompleteLessonRequest request, Instant submittedAt) {
         var challenge = challenges.findById(request.getClientAttemptId().toString())
                 .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
                         && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt Stack/Queue không khớp đề máy chủ đã cấp."));
+        if (!challenge.acceptsSubmissionAt(submittedAt))
+            throw ApplicationException.validationFailed("Lượt Stack/Queue đã hết hạn hoặc thiếu thời hạn đã cấp. Hãy bắt đầu lượt mới.");
         var actions = request.getActions();
         int size = portal.decode(challenge.getInputJson(), Integer[].class).length;
         if (actions == null || !CollectionTrace.verifies(challenge.getLessonId(), size, actions)) {

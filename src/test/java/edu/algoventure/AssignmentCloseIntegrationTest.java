@@ -46,6 +46,53 @@ class AssignmentCloseIntegrationTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired TransactionTemplate transaction;
 
+  @Test void concurrentDeliveryRetriesReturnTheSameAssignmentAndANewIntentCreatesAnother() throws Exception {
+    String template = null;
+    try (var data = scenario()) {
+      template = read(jsonPost("/api/instructor/assignment-templates",
+          Map.of("title", "Concurrent delivery", "description", "", "algorithmIds", List.of(LESSON)))
+          .session(data.teacher).with(csrf()), 201).path("id").asText();
+      String path = "/api/instructor/classes/" + data.cid + "/assignment-deliveries";
+      var payload = Map.of("assignmentTemplateId", template, "recipientUserIds", List.of(data.uid),
+          "due", LocalDate.now().plusDays(7), "deliveryRequestId", UUID.randomUUID());
+      var ready = new CountDownLatch(2);
+      var pool = Executors.newFixedThreadPool(2);
+      try {
+        Callable<String> deliver = () -> {
+          ready.countDown();
+          if (!ready.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Delivery start gate timed out");
+          return read(jsonPost(path, payload).session(data.teacher).with(csrf()), 201).path("id").asText();
+        };
+        var first = pool.submit(deliver);
+        var second = pool.submit(deliver);
+        String assignmentId = second.get(15, TimeUnit.SECONDS);
+        assertEquals(assignmentId, first.get(15, TimeUnit.SECONDS));
+        assertEquals(assignmentId, read(jsonPost(path, payload).session(data.teacher).with(csrf()), 201)
+            .path("id").asText());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM assignment_recipients WHERE assignment_id=?",
+            Integer.class, assignmentId));
+        var newIntent = new HashMap<>(payload);
+        newIntent.put("deliveryRequestId", UUID.randomUUID());
+        assertNotEquals(assignmentId, read(jsonPost(path, newIntent).session(data.teacher).with(csrf()), 201)
+            .path("id").asText());
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM assignments WHERE assignment_template_id=?",
+            Integer.class, template));
+        mvc.perform(delete("/api/instructor/classes/{id}", data.cid).session(data.teacher).with(csrf()))
+            .andExpect(status().isNoContent());
+        assertEquals(assignmentId, read(jsonPost(path, payload).session(data.teacher).with(csrf()), 201)
+            .path("id").asText());
+        newIntent.put("deliveryRequestId", UUID.randomUUID());
+        mvc.perform(jsonPost(path, newIntent).session(data.teacher).with(csrf()))
+            .andExpect(status().isConflict());
+      } finally {
+        pool.shutdownNow();
+        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+      }
+    } finally {
+      if (template != null) jdbc.update("DELETE FROM assignment_templates WHERE id=?", template);
+    }
+  }
+
   @Test void onlyOwningInstructorCanCloseAndDraftsStayEditable() throws Exception {
     try (var data = scenario()) {
       String active = data.challenge("Active");

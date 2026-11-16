@@ -7,13 +7,16 @@ import edu.algoventure.dto.request.SaveAssignmentRequest;
 import edu.algoventure.dto.request.SaveAssignmentTemplateRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.AssignmentTemplateResponse;
+import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Assignment;
 import edu.algoventure.model.AssignmentTemplate;
+import edu.algoventure.model.AssignmentTemplateAlgorithm;
 import edu.algoventure.model.Enrollment;
 import edu.algoventure.repository.AssignmentRepository;
+import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AssignmentTemplateRepository;
 import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.service.AssignmentService;
@@ -35,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AssignmentServiceImpl implements AssignmentService {
   private final AssignmentRepository assignments;
   private final AssignmentTemplateRepository assignmentTemplates;
+  private final AlgorithmRepository algorithms;
   private final EnrollmentRepository enrollments;
   private final PortalService portal;
   private final AuditService auditService;
@@ -117,7 +121,7 @@ public class AssignmentServiceImpl implements AssignmentService {
 
   @Override
   public AssignmentResponse deliver(String instructorId, String classroomId, DeliverAssignmentRequest request) {
-    portal.activeOwnedClassForWrite(classroomId, instructorId);
+    var classroom = portal.ownedClassForWrite(classroomId, instructorId);
     var template = ownedTemplate(instructorId, request.assignmentTemplateId());
     var recipientUserIds = new HashSet<>(request.recipientUserIds());
     var existing = assignments.findByDeliveryRequestId(request.deliveryRequestId());
@@ -129,6 +133,8 @@ public class AssignmentServiceImpl implements AssignmentService {
       }
       return portal.assignment(assignment);
     }
+    if (classroom.getArchivedAt() != null)
+      throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
     if (request.due().isBefore(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))))
       throw ApplicationException.validationFailed("Hạn hoàn thành không thể ở quá khứ.");
     if (recipientUserIds.isEmpty() || recipientUserIds.size() != request.recipientUserIds().size()
@@ -137,6 +143,16 @@ public class AssignmentServiceImpl implements AssignmentService {
     }
     if (template.getAlgorithms().isEmpty())
       throw ApplicationException.validationFailed("Bộ thử thách cần có ít nhất một thuật toán.");
+    var lessonIds = template.getAlgorithms().stream().map(AssignmentTemplateAlgorithm::getAlgorithmId).toList();
+    var published = new HashSet<String>();
+    algorithms.lockForDelivery(lessonIds).stream()
+        .filter(lesson -> lesson.getStatus() == AlgorithmStatus.PUBLISHED)
+        .forEach(lesson -> published.add(lesson.getId()));
+    var unavailable = lessonIds.stream().filter(id -> !published.contains(id)).toList();
+    if (!unavailable.isEmpty()) {
+      throw ApplicationException.validationFailed("Không thể giao bộ thử thách. Bài chưa công bố hoặc đã ngừng công bố: "
+          + String.join(", ", unavailable));
+    }
     template.lock(OffsetDateTime.now(ZoneOffset.UTC));
     var assignment = assignments.saveAndFlush(new Assignment(portal.id(), classroomId, template, AssignmentStatus.ACTIVE,
         request.due(), recipientUserIds, request.deliveryRequestId()));

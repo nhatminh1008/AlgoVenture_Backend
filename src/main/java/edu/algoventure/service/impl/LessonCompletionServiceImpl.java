@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.GraphTrace;
+import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.domain.game.LessonPrerequisites;
@@ -21,6 +22,7 @@ import edu.algoventure.model.AcceptedAttempt;
 import edu.algoventure.model.AcceptedAttemptId;
 import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.LearningAttemptId;
+import edu.algoventure.model.LearningInteractionId;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AcceptedAttemptRepository;
@@ -78,6 +80,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
 
   @Override
   public void complete(String userId, CompleteLessonRequest request) {
+    Instant submittedAt = Instant.now();
     String lessonId = request.getLessonId();
     String assignmentId = request.getAssignmentId();
     String attemptId = request.getClientAttemptId().toString();
@@ -91,9 +94,10 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     if (searchChallenges.supports(lessonId)) searchChallenges.verify(userId, request);
-    if (CollectionTrace.supports(lessonId)) collectionChallenges.verify(userId, request);
+    if (CollectionTrace.supports(lessonId)) collectionChallenges.verify(userId, request, submittedAt);
     if (GraphTrace.supports(lessonId)) graphChallenges.verify(userId, request);
-    if (SortTrace.supports(lessonId)) sortChallenges.verify(userId, request);
+    if (SortTrace.supports(lessonId)) sortChallenges.verify(userId, request, submittedAt);
+    if (MatrixTrace.supports(lessonId)) verifyMatrixCompletion(userId, attemptId, lessonId, stage, assignmentId);
     if (linkedRoutes.supports(lessonId)) linkedRoutes.verify(userId, request);
     if (treeTraversals.supports(lessonId)) treeTraversals.verify(userId, request);
     if (TreeWorkTrace.supports(lessonId)) treeWork.verify(userId, request);
@@ -102,6 +106,26 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
         : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
     acceptedAttempts.save(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
         assignment == null ? portal.id() : null, completedAt));
+  }
+
+  private void verifyMatrixCompletion(String userId, String attemptId, String lessonId, int stage, String assignmentId) {
+    var attempt = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
+        .filter(row -> lessonId.equals(row.getLessonId()) && row.getStatus() == AttemptStatus.COMPLETED)
+        .orElseThrow(() -> ApplicationException.validationFailed("Chưa có nhật ký Matrix hoàn chỉnh cho lượt này."));
+    var metadata = portal.decode(attempt.getMetadata(), JsonNode.class);
+    String source = assignmentId == null ? PracticeSource.MAP.value() : PracticeSource.CLASSROOM.value();
+    if (stage != 1 || metadata.path("stage").asInt() != stage || !source.equals(metadata.path("source").asText())
+        || !Objects.equals(assignmentId, metadata.path("assignmentId").asText(null))
+        || !"gameplay-v1".equals(metadata.path("engineVersion").asText()) || !"play".equals(metadata.path("mode").asText())
+        || metadata.hasNonNull("activity")) {
+      throw ApplicationException.validationFailed("Nhật ký Matrix không khớp lượt hoàn thành.");
+    }
+    var terminalId = new LearningInteractionId(userId, attemptId, attempt.getEventCount());
+    boolean verified = learningInteractions.findById(terminalId)
+        .filter(row -> "completed".equals(row.getKind()))
+        .map(row -> portal.decode(row.getEvaluation(), JsonNode.class).path("matrixCompletionVerified").asBoolean(false))
+        .orElse(false);
+    if (!verified) throw ApplicationException.validationFailed("Máy chủ chưa xác minh đủ ba chặng Matrix.");
   }
 
   private boolean alreadyAccepted(String userId, String attemptId, String lessonId, int stage, String assignmentId) {

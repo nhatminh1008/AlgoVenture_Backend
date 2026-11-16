@@ -22,6 +22,49 @@ public final class MatrixTrace {
         return LESSONS.contains(lesson);
     }
 
+    public static boolean matchesCourseStage(String lesson, JsonNode input, int stage) {
+        if (!supports(lesson) || input == null || stage < 1 || stage > 3 || input.path("stage").asInt() != stage)
+            return false;
+        int rows = stage == 1 ? 2 : 3;
+        int columns = stage == 3 ? 4 : 3;
+        String phase = "traverse";
+        switch (lesson) {
+            case "matrix" -> {
+                rows = stage == 3 ? 3 : 2;
+                columns = 3;
+                phase = switch (stage) {
+                    case 1 -> "locate";
+                    case 2 -> "place";
+                    default -> "traverse";
+                };
+            }
+            case "matrix-transpose" -> {
+                int sourceRows = rows;
+                rows = columns;
+                columns = sourceRows;
+                phase = "place";
+            }
+            case "matrix-bfs", "matrix-dfs" -> {
+                rows = stage == 1 ? 3 : 4;
+                columns = 4;
+                Set<Integer> walls = switch (stage) {
+                    case 1 -> Set.of(5, 7);
+                    case 2 -> Set.of(5, 6, 7, 13);
+                    default -> Set.of(5, 7, 9);
+                };
+                JsonNode reported = input.path("walls");
+                if (!reported.isArray() || reported.size() != rows * columns) return false;
+                for (int cell = 0; cell < reported.size(); cell++) {
+                    if (!reported.get(cell).isBoolean() || reported.get(cell).booleanValue() != walls.contains(cell))
+                        return false;
+                }
+            }
+            default -> { }
+        }
+        return input.path("rows").asInt() == rows && input.path("columns").asInt() == columns
+                && phase.equals(input.path("phase").asText()) && validatePrefix(lesson, input, List.of());
+    }
+
     public static boolean validatePrefix(String lesson, JsonNode input, List<GameplayActionRequest> actions) {
         return evaluate(lesson, input, actions).valid();
     }

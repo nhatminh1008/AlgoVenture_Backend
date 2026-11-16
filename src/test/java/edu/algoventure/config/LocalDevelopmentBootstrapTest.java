@@ -43,7 +43,39 @@ class LocalDevelopmentBootstrapTest {
   @Test
   void realSpringConfigDataIsEligibleAndLoadsGeneratedConfigInSameLaunch() throws Exception {
     createCheckout();
+    var environment = loadConfigData("default");
+
+    assertTrue(eligible(environment));
+    writeGeneratedConfig();
+    LocalDevelopmentBootstrap.loadGeneratedConfiguration(environment, project);
+    assertEquals("jdbc:postgresql://127.0.0.1:55434/algoventure",
+        environment.getProperty("spring.datasource.url"));
+    assertEquals("generated-database-password", environment.getProperty("spring.datasource.password"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"default", "dev", "local", "prod"})
+  void sharedDotEnvOverridesTheGeneratedDatabaseForNonTestProfiles(String profile) throws Exception {
+    writeGeneratedConfig();
+    Files.writeString(project.resolve(".env"), """
+        spring.datasource.url=jdbc:postgresql://127.0.0.1:55999/shared
+        spring.datasource.password=shared-database-password
+        """);
+    var environment = loadConfigData(profile);
+    assertEquals("jdbc:postgresql://127.0.0.1:55999/shared", environment.getProperty("spring.datasource.url"));
+    assertEquals("shared-database-password", environment.getProperty("spring.datasource.password"));
+  }
+
+  @Test
+  void testProfileDoesNotReadTheSharedDotEnv() throws Exception {
+    Files.writeString(project.resolve(".env"), "ALGOVENTURE_SHARED_ENV_PROBE=unexpected\n");
+    var environment = loadConfigData("test");
+    assertFalse(environment.containsProperty("ALGOVENTURE_SHARED_ENV_PROBE"));
+  }
+
+  private StandardEnvironment loadConfigData(String profile) {
     var environment = new StandardEnvironment();
+    if (!"default".equals(profile)) environment.setActiveProfiles(profile);
     environment.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
     environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
     environment.getPropertySources().addFirst(new MapPropertySource("isolatedTestLocation",
@@ -56,8 +88,11 @@ class LocalDevelopmentBootstrapTest {
         if (normalized.contains(".runtime/application-local.properties")) {
           return new FileSystemResource(project.resolve(".runtime/application-local.properties"));
         }
-        if (normalized.equals("file:.env") || normalized.startsWith("file:.env-")) {
-          return new FileSystemResource(project.resolve(normalized.substring("file:".length())));
+        if (normalized.startsWith("file:")) {
+          String name = normalized.substring("file:".length());
+          if (name.startsWith("./")) name = name.substring(2);
+          if (name.equals(".env") || name.startsWith(".env-"))
+            return new FileSystemResource(project.resolve(name));
         }
         return super.getResource(location);
       }
@@ -65,12 +100,7 @@ class LocalDevelopmentBootstrapTest {
     ConfigDataEnvironmentPostProcessor.applyTo(environment, resources, null);
     environment.getPropertySources().remove("isolatedTestLocation");
 
-    assertTrue(eligible(environment));
-    writeGeneratedConfig();
-    LocalDevelopmentBootstrap.loadGeneratedConfiguration(environment, project);
-    assertEquals("jdbc:postgresql://127.0.0.1:55434/algoventure",
-        environment.getProperty("spring.datasource.url"));
-    assertEquals("generated-database-password", environment.getProperty("spring.datasource.password"));
+    return environment;
   }
 
   @ParameterizedTest
@@ -199,7 +229,8 @@ class LocalDevelopmentBootstrapTest {
         "spring.datasource.url", OriginTrackedValue.of("${DB_URL:jdbc:postgresql://127.0.0.1:55433/algoventure}", origin),
         "spring.datasource.username", OriginTrackedValue.of("${DB_USER:algoventure}", origin),
         "spring.datasource.password", OriginTrackedValue.of("${DB_PASSWORD}", origin),
-        "spring.config.import", OriginTrackedValue.of("optional:file:./.runtime/application-local.properties", origin),
+        "spring.config.import", OriginTrackedValue.of(
+            "optional:file:./.runtime/application-local.properties,classpath:shared-environment.properties", origin),
         "app.seed.enabled", OriginTrackedValue.of("${SEED_ENABLED:false}", origin))));
     return environment;
   }
