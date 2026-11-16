@@ -166,7 +166,7 @@ Backend vẫn lắng nghe `127.0.0.1:8081`. Proxy `/api` trong Admin UI và Game
 - Unity/Learner gọi `POST /api/game/auth/login` rồi gửi `Authorization: Bearer <token>` cho `/api/game/**` và `/api/learner/**`. Có thể xác nhận kết nối bằng `GET /api/game/me/state`.
 - Swagger mô tả cả hai payload của `PUT /api/game/me/learning-attempts/{attemptId}`. Bubble Sort dùng URL gốc, gameplay dùng `?format=gameplay-v1`.
 
-AI service là dịch vụ tùy chọn bên ngoài, không được chuyển vào dự án Java này. Cấu hình `AI_SERVICE_URL` nếu sử dụng; khi không cấu hình, API trả trạng thái mô hình chưa sẵn sàng như trước.
+Dịch vụ AI tùy chọn chạy từ repo [AlgoVenture_AI](../AlgoVenture_AI/README.md). Đặt `AI_SERVICE_URL=http://127.0.0.1:8000` trong `.env` khi chạy AI bằng cấu hình local mặc định. Khi thiếu cấu hình AI, API trả trạng thái mô hình chưa sẵn sàng.
 
 Nhật ký của 33 bài ngoài Bubble dùng `gameplay-v1`: `inputSnapshot` lưu trạng thái đầu, `serverChallengeId` liên kết đề server khi có, còn `events` giữ thao tác, đúng/sai phía client, hoàn tác, chuyển màn và vòng đời lượt chơi. Mỗi lần PUT gửi toàn bộ chuỗi tích lũy; backend chỉ nối phần mới và từ chối sửa sự kiện đã nhận. Log nằm trong `learning_attempts` và `learning_interactions`, không cần thêm bảng.
 
