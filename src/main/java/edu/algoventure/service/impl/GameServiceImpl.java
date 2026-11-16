@@ -83,7 +83,8 @@ public class GameServiceImpl implements GameService {
     public GameStateResponse state(Authentication auth) {
         var result = gameState.state(user(auth));
         return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
-                result.getLessonProgress(), lessonRules(), leaderboardEnabled());
+                result.getLessonProgress(), lessonRules(), leaderboardEnabled(), result.getBubbleDifficulties(),
+                result.getBubbleNextAction(), result.getSelectionStarted());
     }
 
     @Override
@@ -114,14 +115,19 @@ public class GameServiceImpl implements GameService {
     }
 
 
-    public BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId) {
+    public BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String requestedDifficulty) {
         String uid = user(auth);
         var algorithm = algorithms.findByIdAndStatus("bubble", AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         var pool = new ArrayList<>(IntStream.rangeClosed(1, 19).boxed().toList());
         Collections.shuffle(pool, challengeRandom);
-        List<Integer> input = new ArrayList<>(pool.subList(0, 8));
         GameDifficulty difficulty = GameDifficulty.HARD;
+        if (requestedDifficulty != null) {
+            if (assignmentId != null || !Set.of("easy", "medium", "hard").contains(requestedDifficulty))
+                throw ApplicationException.validationFailed("Độ khó Bubble Sort không hợp lệ.");
+            difficulty = GameDifficulty.fromValue(requestedDifficulty);
+        }
+        List<Integer> input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
         int timeLimitSeconds = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
         Map<?, ?> custom = null;
         if (assignmentId != null) {
@@ -134,19 +140,24 @@ public class GameServiceImpl implements GameService {
                 if (custom.get("difficulty") instanceof String value) difficulty = GameDifficulty.fromValue(value);
                 else difficulty = GameDifficulty.EASY;
                 if (custom.get("input") == null)
-                    input = new ArrayList<>(pool.subList(0, difficulty == GameDifficulty.EASY ? 5 : difficulty == GameDifficulty.MEDIUM ? 7 : 8));
+                    input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
             }
         }
         int inversions = 0;
         for (int i = 0; i < input.size(); i++)
             for (int j = i + 1; j < input.size(); j++)
                 if (input.get(i) > input.get(j)) inversions++;
-        if (custom == null && inversions < 8) Collections.reverse(input);
+        if (custom == null && (difficulty == GameDifficulty.HARD ? inversions < 8 : inversions == 0))
+            Collections.reverse(input);
         String id = s.id();
         challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(input), timeLimitSeconds));
-        return new BubbleChallengeResponse(id, input, assignmentId == null ? null : difficulty.value(),
+        return new BubbleChallengeResponse(id, input, assignmentId == null && requestedDifficulty == null ? null : difficulty.value(),
                 assignmentId == null && timeLimitSeconds == LessonConfiguration.DEFAULT_TIME_SECONDS
                         ? null : timeLimitSeconds);
+    }
+
+    static int bubbleSize(GameDifficulty difficulty) {
+        return switch (difficulty) { case EASY -> 5; case MEDIUM -> 7; case HARD -> 8; };
     }
 
     @Override

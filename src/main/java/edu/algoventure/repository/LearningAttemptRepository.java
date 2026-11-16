@@ -26,6 +26,25 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
 
     List<LearningAttempt> findAllByUserIdInOrderByReceivedAt(List<String> userIds);
 
+    @Query(value = """
+        select * from learning_attempts
+        where user_id = :userId and lesson_id = 'bubble' and status in ('completed', 'timed_out')
+            and jsonb_extract_path_text(cast(metadata as jsonb), 'source') = 'map'
+            and jsonb_extract_path_text(cast(metadata as jsonb), 'engineVersion') = 'bubble-v1'
+            and jsonb_extract_path_text(cast(metadata as jsonb), 'activity') is null
+        order by received_at desc, client_attempt_id desc
+        """, nativeQuery = true)
+    List<LearningAttempt> findFinishedMapBubbleAttempts(String userId, Pageable limit);
+
+    @Query(value = """
+        select exists (select 1 from learning_attempts
+            where user_id = :userId and lesson_id = 'selection'
+                and jsonb_extract_path_text(cast(metadata as jsonb), 'source') = 'map'
+                and jsonb_extract_path_text(cast(metadata as jsonb), 'mode') = 'play'
+                and jsonb_extract_path_text(cast(metadata as jsonb), 'activity') is null)
+        """, nativeQuery = true)
+    boolean hasStartedSelectionOnMap(String userId);
+
     @Query(value = PRACTICE_ATTEMPT_FIELDS + PRACTICE_ATTEMPT_SCOPE
             + " order by received_at desc, client_attempt_id desc",
             countQuery = "select count(*) " + PRACTICE_ATTEMPT_SCOPE, nativeQuery = true)

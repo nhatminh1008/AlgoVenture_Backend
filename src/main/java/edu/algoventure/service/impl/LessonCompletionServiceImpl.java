@@ -152,7 +152,8 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var lesson = publishedLesson(lessonId);
     boolean linked = lessonId.startsWith("linked-");
     if (!linked && stage != 1) throw ApplicationException.validationFailed("Chặng học không hợp lệ.");
-    if ("bubble".equals(lessonId)) verifyBubbleCompletion(userId, attemptId, null, false);
+    boolean unlocksNext = !"bubble".equals(lessonId)
+        || verifyBubbleCompletion(userId, attemptId, null, false) != GameDifficulty.MEDIUM;
 
     var completion = loadCompletion(userId);
     requirePrerequisites(lesson, completion);
@@ -162,7 +163,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
 
     var now = Instant.now();
     var completedAt = linked ? now.truncatedTo(ChronoUnit.MICROS) : now;
-    if (!completion.isComplete(lessonId) && !completion.hasLinkedStage(lessonId, stage)) {
+    if (unlocksNext && !completion.isComplete(lessonId) && !completion.hasLinkedStage(lessonId, stage)) {
       completions.save(new CompletionRecord(portal.id(), userId, lessonId, stage, completedAt));
       completion.add(lessonId, stage, completedAt);
     }
@@ -261,7 +262,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     return true;
   }
 
-  private void verifyBubbleCompletion(String userId, String attemptId, String assignmentId, boolean custom) {
+  private GameDifficulty verifyBubbleCompletion(String userId, String attemptId, String assignmentId, boolean custom) {
     var attempt = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
         .filter(log -> log.getStatus() == AttemptStatus.COMPLETED && "bubble".equals(log.getLessonId()))
         .orElseThrow(() -> ApplicationException.validationFailed("Chưa có nhật ký hoàn thành Bubble Sort hợp lệ."));
@@ -276,15 +277,17 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
         || !(metadata.get("input") instanceof List<?> input) || !input.equals(portal.decode(challenge.getInputJson()))) {
       throw ApplicationException.validationFailed("Nhật ký Bubble Sort không khớp đề máy chủ đã cấp.");
     }
-    if (custom) return;
+    var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());
+    if (custom) return difficulty;
 
-    if (!GameDifficulty.HARD.value().equals(challenge.getDifficulty()) || input.size() != 8
-        || new HashSet<>(input).size() != 8
+    if ((assignmentId != null && difficulty != GameDifficulty.HARD) || input.size() != GameServiceImpl.bubbleSize(difficulty)
+        || new HashSet<>(input).size() != input.size()
         || input.stream().anyMatch(value -> !(value instanceof Integer n) || n < 1 || n > 19)) {
-      throw ApplicationException.validationFailed("Hãy hoàn thành thử thách Bubble Sort ở mức Khó.");
+      throw ApplicationException.validationFailed("Đề Bubble Sort không hợp lệ cho độ khó này.");
     }
     if (!learningInteractions.existsByUserIdAndClientAttemptIdAndKind(userId, attemptId, "move")) {
       throw ApplicationException.validationFailed("Lượt Bubble Sort phải có thao tác đổi chỗ.");
     }
+    return difficulty;
   }
 }

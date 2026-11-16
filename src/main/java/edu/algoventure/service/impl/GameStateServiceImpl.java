@@ -12,6 +12,8 @@ import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.LessonProgressRepository;
 import edu.algoventure.repository.AcceptedAttemptRepository;
+import edu.algoventure.repository.GameChallengeRepository;
+import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.PortalService;
@@ -36,6 +38,9 @@ public class GameStateServiceImpl implements GameStateService {
   private final LessonProgressRepository lessonProgress;
   private final CompletionRecordRepository lessonCompletions;
   private final AcceptedAttemptRepository acceptedAttempts;
+  private final BubbleNextActionService bubbleNextActions;
+  private final GameChallengeRepository challenges;
+  private final LearningAttemptRepository learningAttempts;
 
   @Override
   public GameStateResponse state(String uid) {
@@ -61,6 +66,12 @@ public class GameStateServiceImpl implements GameStateService {
     });
     var progressRows = Stream.concat(otherProgress, linkedProgress)
         .sorted(Comparator.comparing(LessonProgressResponse::getLessonId)).toList();
-    return new GameStateResponse(profile, completion.completed(), linkedLevels, progressRows, null, null);
+    var bubbleDifficulties = acceptedAttempts.findCompletedBubbleDifficulties(uid);
+    if (completion.isComplete("bubble") && bubbleDifficulties.stream().noneMatch(level -> level.equals("easy") || level.equals("hard")))
+      bubbleDifficulties = java.util.stream.Stream.concat(bubbleDifficulties.stream(), Stream.of("hard")).toList();
+    return new GameStateResponse(profile, completion.completed(), linkedLevels, progressRows, null, null,
+        bubbleDifficulties, bubbleNextActions.latest(uid),
+        completion.isComplete("selection") || challenges.existsByUserIdAndLessonIdAndAssignmentIdIsNull(uid, "selection")
+            || learningAttempts.hasStartedSelectionOnMap(uid));
   }
 }

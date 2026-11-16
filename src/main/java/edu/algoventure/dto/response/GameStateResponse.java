@@ -17,4 +17,7 @@ public class GameStateResponse {
     List<LessonRuleResponse> lessonRules;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     Boolean leaderboardEnabled;
+    List<String> bubbleDifficulties;
+    BubbleNextActionResponse bubbleNextAction;
+    Boolean selectionStarted;
 }

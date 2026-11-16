@@ -34,6 +34,7 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +57,9 @@ public class AdaptiveServiceImpl implements AdaptiveService {
   private final LearningInteractionRepository interactions;
   private final AdaptiveRecommendationRepository recommendations;
   private final TransactionTemplate transaction;
+
+  @Value("${app.ai.bubble-feature-model-enabled:false}")
+  private boolean bubbleFeatureModelEnabled;
 
     public String owner(Authentication auth) {
         return users.byEmail(auth.getName()).id();
@@ -144,11 +148,12 @@ public class AdaptiveServiceImpl implements AdaptiveService {
       result = AdaptiveGateway.unavailable("model_not_ready", "no_eligible_exercises");
     else if (ctx.getHistory().isEmpty())
       result = AdaptiveGateway.unavailable("insufficient_history", "no_observations");
-    else
-      result = gateway.recommend(new AdaptiveGateway.Request(1, target(lessonId), encoding(lessonId), ctx.getHistory(),
-          ctx.getExercises().stream()
-              .map(e -> new AdaptiveGateway.Candidate(e.getId(), e.getQuestionId(), e.getKcId()))
-              .toList(), lessonId));
+    else {
+      var input = new AdaptiveGateway.Request(1, target(lessonId), encoding(lessonId), ctx.getHistory(),
+          ctx.getExercises().stream().map(this::candidate).toList(), lessonId);
+      if (bubbleFeatureModelEnabled && "bubble".equals(lessonId)) input.setHistoryScope("minigame");
+      result = gateway.recommend(input);
+    }
 
     String id = s.id();
     boolean ready = "ready".equals(result.getStatus());
@@ -214,7 +219,9 @@ public class AdaptiveServiceImpl implements AdaptiveService {
       return new RecommendContext(null, exercises, history);
     }
     // Arrival order is deterministic across offline attempts; sequence orders decisions within each upload.
-    var rows = new ArrayList<>(interactions.findRecentBubbleEvaluations(uid, PageRequest.of(0, 2000)));
+    var rows = new ArrayList<>(bubbleFeatureModelEnabled
+        ? interactions.findRecentBubbleMinigameEvaluations(uid, PageRequest.of(0, 2000))
+        : interactions.findRecentBubbleEvaluations(uid, PageRequest.of(0, 2000)));
     Collections.reverse(rows);
     var history = new ArrayList<AdaptiveGateway.Observation>();
     for (var row : rows) {
@@ -274,6 +281,17 @@ public class AdaptiveServiceImpl implements AdaptiveService {
             && (lessonId + ".next_action.v1").equals(row.path("kcId").asText())
             && row.path("questionId").asText().matches("game-state-v1:[0-9a-f]{64}"))
         .toList();
+  }
+
+  private AdaptiveGateway.Candidate candidate(PracticeCatalogService.Exercise exercise) {
+    var candidate = new AdaptiveGateway.Candidate(exercise.getId(), exercise.getQuestionId(), exercise.getKcId());
+    if (bubbleFeatureModelEnabled && "bubble".equals(exercise.getLessonId())) {
+      var board = new BubbleTrace(exercise.getInput()).snapshot();
+      candidate.setBefore(Map.of("items", board.getItems().stream()
+          .map(item -> Map.of("value", item.getValue())).toList(),
+          "pair", board.getPair(), "end", board.getEnd(), "pass", board.getPass()));
+    }
+    return candidate;
   }
 
   private List<PracticeCatalogService.Exercise> reviewStates(String lessonId, String name, List<JsonNode> history) {

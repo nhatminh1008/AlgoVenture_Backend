@@ -18,4 +18,13 @@ public interface AcceptedAttemptRepository extends JpaRepository<AcceptedAttempt
         and attempt.receiptRecorded = true and attempt.completedAt is not null
       """)
   List<AcceptedAttempt> findAssignmentReceipts(String userId, List<String> assignmentIds);
+
+  @Query(value = """
+      select distinct challenge.difficulty from accepted_attempts receipt
+      join game_challenges challenge on challenge.id = receipt.client_attempt_id
+          and challenge.user_id = receipt.user_id and challenge.lesson_id = 'bubble'
+      where receipt.user_id = :userId and receipt.lesson_id = 'bubble'
+          and receipt.assignment_id is null and challenge.assignment_id is null and receipt.receipt_recorded
+      """, nativeQuery = true)
+  List<String> findCompletedBubbleDifficulties(String userId);
 }

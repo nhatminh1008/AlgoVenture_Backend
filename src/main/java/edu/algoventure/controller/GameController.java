@@ -3,6 +3,8 @@ package edu.algoventure.controller;
 import edu.algoventure.dto.response.GameStateResponse;
 import edu.algoventure.dto.response.LessonRuleResponse;
 import edu.algoventure.dto.response.BubbleChallengeResponse;
+import edu.algoventure.dto.response.BubbleNextActionResponse;
+import edu.algoventure.service.impl.BubbleNextActionService;
 import edu.algoventure.dto.response.CurriculumResponse;
 import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.response.SearchChallengeResponse;
@@ -41,6 +43,7 @@ import org.springframework.web.bind.annotation.*;
 public class GameController {
 
     private final GameService gameService;
+    private final BubbleNextActionService bubbleNextActions;
     private final GameFeatures gameFeatures;
     private final AdminService adminService;
     private final SearchChallengeService searchChallenges;
@@ -94,9 +97,10 @@ public class GameController {
     // Cấp đề thử thách Bubble Sort cho người chơi.
     @PostMapping("/me/bubble-challenges")
     public ResponseEntity<BubbleChallengeResponse> issueBubbleChallenge(Authentication authentication,
-                                                                        @RequestParam(required = false) String assignmentId) {
+                                                                        @RequestParam(required = false) String assignmentId,
+                                                                        @RequestParam(required = false) String difficulty) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(gameService.issueBubbleChallenge(authentication, assignmentId));
+                .body(gameService.issueBubbleChallenge(authentication, assignmentId, difficulty));
     }
 
     // Gửi kết quả hoàn thành bài học và lấy tiến độ mới.
@@ -104,6 +108,14 @@ public class GameController {
     public ResponseEntity<GameStateResponse> completeLesson(Authentication authentication,
                                                             @Valid @RequestBody CompleteLessonRequest completion) {
         return ResponseEntity.ok(gameService.complete(authentication, completion));
+    }
+
+    @PostMapping("/me/bubble-next-actions/{attemptId}")
+    public ResponseEntity<BubbleNextActionResponse> recordBubbleNextAction(Authentication authentication,
+            @PathVariable java.util.UUID attemptId) {
+        String user = gameService.user(authentication);
+        bubbleNextActions.record(user, attemptId.toString());
+        return ResponseEntity.ok(bubbleNextActions.latest(user));
     }
 
     // Cấp đề thử thách tìm kiếm cho người chơi.

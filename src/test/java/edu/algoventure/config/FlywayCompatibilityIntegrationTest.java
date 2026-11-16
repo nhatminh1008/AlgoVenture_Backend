@@ -77,11 +77,12 @@ class FlywayCompatibilityIntegrationTest {
 
       var assignmentMigration = historyRow(schema, "34");
       var upgrade = latestFlyway(schema);
-      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      assertEquals(2, upgrade.migrate().migrationsExecuted);
       upgrade.validate();
       assertEquals(assignmentMigration, historyRow(schema, "34"));
 
       assertEquals(ROLE_CHANGE_AUDIT, historyRow(schema, "35").get("script"));
+      assertEquals("V36__bubble_next_actions.sql", historyRow(schema, "36").get("script"));
       assertEquals(originalAudit, auditRowsWithoutRoleChangeFields(schema));
       assertEquals(2, db.queryForObject("SELECT count(*) FROM " + auditTable
           + " WHERE previous_role IS NULL AND requested_role IS NULL AND source IS NULL AND outcome IS NULL",

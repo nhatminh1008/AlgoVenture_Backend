@@ -25,7 +25,7 @@ public interface GameService {
 
     GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v);
 
-    BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId);
+    BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty);
 
     GameStateResponse complete(Authentication auth, CompleteLessonRequest v);
 
