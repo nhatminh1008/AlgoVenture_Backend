@@ -1,0 +1,112 @@
+package edu.algoventure.service;
+
+import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.SortTrace;
+import edu.algoventure.dto.response.*;
+import edu.algoventure.enums.GameDifficulty;
+import edu.algoventure.enums.UserRole;
+import edu.algoventure.exception.ResourceNotFoundException;
+import edu.algoventure.repository.*;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Read-only snapshots: previews never issue challenges or accept submissions. */
+@Service
+@Transactional(readOnly = true)
+@RequiredArgsConstructor
+public class InstructorPreviewService {
+    private final AccountService accounts;
+    private final ClassroomRepository classrooms;
+    private final AssignmentRepository assignments;
+    private final QuizRepository quizzes;
+    private final PortalService portal;
+    private final GameService game;
+    private final LearnerService learner;
+
+    public record Preview(LearnerAssignmentResponse assignment, List<LessonRuleResponse> lessonRules) { }
+
+    private String owner(Authentication auth) {
+        var account = accounts.byEmail(auth.getName());
+        if (!UserRole.INSTRUCTOR.value().equals(account.role())) throw new ResourceNotFoundException();
+        return account.id();
+    }
+
+    private void requireClass(String owner, String classId) {
+        classrooms.findByIdAndInstructorId(classId, owner).filter(c -> c.getArchivedAt() == null)
+            .orElseThrow(ResourceNotFoundException::new);
+    }
+
+    public List<LearnerClassResponse> classes(Authentication auth) {
+        return classrooms.findAllByInstructorIdOrderByCreatedAt(owner(auth)).stream()
+            .filter(c -> c.getArchivedAt() == null)
+            .map(c -> new LearnerClassResponse(c.getId(), c.getName(), "", "", null)).toList();
+    }
+
+    public List<LearnerAssignmentResponse> assignments(Authentication auth, String classId) {
+        requireClass(owner(auth), classId);
+        var result = new ArrayList<LearnerAssignmentResponse>();
+        assignments.findAllByClassId(classId).stream().filter(a -> a.getArchivedAt() == null)
+            .forEach(a -> result.add(challenge(portal.assignment(a), false)));
+        quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream().filter(q -> q.getArchivedAt() == null)
+            .forEach(q -> result.add(quiz(portal.quiz(q))));
+        return List.copyOf(result);
+    }
+
+    public Preview assignment(Authentication auth, String id) {
+        String owner = owner(auth);
+        var assignment = assignments.findById(id);
+        LearnerAssignmentResponse content;
+        if (assignment.isPresent()) {
+            var row = assignment.get();
+            requireClass(owner, row.getClassId());
+            if (row.getArchivedAt() != null) throw new ResourceNotFoundException();
+            content = challenge(portal.assignment(row), true);
+        } else {
+            var row = quizzes.findById(id).filter(q -> q.getArchivedAt() == null)
+                .orElseThrow(ResourceNotFoundException::new);
+            requireClass(owner, row.getClassId());
+            content = quiz(portal.quiz(row));
+        }
+        return new Preview(content, game.lessonRules());
+    }
+
+    private LearnerAssignmentResponse challenge(AssignmentResponse assignment, boolean resolveInputs) {
+        Map<String, Map<String, Object>> configs = new LinkedHashMap<>(assignment.getLessonConfigs());
+        if (resolveInputs) {
+            var rules = game.lessonRules();
+            for (String lesson : assignment.getLessonIds()) {
+                boolean collection = CollectionTrace.supports(lesson);
+                if (!collection && !"bubble".equals(lesson) && !SortTrace.supports(lesson)) continue;
+                var custom = !collection || CollectionTrace.supportsAssignmentConfig(lesson) ? configs.get(lesson) : null;
+                var difficulty = custom == null ? GameDifficulty.HARD
+                    : GameDifficulty.fromValue(Objects.toString(custom.get("difficulty"), "easy"));
+                int limit = rules.stream().filter(r -> r.getId().equals(lesson))
+                    .mapToInt(LessonRuleResponse::getTimeLimit).findFirst().orElse(300);
+                if (custom != null && custom.get("timeLimitSeconds") instanceof Number number) limit = number.intValue();
+                Object input = custom == null ? null : custom.get("input");
+                if (input == null)
+                    input = collection ? CollectionChallengeService.createInput(difficulty)
+                        : SortChallengeService.createInput(lesson, difficulty);
+                configs.put(lesson, Map.of("difficulty", difficulty.value(), "timeLimitSeconds", limit, "input", input));
+            }
+        }
+        return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
+            assignment.getDescription(), learner.deadline(assignment.getDue()), "challenge", assignment.getLessonIds(), List.of(),
+            configs, null, null, null);
+    }
+
+    private LearnerAssignmentResponse quiz(QuizResponse quiz) {
+        var questions = quiz.getQuestions().stream().map(q -> {
+            int correct = -1;
+            for (int i = 0; i < q.getOptions().size(); i++)
+                if (q.getOptions().get(i).getId().equals(q.getCorrectOptionId())) correct = i;
+            return new LearnerQuestionResponse(q.getId(), q.getPrompt(),
+                q.getOptions().stream().map(QuizOptionResponse::getText).toList(), q.getPoints(), correct, q.getExplanation());
+        }).toList();
+        return new LearnerAssignmentResponse(quiz.getId(), quiz.getClassId(), quiz.getTitle(), quiz.getDescription(),
+            learner.deadline(quiz.getDue()), "quiz", List.of(), questions, null, null, null, null);
+    }
+}

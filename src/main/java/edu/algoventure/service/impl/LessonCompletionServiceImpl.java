@@ -11,6 +11,7 @@ import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
+import edu.algoventure.dto.response.LessonAttemptScore;
 import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.AttemptStatus;
 import edu.algoventure.enums.GameDifficulty;
@@ -22,6 +23,7 @@ import edu.algoventure.model.AcceptedAttempt;
 import edu.algoventure.model.AcceptedAttemptId;
 import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.LearningAttemptId;
+import edu.algoventure.model.LearningInteractionId;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AcceptedAttemptRepository;
@@ -38,6 +40,9 @@ import edu.algoventure.service.SearchChallengeService;
 import edu.algoventure.service.CollectionChallengeService;
 import edu.algoventure.service.GraphChallengeService;
 import edu.algoventure.service.SortChallengeService;
+import edu.algoventure.service.InsertionAttemptScores;
+import edu.algoventure.service.OfficialLessonScores;
+import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
@@ -74,13 +79,17 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final CollectionChallengeService collectionChallenges;
   private final GraphChallengeService graphChallenges;
   private final SortChallengeService sortChallenges;
+  private final InsertionAttemptScores insertionScores;
+  private final OfficialLessonScores officialScores;
+  private final AchievementService achievements;
   private final LinkedRouteChallengeService linkedRoutes;
   private final TreeTraversalChallengeService treeTraversals;
   private final TreeWorkChallengeService treeWork;
   private final MatrixChallengeService matrixChallenges;
 
   @Override
-  public void complete(String userId, CompleteLessonRequest request) {
+  public LessonAttemptScore complete(String userId, CompleteLessonRequest request) {
+    Instant submittedAt = Instant.now();
     String lessonId = request.getLessonId();
     String assignmentId = request.getAssignmentId();
     String attemptId = request.getClientAttemptId().toString();
@@ -89,23 +98,60 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
 
     // Serialize receipt checks, evidence reads and award writes for this learner.
     accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
-    if (alreadyAccepted(userId, attemptId, lessonId, stage, assignmentId)) return;
+    if (alreadyAccepted(userId, attemptId, lessonId, stage, assignmentId)) {
+      return officialScores.find(userId, attemptId).orElse(null);
+    }
 
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     if (searchChallenges.supports(lessonId)) searchChallenges.verify(userId, request);
-    if (CollectionTrace.supports(lessonId)) collectionChallenges.verify(userId, request);
+    if (CollectionTrace.supports(lessonId)) collectionChallenges.verify(userId, request, submittedAt);
     if (GraphTrace.supports(lessonId)) graphChallenges.verify(userId, request);
-    if (SortTrace.supports(lessonId)) sortChallenges.verify(userId, request);
+    LessonAttemptScore score = null;
+    if (SortTrace.supports(lessonId)) {
+      var verified = sortChallenges.verify(userId, request, submittedAt);
+      if ("insertion".equals(lessonId)) {
+        score = insertionScores.calculate(userId, request, verified).orElse(null);
+        if (!verified.receivedBeforeDeadline() && score == null) throw SortChallengeService.expired();
+      }
+    }
     if (linkedRoutes.supports(lessonId)) linkedRoutes.verify(userId, request);
     if (treeTraversals.supports(lessonId)) treeTraversals.verify(userId, request);
     if (TreeWorkTrace.supports(lessonId)) treeWork.verify(userId, request);
-    if (MatrixTrace.supports(lessonId)) matrixChallenges.verify(userId, request);
+    if (MatrixTrace.supports(lessonId)) {
+      matrixChallenges.verify(userId, request);
+      verifyMatrixCompletion(userId, attemptId, lessonId, stage, assignmentId);
+    }
     Instant completedAt = assignment == null
         ? completeMapLesson(userId, lessonId, attemptId, stage)
         : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
-    acceptedAttempts.save(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
-        assignment == null ? portal.id() : null, completedAt));
+    if (!"insertion".equals(lessonId)) score = officialScores.calculate(userId, request).orElse(null);
+    var receipt = AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
+        assignment == null ? portal.id() : null, completedAt);
+    acceptedAttempts.saveAndFlush(receipt);
+    if (score != null) officialScores.persist(userId, score);
+    achievements.award(userId, attemptId, lessonId, stage, assignmentId, score);
+    return score;
+  }
+
+  private void verifyMatrixCompletion(String userId, String attemptId, String lessonId, int stage, String assignmentId) {
+    var attempt = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
+        .filter(row -> lessonId.equals(row.getLessonId()) && row.getStatus() == AttemptStatus.COMPLETED)
+        .orElseThrow(() -> ApplicationException.validationFailed("Chưa có nhật ký Matrix hoàn chỉnh cho lượt này."));
+    var metadata = portal.decode(attempt.getMetadata(), JsonNode.class);
+    String source = assignmentId == null ? PracticeSource.MAP.value() : PracticeSource.CLASSROOM.value();
+    if (stage != 1 || metadata.path("stage").asInt() != stage || !source.equals(metadata.path("source").asText())
+        || !Objects.equals(assignmentId, metadata.path("assignmentId").asText(null))
+        || !"gameplay-v1".equals(metadata.path("engineVersion").asText()) || !"play".equals(metadata.path("mode").asText())
+        || !attemptId.equals(metadata.path("serverChallengeId").asText()) || metadata.hasNonNull("activity")) {
+      throw ApplicationException.validationFailed("Nhật ký Matrix không khớp lượt hoàn thành.");
+    }
+    var terminalId = new LearningInteractionId(userId, attemptId, attempt.getEventCount());
+    boolean verified = learningInteractions.findById(terminalId)
+        .filter(row -> "completed".equals(row.getKind()))
+        .map(row -> portal.decode(row.getEvaluation(), JsonNode.class).path("matrixCompletionVerified").asBoolean(false))
+        .orElse(false);
+    if (!verified) throw ApplicationException.validationFailed("Máy chủ chưa xác minh đủ ba chặng Matrix.");
   }
 
   private boolean alreadyAccepted(String userId, String attemptId, String lessonId, int stage, String assignmentId) {
@@ -127,7 +173,8 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var lesson = publishedLesson(lessonId);
     boolean linked = lessonId.startsWith("linked-");
     if (!linked && stage != 1) throw ApplicationException.validationFailed("Chặng học không hợp lệ.");
-    if ("bubble".equals(lessonId)) verifyBubbleCompletion(userId, attemptId, null, false);
+    boolean unlocksNext = !"bubble".equals(lessonId)
+        || verifyBubbleCompletion(userId, attemptId, null, false) != GameDifficulty.MEDIUM;
 
     var completion = loadCompletion(userId);
     requirePrerequisites(lesson, completion);
@@ -137,7 +184,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
 
     var now = Instant.now();
     var completedAt = linked ? now.truncatedTo(ChronoUnit.MICROS) : now;
-    if (!completion.isComplete(lessonId) && !completion.hasLinkedStage(lessonId, stage)) {
+    if (unlocksNext && !completion.isComplete(lessonId) && !completion.hasLinkedStage(lessonId, stage)) {
       completions.save(new CompletionRecord(portal.id(), userId, lessonId, stage, completedAt));
       completion.add(lessonId, stage, completedAt);
     }
@@ -236,7 +283,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     return true;
   }
 
-  private void verifyBubbleCompletion(String userId, String attemptId, String assignmentId, boolean custom) {
+  private GameDifficulty verifyBubbleCompletion(String userId, String attemptId, String assignmentId, boolean custom) {
     var attempt = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
         .filter(log -> log.getStatus() == AttemptStatus.COMPLETED && "bubble".equals(log.getLessonId()))
         .orElseThrow(() -> ApplicationException.validationFailed("Chưa có nhật ký hoàn thành Bubble Sort hợp lệ."));
@@ -251,15 +298,17 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
         || !(metadata.get("input") instanceof List<?> input) || !input.equals(portal.decode(challenge.getInputJson()))) {
       throw ApplicationException.validationFailed("Nhật ký Bubble Sort không khớp đề máy chủ đã cấp.");
     }
-    if (custom) return;
+    var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());
+    if (custom) return difficulty;
 
-    if (!GameDifficulty.HARD.value().equals(challenge.getDifficulty()) || input.size() != 8
-        || new HashSet<>(input).size() != 8
+    if ((assignmentId != null && difficulty != GameDifficulty.HARD) || input.size() != GameServiceImpl.bubbleSize(difficulty)
+        || new HashSet<>(input).size() != input.size()
         || input.stream().anyMatch(value -> !(value instanceof Integer n) || n < 1 || n > 19)) {
-      throw ApplicationException.validationFailed("Hãy hoàn thành thử thách Bubble Sort ở mức Khó.");
+      throw ApplicationException.validationFailed("Đề Bubble Sort không hợp lệ cho độ khó này.");
     }
     if (!learningInteractions.existsByUserIdAndClientAttemptIdAndKind(userId, attemptId, "move")) {
       throw ApplicationException.validationFailed("Lượt Bubble Sort phải có thao tác đổi chỗ.");
     }
+    return difficulty;
   }
 }

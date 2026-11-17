@@ -25,6 +25,8 @@ public class AssignmentTemplate {
     private String description;
     @Column(name = "locked_at")
     private OffsetDateTime lockedAt;
+    @Column(name = "archived_at")
+    private OffsetDateTime archivedAt;
     @OneToMany(mappedBy = "assignmentTemplate", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("sortOrder ASC")
     @BatchSize(size = 50)
@@ -48,6 +50,10 @@ public class AssignmentTemplate {
 
     public void lock(OffsetDateTime lockedAt) {
         if (this.lockedAt == null) this.lockedAt = lockedAt;
+    }
+
+    public void archive(OffsetDateTime archivedAt) {
+        this.archivedAt = archivedAt;
     }
 
     public String getLessonIds() {

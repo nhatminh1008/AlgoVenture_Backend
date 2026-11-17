@@ -3,7 +3,9 @@ package edu.algoventure.exception;
 import edu.algoventure.dto.response.ApiErrorResponse;
 
 import java.util.LinkedHashMap;
+import java.util.Map;
 
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -49,7 +51,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
-    public ApiErrorResponse handleDataConflict() {
+    public ApiErrorResponse handleDataConflict(DataIntegrityViolationException exception) {
+        for (Throwable cause = exception.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation
+                    && "uq_active_assignment_template_instructor_title".equals(violation.getConstraintName())) {
+                String message = "Tên bộ thử thách này đã được sử dụng.";
+                return new ApiErrorResponse(message, Map.of("title", message));
+            }
+        }
         return new ApiErrorResponse("Dữ liệu bị trùng hoặc vẫn đang được sử dụng.", null);
     }
 

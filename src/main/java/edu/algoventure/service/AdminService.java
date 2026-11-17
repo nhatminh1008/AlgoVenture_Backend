@@ -5,6 +5,7 @@ import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.FeatureResponse;
+import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
 import edu.algoventure.dto.response.AdminExportResponse;
@@ -35,6 +36,8 @@ public interface AdminService {
     AccountResponse updateMyProfile(Authentication a, UpdateAdminProfileRequest v);
 
     List<AlgorithmResponse> algorithms();
+
+    List<InsertionScoringVersion> scoringHistory(String lesson, Long beforeVersion);
 
     List<AlgorithmResponse> configure(Authentication a, String id, UpdateAlgorithmRequest v);
 

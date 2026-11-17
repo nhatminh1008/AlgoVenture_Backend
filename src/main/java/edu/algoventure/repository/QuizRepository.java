@@ -17,6 +17,8 @@ public interface QuizRepository extends JpaRepository<Quiz, String> {
 
     List<Quiz> findAllByClassIdInOrderByCreatedAt(List<String> classIds);
 
+    Optional<Quiz> findByClassIdAndIdAndStatusNot(String classId, String id, QuizStatus status);
+
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("""
             select quiz from Quiz quiz where quiz.id = :id and exists (

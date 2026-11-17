@@ -796,6 +796,8 @@ class PortalIntegrationTest {
         .andExpect(jsonPath("$.title").value("Updated draft"));
     mvc.perform(delete(draftPath).session(instructor).with(csrf()))
         .andExpect(status().isNoContent());
+    mvc.perform(get("/api/instructor/state").session(instructor)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.quizzes[?(@.id == '%s')]", draftId).isEmpty());
     String qid =
         body(mvc.perform(
                     post("/api/instructor/quizzes")
@@ -813,6 +815,8 @@ class PortalIntegrationTest {
                 .with(csrf()))
         .andExpect(status().isBadRequest());
     mvc.perform(delete("/api/instructor/quizzes/" + qid).session(instructor).with(csrf()))
+        .andExpect(status().isBadRequest());
+    mvc.perform(delete("/api/instructor/assignments/" + qid).session(instructor).with(csrf()))
         .andExpect(status().isBadRequest());
     mvc.perform(
             put("/api/instructor/quizzes/" + qid)

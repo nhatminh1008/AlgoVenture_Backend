@@ -111,7 +111,7 @@ class ClassroomArchiveIntegrationTest {
     String uid = idOf("archive-history@example.test");
     read(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", learner), 201);
 
-    String challenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid)), 201).path("id").asText();
+    String challenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid, "Graph history")), 201).path("id").asText();
     String quiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "History quiz")), 201).path("id").asText();
     String secondQuiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Open until archive")), 201).path("id").asText();
     var accepted = graphProof(challenge, learner);
@@ -129,11 +129,11 @@ class ClassroomArchiveIntegrationTest {
     assertEquals(100, before.path("score").asInt());
 
     String challengeDelete = "/api/instructor/assignments/" + challenge;
-    archive(challengeDelete, owner).andExpect(status().isNoContent());
-    String challengeAt = archiveTime("assignments", challenge);
-    archive(challengeDelete, owner).andExpect(status().isNoContent());
-    assertEquals(challengeAt, archiveTime("assignments", challenge));
-    archive("/api/instructor/assignments/" + quiz, owner).andExpect(status().isNoContent());
+    archive(challengeDelete, owner).andExpect(status().isConflict());
+    archive("/api/instructor/assignments/" + quiz, owner).andExpect(status().isBadRequest());
+    // Model historical rows archived before deletion was limited to drafts.
+    fixtures.update("UPDATE assignments SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", challenge);
+    fixtures.update("UPDATE quizzes SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", quiz);
     submitGraph(pending, learner).andExpect(status().isConflict());
     submitGraph(accepted, learner).andExpect(status().isOk());
     mvc.perform(graphIssue(challenge, learner)).andExpect(status().isConflict());
@@ -141,7 +141,7 @@ class ClassroomArchiveIntegrationTest {
     assertEquals(quizResult, read(quizSubmit(quiz, quizClaim, learner), 201));
     assertEquals(1, read(get("/api/learner/classes/" + cid + "/assignments").header("Authorization", learner), 200).size());
 
-    String openChallenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid)), 201)
+    String openChallenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid, "Open graph challenge")), 201)
         .path("id").asText();
     var openProof = graphProof(openChallenge, learner);
     var gameAccess = get("/api/game/me/assignment-lesson-access").header("Authorization", learner)
@@ -158,7 +158,7 @@ class ClassroomArchiveIntegrationTest {
         .andExpect(status().isConflict());
     mvc.perform(delete("/api/learner/classes/" + cid).header("Authorization", learner))
         .andExpect(status().isConflict());
-    mvc.perform(write(post("/api/instructor/assignments"), owner, challengeBody(cid))).andExpect(status().isConflict());
+    mvc.perform(write(post("/api/instructor/assignments"), owner, challengeBody(cid, "Cannot deliver"))).andExpect(status().isConflict());
     mvc.perform(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Cannot publish"))).andExpect(status().isConflict());
     submitGraph(openProof, learner).andExpect(status().isConflict());
     mvc.perform(quizSubmit(secondQuiz, quizClaim(), learner)).andExpect(status().isConflict());
@@ -200,8 +200,8 @@ class ClassroomArchiveIntegrationTest {
     return Map.of("name", name, "description", "", "level", "basic");
   }
 
-  private Map<String, Object> challengeBody(String cid) {
-    return Map.of("classId", cid, "title", "Graph challenge", "description", "", "status", "Active",
+  private Map<String, Object> challengeBody(String cid, String title) {
+    return Map.of("classId", cid, "title", title, "description", "", "status", "Active",
         "due", LocalDate.now().plusDays(2), "lessonIds", List.of("graph-basics"));
   }
 

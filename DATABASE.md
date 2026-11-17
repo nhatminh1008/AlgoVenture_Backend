@@ -2,7 +2,11 @@
 
 Schema có **31 bảng nghiệp vụ và 1 bảng hạ tầng Flyway**. V28 hợp nhất dữ liệu game, V29 thêm giới hạn thời gian cho từng đề, V30 và V31 cập nhật chủ đề lớp học, V32 thêm liên kết Google, V33 thêm tên đăng nhập và phiên hoàn thiện tài khoản, V34 thêm đề dùng chung và danh sách người nhận. V35 bổ sung chi tiết audit đổi vai trò. Dùng lịch sử Flyway để kiểm tra phiên bản của database đang triển khai.
 
-Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu. Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentTemplateAlgorithmId` là kiểu khóa Java. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học.
+Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu.
+
+Flyway nạp SQL từ `src/main/resources/db/migration` và ba migration Java trong package `db.migration`. V9 tách Stack/Queue, V10 tách các bài Tree và giữ tiến độ cũ, V14 chuyển role/status sang SMALLINT. Các phiên bản này đã phát hành dưới dạng JDBC và cần giữ để Flyway xác thực được lịch sử đã áp dụng.
+
+Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentTemplateAlgorithmId` là kiểu khóa Java. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học.
 
 ## 31 bảng nghiệp vụ
 

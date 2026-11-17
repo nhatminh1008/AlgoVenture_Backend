@@ -7,6 +7,7 @@ import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.FeatureResponse;
+import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
 import edu.algoventure.dto.response.AdminExportResponse;
@@ -14,6 +15,7 @@ import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
 
 import java.util.List;
+import java.util.UUID;
 
 import edu.algoventure.dto.request.CreateUserRequest;
 import edu.algoventure.dto.request.SetClassroomLockRequest;
@@ -22,6 +24,9 @@ import edu.algoventure.dto.request.UpdateFeatureRequest;
 import edu.algoventure.dto.request.UpdateAdminProfileRequest;
 import edu.algoventure.dto.request.UpdateSettingsRequest;
 
+import edu.algoventure.dto.request.AchievementRuleRequest;
+import edu.algoventure.dto.response.AchievementRuleResponse;
+import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.AdminService;
 import edu.algoventure.service.CatalogService;
 import jakarta.validation.Valid;
@@ -37,18 +42,18 @@ import org.springframework.web.bind.annotation.*;
 public class AdminController {
 
     private final AdminService adminService;
+    private final AchievementService achievements;
     private final CatalogService catalog;
-
     @GetMapping("/users")
     public ResponseEntity<List<AccountResponse>> getAllUsers() {
         return ResponseEntity.ok(adminService.allUsers());
     }
 
+    // Kiểm tra quyền khóa và mở khóa tài khoản.
     @GetMapping("/users/access-actions")
     public ResponseEntity<Void> accountAccessActions() {
         return ResponseEntity.noContent().build();
     }
-
     @PostMapping("/users")
     public ResponseEntity<AccountResponse> createUser(Authentication authentication,
                                                       @Valid @RequestBody CreateUserRequest createUser) {
@@ -68,6 +73,7 @@ public class AdminController {
         return ResponseEntity.noContent().build();
     }
 
+    // Đổi vai trò của tài khoản.
     @PutMapping("/users/{userId}/role")
     public AccountResponse changeUserRole(Authentication authentication, @PathVariable String userId,
                                           @Valid @RequestBody RoleChange request) {
@@ -76,17 +82,26 @@ public class AdminController {
 
     public record RoleChange(@NotNull UserRole role) {}
 
+    // Cập nhật hồ sơ của quản trị viên đang đăng nhập.
     @PutMapping("/me/profile")
     public ResponseEntity<AccountResponse> updateMyProfile(Authentication authentication,
                                                            @Valid @RequestBody UpdateAdminProfileRequest profile) {
         return ResponseEntity.ok(adminService.updateMyProfile(authentication, profile));
     }
 
+    // Lấy danh sách thuật toán và cấu hình hiện tại.
     @GetMapping("/algorithms")
     public ResponseEntity<List<AlgorithmResponse>> getAlgorithms() {
         return ResponseEntity.ok(adminService.algorithms());
     }
 
+    @GetMapping("/algorithms/{algorithmId}/scoring-versions")
+    public List<InsertionScoringVersion> scoringHistory(@PathVariable String algorithmId,
+                                                     @RequestParam(required = false) Long beforeVersion) {
+        return adminService.scoringHistory(algorithmId, beforeVersion);
+    }
+
+    // Cập nhật cấu hình cho một thuật toán.
     @PutMapping("/algorithms/{algorithmId}")
     public ResponseEntity<List<AlgorithmResponse>> configureAlgorithm(Authentication authentication,
                                                                       @PathVariable String algorithmId,
@@ -94,11 +109,31 @@ public class AdminController {
         return ResponseEntity.ok(adminService.configure(authentication, algorithmId, algorithm));
     }
 
+    @GetMapping("/achievements")
+    public List<AchievementRuleResponse> achievementRules() {
+        return achievements.rules();
+    }
+
+    @PostMapping("/achievements")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AchievementRuleResponse createAchievement(Authentication authentication,
+                                                     @Valid @RequestBody AchievementRuleRequest request) {
+        return achievements.save(null, adminService.actor(authentication), request);
+    }
+
+    @PutMapping("/achievements/{id}")
+    public AchievementRuleResponse updateAchievement(Authentication authentication, @PathVariable UUID id,
+                                                     @Valid @RequestBody AchievementRuleRequest request) {
+        return achievements.save(id.toString(), adminService.actor(authentication), request);
+    }
+
+    // Lấy trạng thái các tính năng.
     @GetMapping("/features")
     public ResponseEntity<List<FeatureResponse>> getFeatures() {
         return ResponseEntity.ok(adminService.features());
     }
 
+    // Bật hoặc tắt một tính năng.
     @PutMapping("/features/{featureId}")
     public ResponseEntity<List<FeatureResponse>> toggleFeature(Authentication authentication,
                                                                @PathVariable String featureId,
@@ -106,6 +141,7 @@ public class AdminController {
         return ResponseEntity.ok(adminService.toggle(authentication, featureId, feature));
     }
 
+    // Lấy cấu hình hệ thống.
     @GetMapping("/settings")
     public ResponseEntity<SystemSettingsResponse> getSettings() {
         return ResponseEntity.ok(adminService.settings());
@@ -127,11 +163,13 @@ public class AdminController {
         return ResponseEntity.ok(adminService.export());
     }
 
+    // Lấy danh mục chủ đề thuật toán.
     @GetMapping("/curriculum")
     public ResponseEntity<JsonNode> getCurriculum() {
         return ResponseEntity.ok(catalog.algorithmTopics());
     }
 
+    // Lấy danh sách tất cả lớp học.
     @GetMapping("/classes")
     public ResponseEntity<List<ClassroomResponse>> getAllClasses() {
         return ResponseEntity.ok(adminService.classes());
@@ -143,11 +181,13 @@ public class AdminController {
         return ResponseEntity.ok(adminService.setClassLocked(authentication, classId, lock.locked()));
     }
 
+    // Lấy danh sách thành viên của một lớp.
     @GetMapping("/classes/{classId}/members")
     public ResponseEntity<List<ClassMemberResponse>> getMembers(@PathVariable String classId) {
         return ResponseEntity.ok(adminService.members(classId));
     }
 
+    // Lấy các bộ thử thách đã giao trong lớp.
     @GetMapping("/classes/{classId}/challenge-sets")
     public ResponseEntity<List<AssignmentResponse>> getChallengeSets(@PathVariable String classId) {
         return ResponseEntity.ok(adminService.challengeSets(classId));

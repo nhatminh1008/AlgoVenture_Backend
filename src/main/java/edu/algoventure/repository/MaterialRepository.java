@@ -14,8 +14,6 @@ public interface MaterialRepository extends JpaRepository<Material, String> {
 
     List<Metadata> findAllByClassIdOrderByUploadedAtDesc(String classId);
 
-    long countByIdInAndClassId(List<String> ids, String classId);
-
     interface Metadata {
         String getId();
 

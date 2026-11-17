@@ -22,4 +22,8 @@ public interface AlgorithmRepository extends JpaRepository<Algorithm, String> {
 
     @Query("select algorithm from Algorithm algorithm where algorithm.status <> :retired order by algorithm.id")
     List<Algorithm> findCurrent(AlgorithmStatus retired);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select algorithm from Algorithm algorithm where algorithm.id in :ids order by algorithm.id")
+    List<Algorithm> lockForDelivery(List<String> ids);
 }

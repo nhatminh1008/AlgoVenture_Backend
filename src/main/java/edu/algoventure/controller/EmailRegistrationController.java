@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class EmailRegistrationController {
     private final EmailRegistrationService registrations;
 
+    // Bắt đầu xác minh email đăng ký bằng mã OTP.
     @PostMapping
     public ResponseEntity<EmailRegistrationService.Challenge> start(
             @Valid @RequestBody RegistrationRequests.Start body, HttpServletRequest request) {
@@ -30,12 +31,14 @@ public class EmailRegistrationController {
                 .body(registrations.start(body.email(), request.getRemoteAddr()));
     }
 
+    // Gửi lại mã OTP cho yêu cầu đăng ký hiện tại.
     @PostMapping("/{id}/resend")
     public ResponseEntity<EmailRegistrationService.Challenge> resend(@PathVariable UUID id, HttpServletRequest request) {
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
                 .body(registrations.resend(id, request.getRemoteAddr()));
     }
 
+    // Xác minh mã OTP để tiếp tục đăng ký.
     @PostMapping("/verify")
     public ResponseEntity<EmailRegistrationService.Verified> verify(
             @Valid @RequestBody RegistrationRequests.Verify body, HttpServletRequest request) {

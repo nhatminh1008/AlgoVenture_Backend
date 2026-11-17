@@ -14,6 +14,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import java.time.Instant;
 import java.util.*;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,7 @@ class LearnerIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
   @Autowired PortalService store;
+  @Autowired GameChallengeRepository challenges;
   long nextGameId = 100;
 
   JsonNode postJson(String path, MockHttpSession session, Object body) throws Exception {
@@ -58,6 +61,68 @@ class LearnerIntegrationTest {
   }
   JsonNode getJson(String path, MockHttpSession session) throws Exception {
     return json.readTree(mvc.perform(get(path).session(session)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+  }
+
+  @Test void instructorPreviewIsOwnerOnlyReadOnlyAndPreservesAssignmentConfiguration() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var admin = login("admin@algoventure.edu", "Admin@Test123");
+    String learnerToken = learner("preview-student@example.test");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Preview class", "description", "", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    var assignment = postJson("/api/instructor/assignments", teacher, Map.of(
+        "classId", classId, "title", "Preview sort", "description", "", "status", "Draft",
+        "lessonIds", List.of("bubble", "selection", "merge", "stack-push"), "due", "2099-12-01",
+        "lessonConfigs", Map.of(
+            "bubble", Map.of("input", List.of(8, 3, -1, 3, 2), "difficulty", "easy", "timeLimitSeconds", 90),
+            "stack-push", Map.of("input", List.of(4, 2), "difficulty", "medium", "timeLimitSeconds", 60))));
+    var question = Map.of("id", "q1", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "A is correct", "points", 3);
+    var quiz = postJson("/api/instructor/quizzes", teacher, Map.of("classId", classId,
+        "title", "Preview quiz", "description", "", "status", "Draft", "questions", List.of(question), "materialIds", List.of()));
+    postJson("/api/admin/users", admin, Map.of("email", "preview-other@example.test", "name", "Other teacher",
+        "password", "Instructor@Test123", "role", "instructor"));
+    String teacherToken = gameToken("instructor@algoventure.edu", "Instructor@Test123");
+    String otherToken = gameToken("preview-other@example.test", "Instructor@Test123");
+    String adminToken = gameToken("admin@algoventure.edu", "Admin@Test123");
+    var tables = List.of("game_challenges", "completion_records", "accepted_attempts", "learning_attempts", "quiz_attempts", "lesson_progress", "enrollments");
+    var before = new HashMap<String, Long>();
+    for (String table : tables) before.put(table, fixtures.scalar("SELECT COUNT(*) FROM " + table, Long.class));
+    String base = "/api/game/instructor-preview";
+    assertEquals(classId, getJson(base + "/classes", teacherToken).get(0).path("id").asText());
+    assertEquals(2, getJson(base + "/classes/" + classId + "/assignments", teacherToken).size());
+    String path = base + "/assignments/" + assignment.path("id").asText();
+    var preview = getJson(path, teacherToken);
+    assertEquals("2099-12-01T17:00:00Z", preview.at("/assignment/dueAt").asText());
+    assertEquals(json.valueToTree(List.of(4, 2)), preview.at("/assignment/lessonConfigs/stack-push/input"));
+    assertEquals("medium", preview.at("/assignment/lessonConfigs/stack-push/difficulty").asText());
+    assertEquals(60, preview.at("/assignment/lessonConfigs/stack-push/timeLimitSeconds").asInt());
+    assertEquals(json.valueToTree(List.of(8, 3, -1, 3, 2)), preview.at("/assignment/lessonConfigs/bubble/input"));
+    assertEquals(90, preview.at("/assignment/lessonConfigs/bubble/timeLimitSeconds").asInt());
+    assertEquals("easy", preview.at("/assignment/lessonConfigs/bubble/difficulty").asText());
+    assertEquals("hard", preview.at("/assignment/lessonConfigs/selection/difficulty").asText());
+    assertEquals(10, preview.at("/assignment/lessonConfigs/merge/input").size());
+    var quizPreview = getJson(base + "/assignments/" + quiz.path("id").asText(), teacherToken);
+    assertEquals(0, quizPreview.at("/assignment/questions/0/correctIndex").asInt(-1));
+    assertEquals(3, quizPreview.at("/assignment/questions/0/points").asInt());
+    for (String token : List.of(learnerToken, adminToken)) {
+      mvc.perform(get(path).header("Authorization", token)).andExpect(status().isForbidden());
+      mvc.perform(get(base + "/classes").header("Authorization", token)).andExpect(status().isForbidden());
+    }
+    mvc.perform(get(path).header("Authorization", otherToken)).andExpect(status().isNotFound());
+    mvc.perform(get(base + "/classes/" + classId + "/assignments").header("Authorization", otherToken)).andExpect(status().isNotFound());
+    mvc.perform(get(base + "/assignments/" + quiz.path("id").asText()).header("Authorization", otherToken)).andExpect(status().isNotFound());
+    mvc.perform(post("/api/learner/assignments/" + quiz.path("id").asText() + "/attempts")
+        .header("Authorization", teacherToken).contentType("application/json")
+        .content("{\"clientAttemptId\":\"" + UUID.randomUUID() + "\",\"answers\":[]}"))
+        .andExpect(status().isForbidden());
+    for (String table : tables) assertEquals(before.get(table), fixtures.scalar("SELECT COUNT(*) FROM " + table, Long.class), table);
+  }
+
+  private String gameToken(String email, String password) throws Exception {
+    return "Bearer " + postJson("/api/game/auth/login", (MockHttpSession)null,
+        Map.of("email", email, "password", password)).path("token").asText();
   }
 
   @Test void reusableTemplateLocksAndDeliveryOnlyCountsForSelectedStudentsAndAssignment() throws Exception {
@@ -86,10 +151,25 @@ class LearnerIntegrationTest {
     assertEquals(assignmentId, postJson(deliveryPath, teacher, delivery).path("id").asText());
     mvc.perform(put(templatePath + "/" + assignmentTemplateId).session(teacher).with(csrf())
         .contentType("application/json").content(json.writeValueAsString(contents))).andExpect(status().isConflict());
+    mvc.perform(delete(templatePath + "/" + assignmentTemplateId).session(teacher).with(csrf()))
+        .andExpect(status().isConflict());
+    mvc.perform(delete("/api/instructor/assignments/" + assignmentId).session(teacher).with(csrf()))
+        .andExpect(status().isConflict());
     var duplicate = postJson(templatePath + "/" + assignmentTemplateId + "/duplicate", teacher, Map.of());
     assertFalse(duplicate.path("locked").asBoolean());
+    assertEquals("Matrix practice (bản sao)", duplicate.path("title").asText());
     assertNotEquals(assignmentTemplateId, duplicate.path("id").asText());
     assertEquals(template.path("algorithmIds"), duplicate.path("algorithmIds"));
+    String duplicateId = duplicate.path("id").asText();
+    String duplicatePath = templatePath + "/" + duplicateId;
+    mvc.perform(delete(duplicatePath).session(teacher).with(csrf())).andExpect(status().isNoContent());
+    mvc.perform(get(templatePath).session(teacher)).andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == '%s')]", duplicateId).isEmpty());
+    mvc.perform(put(duplicatePath).session(teacher).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(contents))).andExpect(status().isNotFound());
+    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("assignmentTemplateId", duplicateId, "recipientUserIds", List.of(selectedUserId),
+            "due", "2099-12-01", "deliveryRequestId", UUID.randomUUID())))).andExpect(status().isNotFound());
 
     var otherClassroom = postJson("/api/instructor/classes", teacher,
         Map.of("name", "Template reuse", "description", "", "level", "basic"));
@@ -108,8 +188,9 @@ class LearnerIntegrationTest {
     var completion = Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", "matrix-transpose", "stage", 1, "assignmentId", assignmentId);
     mvc.perform(post("/api/game/me/completions").header("Authorization", excluded)
         .contentType("application/json").content(json.writeValueAsString(completion))).andExpect(status().isNotFound());
-    var issuedCompletion = solveMatrix(selected, "matrix-transpose", assignmentId);
-    var mapState = postJson("/api/game/me/completions", selected, issuedCompletion);
+    var issued = issuedMatrix(selected, "matrix-transpose", assignmentId);
+    uploadMatrix(selected, issued);
+    var mapState = postJson("/api/game/me/completions", selected, issued.completion());
     assertFalse(mapState.path("completed").has("matrix-transpose"));
     assertTrue(mapState.path("profile").path("history").isEmpty());
     assertEquals(0, fixtures.scalar("SELECT count(*) FROM learner_activity_days WHERE user_id=?", Integer.class, selectedUserId));
@@ -123,6 +204,23 @@ class LearnerIntegrationTest {
       if (!classroomId.equals(student.path("classId").asText())) continue;
       assertEquals(selectedUserId.equals(student.path("userId").asText()) ? 1 : 0, student.path("assignedLessons").asInt());
     }
+
+    String excludedUserId = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, "excluded-assignment@example.test");
+    var overlapping = Map.of("assignmentTemplateId", assignmentTemplateId,
+        "recipientUserIds", List.of(selectedUserId, excludedUserId), "due", "2099-12-05", "deliveryRequestId", UUID.randomUUID());
+    fixtures.update("UPDATE assignments SET due = DATE '2000-01-01' WHERE id = ?", assignmentId);
+    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(overlapping))).andExpect(status().isConflict());
+    mvc.perform(post("/api/instructor/assignments/" + assignmentId + "/close").session(teacher).with(csrf()))
+        .andExpect(status().isNoContent());
+    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(overlapping))).andExpect(status().isConflict());
+    String recipientsPath = deliveryPath + "/" + assignmentTemplateId + "/recipients";
+    assertEquals(json.valueToTree(List.of(selectedUserId)), getJson(recipientsPath, teacher));
+    var supplemental = postJson(deliveryPath, teacher, Map.of("assignmentTemplateId", assignmentTemplateId,
+        "recipientUserIds", List.of(excludedUserId), "due", "2099-12-05", "deliveryRequestId", UUID.randomUUID()));
+    assertEquals(supplemental.path("id").asText(), getJson(assignmentList, excluded).get(0).path("id").asText());
+    assertEquals(2, getJson(recipientsPath, teacher).size());
   }
   @Test void matrixAssignmentsFollowTheMapOrderAndUpdateInstructorProgress() throws Exception {
     var ids = List.of("matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs");
@@ -142,7 +240,8 @@ class LearnerIntegrationTest {
     assertEquals(json.valueToTree(ids), getJson(detailPath, student).path("lessonIds"));
 
     String completePath = "/api/game/me/completions";
-    var first = Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", "matrix", "stage", 1, "assignmentId", assignmentId);
+    UUID firstId = UUID.randomUUID();
+    var first = Map.of("clientAttemptId", firstId, "lessonId", "matrix", "stage", 1, "assignmentId", assignmentId);
     mvc.perform(post(completePath).header("Authorization", outsider).contentType("application/json")
         .content(json.writeValueAsString(first))).andExpect(status().isNotFound());
     mvc.perform(post(completePath).header("Authorization", student).contentType("application/json")
@@ -155,29 +254,68 @@ class LearnerIntegrationTest {
         .filter(value -> value.path("id").asText().equals("matrix-dfs")).findFirst().orElseThrow();
     assertEquals(json.valueToTree(ids.subList(0, 4)), rule.path("prerequisites"));
 
+    completion(student, first).andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", outsider)
         .param("lessonId", "matrix").param("assignmentId", assignmentId)).andExpect(status().isNotFound());
 
+    var invalid = issuedMatrix(student, "matrix", assignmentId);
+    var invalidId = invalid.completion().getClientAttemptId();
+    Collections.swap(invalid.events(), 1, 2);
+    matrixUpload(student, invalidId, invalid).andExpect(status().isBadRequest());
+    Collections.swap(invalid.events(), 1, 2);
+    matrixUpload(student, UUID.randomUUID(), invalid).andExpect(status().isBadRequest());
+    invalid.events().get(1).put("index", 126);
+    uploadMatrix(student, invalid);
+    completion(student, invalid.completion()).andExpect(status().isBadRequest());
+
+    var changedBoard = issuedMatrix(student, "matrix", assignmentId);
+    var changedStage = changedBoard.events().stream().filter(event -> "stage".equals(event.get("kind"))).findFirst().orElseThrow();
+    var snapshot = ((JsonNode) changedStage.get("inputSnapshot")).deepCopy();
+    ((ArrayNode) snapshot.path("values"))
+        .set(0, json.getNodeFactory().numberNode(999));
+    changedStage.put("inputSnapshot", snapshot);
+    uploadMatrix(student, changedBoard);
+    completion(student, changedBoard.completion()).andExpect(status().isBadRequest());
+
+    var skipped = issuedMatrix(student, "matrix", assignmentId);
+    int stageTwo = 1;
+    while (!"stage".equals(skipped.events().get(stageTwo).get("kind"))) stageTwo++;
+    skipped.events().subList(1, stageTwo).clear();
+    for (int index = 0; index < skipped.events().size(); index++) skipped.events().get(index).put("sequence", index + 1);
+    uploadMatrix(student, skipped);
+    completion(student, skipped.completion()).andExpect(status().isBadRequest());
+
     for (int index = 0; index < ids.size(); index++) {
-      var submission = solveMatrix(student, ids.get(index), assignmentId);
+      var issued = issuedMatrix(student, ids.get(index), assignmentId);
+      var submission = issued.completion();
       var actions = submission.getActions();
+      completion(student, submission).andExpect(status().isBadRequest()); // Full proof without its log.
+      uploadMatrix(student, issued);
+      var mismatch = new CompleteLessonRequest(submission.getClientAttemptId(), ids.get((index + 1) % ids.size()),
+          1, assignmentId, actions);
+      completion(student, mismatch).andExpect(status().isBadRequest());
+      mismatch = new CompleteLessonRequest(submission.getClientAttemptId(), submission.getLessonId(),
+          2, assignmentId, actions);
+      completion(student, mismatch).andExpect(status().isBadRequest());
+      mismatch = new CompleteLessonRequest(submission.getClientAttemptId(), submission.getLessonId(), 1, null, actions);
+      completion(student, mismatch).andExpect(status().isBadRequest());
+      completion(outsider, mismatch).andExpect(status().isBadRequest());
+
       int thirdRound = actions.indexOf(new GameplayActionRequest("round", 2));
       submission.setActions(actions.subList(0, thirdRound));
-      expectRejectedMatrixCompletion(student, submission);
+      completion(student, submission).andExpect(status().isBadRequest()); // Complete log, incomplete proof.
       assertEquals(index, getJson(detailPath, student).path("completedLessonIds").size());
       assertEquals(0, fixtures.scalar("SELECT count(*) FROM accepted_attempts WHERE client_attempt_id=?",
           Integer.class, submission.getClientAttemptId().toString()));
+      issued.events().get(1).put("index", 126);
+      matrixUpload(student, submission.getClientAttemptId(), issued).andExpect(status().isConflict());
 
-      var incorrect = new ArrayList<>(actions);
-      var last = incorrect.getLast();
-      incorrect.set(incorrect.size() - 1, new GameplayActionRequest(last.action(), 126, last.target()));
-      submission.setActions(incorrect);
-      expectRejectedMatrixCompletion(student, submission);
       submission.setActions(actions);
       postJson(completePath, student, submission);
       postJson(completePath, student, submission);
       assertEquals(index + 1, getJson(detailPath, student).path("completedLessonIds").size());
     }
+    assertEquals(5, fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE assignment_id=?", Integer.class, assignmentId));
 
     var completed = getJson(detailPath, student).path("completedLessonIds");
     Set<String> completedIds = new HashSet<>();
@@ -191,22 +329,130 @@ class LearnerIntegrationTest {
     assertEquals(100, row.path("progressPercent").asInt());
   }
 
-  private void expectRejectedMatrixCompletion(String token, CompleteLessonRequest submission) throws Exception {
-    mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
-        .content(json.writeValueAsString(submission))).andExpect(status().isBadRequest());
+  @Test void publishedLessonsAreRecheckedWhenDeliveringAnExistingTemplate() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Publication check", "description", "", "level", "basic"));
+    String email = "publication-check@example.test";
+    postJson("/api/learner/classes/join", learner(email), Map.of("code", classroom.path("inviteCode").asText()));
+    String uid = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
+    String template = postJson("/api/instructor/assignment-templates", teacher,
+        Map.of("title", "Two lessons", "description", "", "algorithmIds", List.of("matrix", "selection"))).path("id").asText();
+    var path = "/api/instructor/classes/" + classroom.path("id").asText() + "/assignment-deliveries";
+    var payload = new HashMap<String, Object>(Map.of("assignmentTemplateId", template,
+        "recipientUserIds", List.of(uid), "due", "2099-12-01", "deliveryRequestId", UUID.randomUUID()));
+    String original = postJson(path, teacher, payload).path("id").asText();
+    fixtures.update("UPDATE algorithms SET status='Retired' WHERE id='matrix'");
+    assertEquals(original, postJson(path, teacher, payload).path("id").asText());
+    payload.put("deliveryRequestId", UUID.randomUUID());
+    var retired = deliveryFailure(path, teacher, payload);
+    assertTrue(retired.contains("matrix"));
+    assertFalse(retired.contains("selection"));
+    fixtures.update("UPDATE algorithms SET status='Draft' WHERE id='selection'");
+    var both = deliveryFailure(path, teacher, payload);
+    assertTrue(both.contains("matrix") && both.contains("selection"));
+    assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM assignments WHERE assignment_template_id=?", Integer.class, template));
+    assertEquals(2, fixtures.scalar("SELECT COUNT(*) FROM assignment_template_algorithms WHERE assignment_template_id=?", Integer.class, template));
   }
 
-  private CompleteLessonRequest solveMatrix(String token, String lesson, String assignment) throws Exception {
+  @Test void sortAndCollectionUseTheIssuedTimerForNewCompletionsAndKeepAcceptedRetries() throws Exception {
+    String email = "timed-delivery@example.test";
+    String token = learner(email);
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Timed assignment", "description", "", "level", "basic"));
+    postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
+    var config = Map.of("input", List.of(2, 1), "timeLimitSeconds", 30, "difficulty", "easy");
+    String assignment = postJson("/api/instructor/assignments", teacher,
+        Map.of("classId", classroom.path("id").asText(), "title", "Two timed lessons", "description", "",
+            "status", "Active", "due", "2099-12-01", "lessonIds", List.of("selection", "stack-push"),
+            "lessonConfigs", Map.of("selection", config, "stack-push", config))).path("id").asText();
+    for (String lesson : List.of("selection", "stack-push")) {
+      boolean sort = "selection".equals(lesson);
+      String issuePath = "/api/game/me/" + (sort ? "sort" : "collection") + "-challenges";
+      String old = issueTimed(token, issuePath, assignment, lesson);
+      var row = challenges.findById(old).orElseThrow();
+      Instant limit = row.getIssuedAt().plusSeconds(30);
+      assertTrue(row.acceptsSubmissionAt(limit.minusNanos(1)));
+      assertTrue(row.acceptsSubmissionAt(limit));
+      assertFalse(row.acceptsSubmissionAt(limit.plusNanos(1)));
+      var actions = sort ? List.of(Map.of("action", "select", "index", 1)) :
+          List.of(Map.of("action", "push", "index", 0), Map.of("action", "push", "index", 1));
+      var body = new HashMap<String, Object>(Map.of("clientAttemptId", old, "lessonId", lesson,
+          "stage", 1, "assignmentId", assignment, "actions", actions));
+      fixtures.update("UPDATE game_challenges SET issued_at = CURRENT_TIMESTAMP - INTERVAL '2 minutes' WHERE id=?", old);
+      var late = completion(token, body).andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+      assertTrue(late.contains("hết hạn"));
+      body.put("issuedAt", Instant.now());
+      body.put("timeLimitSeconds", 3600);
+      completion(token, body).andExpect(status().isBadRequest());
+      body.remove("issuedAt");
+      body.remove("timeLimitSeconds");
+      String fresh = issueTimed(token, issuePath, assignment, lesson);
+      assertNotEquals(old, fresh);
+      completion(token, body).andExpect(status().isBadRequest());
+      fixtures.update("UPDATE algorithms SET config = '{\"timeLimit\":3600}' WHERE id=?", lesson);
+      assertEquals(30, challenges.findById(fresh).orElseThrow().getTimeLimitSeconds());
+      body.put("clientAttemptId", fresh);
+      completion(token, body).andExpect(status().isOk());
+      fixtures.update("UPDATE game_challenges SET issued_at = CURRENT_TIMESTAMP - INTERVAL '2 minutes' WHERE id=?", fresh);
+      completion(token, body).andExpect(status().isOk());
+      assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE client_attempt_id=?", Integer.class, old));
+      assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE client_attempt_id=?", Integer.class, fresh));
+    }
+    assertEquals(2, fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id=?", Integer.class, assignment));
+  }
+
+  private String issueTimed(String token, String path, String assignment, String lesson) throws Exception {
+    return json.readTree(mvc.perform(post(path).header("Authorization", token).param("lessonId", lesson)
+        .param("assignmentId", assignment)).andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(30))
+        .andReturn().getResponse().getContentAsString()).path("clientAttemptId").asText();
+  }
+
+  private String deliveryFailure(String path, MockHttpSession teacher, Object payload) throws Exception {
+    return mvc.perform(post(path).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+  }
+
+  private ResultActions completion(String token, Object body) throws Exception {
+    return mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+        .contentType("application/json").content(json.writeValueAsString(body)));
+  }
+
+  private record MatrixRun(CompleteLessonRequest completion, List<Map<String, Object>> events) {}
+
+  private void uploadMatrix(String token, MatrixRun run) throws Exception {
+    matrixUpload(token, run.completion().getClientAttemptId(), run).andExpect(status().isOk());
+  }
+
+  private ResultActions matrixUpload(String token, UUID logId, MatrixRun run) throws Exception {
+    var submission = run.completion();
+    var events = run.events();
+    var payload = Map.ofEntries(Map.entry("schemaVersion", 1), Map.entry("engineVersion", "gameplay-v1"),
+        Map.entry("lessonId", submission.getLessonId()), Map.entry("mode", "play"), Map.entry("source", "classroom"),
+        Map.entry("assignmentId", submission.getAssignmentId()), Map.entry("difficulty", "easy"), Map.entry("stage", 1),
+        Map.entry("serverChallengeId", submission.getClientAttemptId()),
+        Map.entry("startedAt", events.getFirst().get("occurredAt")), Map.entry("inputSnapshot", events.getFirst().get("inputSnapshot")),
+        Map.entry("events", events));
+    return mvc.perform(put("/api/game/me/learning-attempts/" + logId).header("Authorization", token)
+        .param("format", "gameplay-v1").contentType("application/json").content(json.writeValueAsString(payload)));
+  }
+
+  private MatrixRun issuedMatrix(String token, String lesson, String assignment) throws Exception {
     var response = mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", token)
         .param("lessonId", lesson).param("assignmentId", assignment))
         .andExpect(status().isCreated()).andReturn().getResponse();
     var challenge = json.readTree(response.getContentAsString());
     var boards = challenge.path("boards");
     assertEquals(3, boards.size());
-    List<GameplayActionRequest> actions = new ArrayList<>();
+    var actions = new ArrayList<GameplayActionRequest>();
+    var events = new ArrayList<Map<String, Object>>();
     for (int round = 0; round < boards.size(); round++) {
       actions.add(new GameplayActionRequest("round", round));
       var board = boards.get(round);
+      assertEquals(round + 1, board.path("stage").asInt());
+      events.add(matrixEvent(events.size() + 1, round == 0 ? "started" : "stage", Map.of("inputSnapshot", board)));
+      int first = actions.size();
       int rows = board.path("rows").asInt(), columns = board.path("columns").asInt();
       switch (board.path("phase").asText()) {
         case "locate" -> board.path("targets").forEach(cell ->
@@ -220,8 +466,16 @@ class LearnerIntegrationTest {
             actions.add(new GameplayActionRequest("select", cell)));
         default -> fail("Unexpected Matrix phase");
       }
+      for (var action : actions.subList(first, actions.size())) {
+        var fields = new HashMap<String, Object>(Map.of("action", action.action(), "index", action.index(),
+            "clientOutcome", "accepted"));
+        if (action.target() != null) fields.put("target", action.target());
+        events.add(matrixEvent(events.size() + 1, "action", fields));
+      }
     }
-    return new CompleteLessonRequest(UUID.fromString(challenge.path("clientAttemptId").asText()), lesson, 1, assignment, actions);
+    events.add(matrixEvent(events.size() + 1, "completed", Map.of()));
+    var completion = new CompleteLessonRequest(UUID.fromString(challenge.path("clientAttemptId").asText()), lesson, 1, assignment, actions);
+    return new MatrixRun(completion, events);
   }
 
   private static List<Integer> traverseMatrix(String lesson, JsonNode board, int rows, int columns) {
@@ -262,6 +516,39 @@ class LearnerIntegrationTest {
       }
     } else for (int cell = 0; cell < rows * columns; cell++) order.add(cell);
     return order;
+  }
+
+  private Map<String, Object> matrixEvent(int sequence, String kind, Map<String, Object> fields) {
+    var event = new HashMap<String, Object>(Map.of("sequence", sequence, "eventId", UUID.randomUUID(),
+        "kind", kind, "elapsedMs", sequence, "occurredAt", Instant.parse("2026-11-16T00:00:00Z")));
+    event.putAll(fields);
+    return event;
+  }
+
+  @Test void staffWithHistoricalEnrollmentsAreExcludedFromLearnerReports() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var admin = login("admin@algoventure.edu", "Admin@Test123");
+    long originalEnrollmentCount = getJson("/api/admin/analytics", admin).path("counts").path("enrollments").asLong();
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Learner reports only", "description", "", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    for (var role : edu.algoventure.enums.UserRole.values()) {
+      String email = "reports-" + role.value() + "@example.test";
+      String token = learner(email);
+      postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
+      // Preserve old memberships to cover imported data and historical role changes.
+      fixtures.update("UPDATE app_users SET role=? WHERE email=?", role.code(), email);
+    }
+    var students = getJson("/api/instructor/state", teacher).path("students");
+    assertEquals(1, students.size());
+    assertEquals("reports-learner@example.test", students.get(0).path("email").asText());
+    var practice = getJson("/api/instructor/classes/" + classId + "/practice", teacher).path("students");
+    assertEquals(1, practice.size());
+    var members = getJson("/api/admin/classes/" + classId + "/members", admin);
+    assertEquals(1, members.size());
+    assertEquals("reports-learner@example.test", members.get(0).path("email").asText());
+    assertEquals(originalEnrollmentCount + 1,
+        getJson("/api/admin/analytics", admin).path("counts").path("enrollments").asLong());
   }
 
   @Test void classroomMembershipAndQuizStayIsolatedFromGameProgress() throws Exception {

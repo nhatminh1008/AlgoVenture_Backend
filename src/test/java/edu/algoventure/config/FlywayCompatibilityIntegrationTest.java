@@ -50,6 +50,8 @@ class FlywayCompatibilityIntegrationTest {
   private static final String LEGACY_GOOGLE_LINKS = "V30__link_google_accounts.sql";
   private static final String LEGACY_GOOGLE_ONBOARDING = "V31__account_usernames_and_google_onboarding.sql";
   private static final String ROLE_CHANGE_AUDIT = "V35__add_role_change_audit_details.sql";
+  private static final String ASSIGNMENT_ARCHIVE = "V37__archive_assignment_template_drafts.sql";
+  private static final String ASSIGNMENT_TITLES = "V38__unique_assignment_template_titles.sql";
   private static final String OIDC = "V26__google_oidc_identities.sql";
   private static final int OIDC_CHECKSUM = 953681239;
   private static final List<String> AUTH_TABLES = List.of("email_registrations",
@@ -77,15 +79,51 @@ class FlywayCompatibilityIntegrationTest {
 
       var assignmentMigration = historyRow(schema, "34");
       var upgrade = latestFlyway(schema);
-      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      assertEquals(8, upgrade.migrate().migrationsExecuted);
       upgrade.validate();
       assertEquals(assignmentMigration, historyRow(schema, "34"));
+      assertEquals("V39__add_lesson_scoring_versions.sql", historyRow(schema, "39").get("script"));
+      assertEquals("V40__add_lesson_attempt_scores.sql", historyRow(schema, "40").get("script"));
 
       assertEquals(ROLE_CHANGE_AUDIT, historyRow(schema, "35").get("script"));
+      assertEquals("V36__bubble_next_actions.sql", historyRow(schema, "36").get("script"));
       assertEquals(originalAudit, auditRowsWithoutRoleChangeFields(schema));
       assertEquals(2, db.queryForObject("SELECT count(*) FROM " + auditTable
           + " WHERE previous_role IS NULL AND requested_role IS NULL AND source IS NULL AND outcome IS NULL",
           Integer.class));
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void alignsAlreadyAppliedAssignmentMigrationsAndBackfillsBubbleActions(boolean uniqueTitlesApplied) throws Exception {
+    String schema = newSchema();
+    try {
+      Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("35").load().migrate();
+      var legacy = Files.createDirectory(temp.resolve("legacy-assignments"));
+      Files.writeString(legacy.resolve("V36__archive_assignment_template_drafts.sql"),
+          new ClassPathResource("db/migration/" + ASSIGNMENT_ARCHIVE).getContentAsString(StandardCharsets.UTF_8));
+      if (uniqueTitlesApplied) {
+        Files.writeString(legacy.resolve("V37__unique_assignment_template_titles.sql"),
+            new ClassPathResource("db/migration/" + ASSIGNMENT_TITLES).getContentAsString(StandardCharsets.UTF_8));
+      }
+      Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history")
+          .locations("filesystem:" + legacy.toAbsolutePath()).ignoreMigrationPatterns("*:missing").load().migrate();
+      var oldArchive = historyRow(schema, "36");
+      var oldTitles = uniqueTitlesApplied ? historyRow(schema, "37") : null;
+
+      var upgrade = latestFlyway(schema);
+      strategy.migrate(upgrade);
+      upgrade.validate();
+      assertEquals("V36__bubble_next_actions.sql", historyRow(schema, "36").get("script"));
+      assertEquals(ASSIGNMENT_ARCHIVE, historyRow(schema, "37").get("script"));
+      assertEquals(oldArchive.get("installed_rank"), historyRow(schema, "37").get("installed_rank"));
+      assertEquals(ASSIGNMENT_TITLES, historyRow(schema, "38").get("script"));
+      if (oldTitles != null) assertEquals(oldTitles.get("installed_rank"), historyRow(schema, "38").get("installed_rank"));
+      strategy.migrate(upgrade);
       assertEquals(0, upgrade.migrate().migrationsExecuted);
     } finally {
       db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

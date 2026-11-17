@@ -25,6 +25,7 @@ public class LearningLogController {
 
     private final LearningLogService learningLogService;
 
+    // Gửi nhật ký một lượt chơi Bubble Sort.
     @PutMapping(value = "/{attemptId}", params = "!format")
     public ResponseEntity<LearningUploadResponse> uploadBubbleAttempt(Authentication authentication,
                                                                       @PathVariable UUID attemptId,
@@ -32,6 +33,7 @@ public class LearningLogController {
         return ResponseEntity.ok(learningLogService.upload(authentication, attemptId, uploadRequest));
     }
 
+    // Gửi nhật ký một lượt chơi theo định dạng dùng chung.
     @PutMapping(value = "/{attemptId}", params = "format=gameplay-v1")
     public ResponseEntity<LearningUploadResponse> uploadGameplayAttempt(Authentication authentication,
                                                                         @PathVariable UUID attemptId,
@@ -39,12 +41,14 @@ public class LearningLogController {
         return ResponseEntity.ok(learningLogService.uploadGameplay(authentication, attemptId, uploadRequest));
     }
 
+    // Lấy chi tiết một lượt chơi đã lưu.
     @GetMapping("/{attemptId}")
     public ResponseEntity<LearningAttemptResponse> getAttempt(Authentication authentication,
                                                               @PathVariable UUID attemptId) {
         return ResponseEntity.ok(learningLogService.get(authentication, attemptId));
     }
 
+    // Lấy dữ liệu học tập rút ra từ các lượt chơi.
     @GetMapping("/{attemptId}/observations")
     public ResponseEntity<LearningObservationsResponse> getObservations(Authentication authentication,
                                                                         @PathVariable UUID attemptId) {

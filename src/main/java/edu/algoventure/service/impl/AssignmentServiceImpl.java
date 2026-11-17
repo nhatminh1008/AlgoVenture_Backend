@@ -7,13 +7,16 @@ import edu.algoventure.dto.request.SaveAssignmentRequest;
 import edu.algoventure.dto.request.SaveAssignmentTemplateRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.AssignmentTemplateResponse;
+import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Assignment;
 import edu.algoventure.model.AssignmentTemplate;
+import edu.algoventure.model.AssignmentTemplateAlgorithm;
 import edu.algoventure.model.Enrollment;
 import edu.algoventure.repository.AssignmentRepository;
+import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AssignmentTemplateRepository;
 import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.service.AssignmentService;
@@ -24,6 +27,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.*;
+import java.util.regex.Pattern;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -33,8 +37,11 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class AssignmentServiceImpl implements AssignmentService {
+  private static final int MAX_TITLE_LENGTH = 100;
+  private static final Pattern TITLE_EDGE_SPACE = Pattern.compile("(?U)^\\s+|\\s+$");
   private final AssignmentRepository assignments;
   private final AssignmentTemplateRepository assignmentTemplates;
+  private final AlgorithmRepository algorithms;
   private final EnrollmentRepository enrollments;
   private final PortalService portal;
   private final AuditService auditService;
@@ -57,8 +64,10 @@ public class AssignmentServiceImpl implements AssignmentService {
   public void archive(String owner, String assignmentId) {
     var classroom = portal.ownedAssignmentClassForWrite(assignmentId, owner);
     var assignment = assignments.findByIdAndClassId(assignmentId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
+    if (assignment.getStatus() != AssignmentStatus.DRAFT)
+      throw ApplicationException.resourceConflict("Chỉ có thể xóa bài giao ở trạng thái bản nháp.");
     if (assignment.getArchivedAt() != null) return;
-        assignment.archive(OffsetDateTime.now(ZoneOffset.UTC));
+    assignment.archive(OffsetDateTime.now(ZoneOffset.UTC));
     auditService.log(owner, "assignment.archive");
   }
 
@@ -80,7 +89,7 @@ public class AssignmentServiceImpl implements AssignmentService {
       auditService.log(owner, "assignment.save");
       return portal.assignment(assignment);
     }
-    var template = assignmentTemplates.save(new AssignmentTemplate(portal.id(), owner, request.getTitle().trim(),
+    var template = assignmentTemplates.save(new AssignmentTemplate(portal.id(), owner, trimTitle(request.getTitle()),
         request.getDescription(), portal.encode(request.getLessonIds()), portal.encode(configs)));
     if (request.getStatus() == AssignmentStatus.ACTIVE) template.lock(OffsetDateTime.now(ZoneOffset.UTC));
     var assignment = assignments.save(new Assignment(portal.id(), request.getClassId(), template, request.getStatus(),
@@ -92,7 +101,7 @@ public class AssignmentServiceImpl implements AssignmentService {
   @Override
   @Transactional(readOnly = true)
   public List<AssignmentTemplateResponse> templates(String instructorId) {
-    return assignmentTemplates.findAllByInstructorIdOrderByTitleAscIdAsc(instructorId).stream()
+    return assignmentTemplates.findAllByInstructorIdAndArchivedAtIsNullOrderByTitleAscIdAsc(instructorId).stream()
         .map(this::templateResponse).toList();
   }
 
@@ -100,7 +109,7 @@ public class AssignmentServiceImpl implements AssignmentService {
   public AssignmentTemplateResponse saveTemplate(String instructorId, String assignmentTemplateId, SaveAssignmentTemplateRequest request) {
     var configs = validateAlgorithms(request.algorithmIds(), request.algorithmConfigs());
     if (assignmentTemplateId == null) {
-      return templateResponse(assignmentTemplates.save(new AssignmentTemplate(portal.id(), instructorId, request.title().trim(),
+      return templateResponse(assignmentTemplates.save(new AssignmentTemplate(portal.id(), instructorId, trimTitle(request.title()),
           request.description(), portal.encode(request.algorithmIds()), portal.encode(configs))));
     }
     var template = ownedTemplate(instructorId, assignmentTemplateId);
@@ -111,13 +120,43 @@ public class AssignmentServiceImpl implements AssignmentService {
   @Override
   public AssignmentTemplateResponse duplicateTemplate(String instructorId, String assignmentTemplateId) {
     var source = ownedTemplate(instructorId, assignmentTemplateId);
-    return templateResponse(assignmentTemplates.save(new AssignmentTemplate(portal.id(), instructorId, source.getTitle(),
+    String title;
+    int number = 1;
+    do {
+      String suffix = number == 1 ? " (bản sao)" : " (bản sao " + number + ")";
+      int baseLength = Math.min(source.getTitle().codePointCount(0, source.getTitle().length()), MAX_TITLE_LENGTH - suffix.length());
+      title = source.getTitle().substring(0, source.getTitle().offsetByCodePoints(0, baseLength)) + suffix;
+      number++;
+    } while (assignmentTemplates.activeTitleExists(instructorId, title));
+    return templateResponse(assignmentTemplates.save(new AssignmentTemplate(portal.id(), instructorId, title,
         source.getDescription(), source.getLessonIds(), source.getLessonConfigs())));
   }
 
   @Override
+  public void removeTemplate(String instructorId, String assignmentTemplateId) {
+    var template = assignmentTemplates.findByIdAndInstructorId(assignmentTemplateId, instructorId)
+        .orElseThrow(ResourceNotFoundException::new);
+    if (template.getArchivedAt() != null) return;
+    if (template.getLockedAt() != null)
+      throw ApplicationException.resourceConflict("Bộ thử thách đã được giao và không thể xóa.");
+    if (assignments.existsByAssignmentTemplate_Id(assignmentTemplateId))
+      throw ApplicationException.resourceConflict("Bộ thử thách còn liên kết với bài giao trong một lớp và không thể xóa.");
+    template.archive(OffsetDateTime.now(ZoneOffset.UTC));
+    auditService.log(instructorId, "assignment.template.archive");
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Set<String> deliveredRecipientIds(String instructorId, String classroomId, String templateId) {
+    portal.ownedClass(classroomId, instructorId);
+    if (!assignmentTemplates.existsByIdAndInstructorIdAndArchivedAtIsNull(templateId, instructorId))
+      throw new ResourceNotFoundException();
+    return assignments.findDeliveredRecipientIds(classroomId, templateId);
+  }
+
+  @Override
   public AssignmentResponse deliver(String instructorId, String classroomId, DeliverAssignmentRequest request) {
-    portal.activeOwnedClassForWrite(classroomId, instructorId);
+    var classroom = portal.ownedClassForWrite(classroomId, instructorId);
     var template = ownedTemplate(instructorId, request.assignmentTemplateId());
     var recipientUserIds = new HashSet<>(request.recipientUserIds());
     var existing = assignments.findByDeliveryRequestId(request.deliveryRequestId());
@@ -129,6 +168,8 @@ public class AssignmentServiceImpl implements AssignmentService {
       }
       return portal.assignment(assignment);
     }
+    if (classroom.getArchivedAt() != null)
+      throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
     if (request.due().isBefore(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))))
       throw ApplicationException.validationFailed("Hạn hoàn thành không thể ở quá khứ.");
     if (recipientUserIds.isEmpty() || recipientUserIds.size() != request.recipientUserIds().size()
@@ -137,6 +178,20 @@ public class AssignmentServiceImpl implements AssignmentService {
     }
     if (template.getAlgorithms().isEmpty())
       throw ApplicationException.validationFailed("Bộ thử thách cần có ít nhất một thuật toán.");
+    var lessonIds = template.getAlgorithms().stream().map(AssignmentTemplateAlgorithm::getAlgorithmId).toList();
+    var published = new HashSet<String>();
+    algorithms.lockForDelivery(lessonIds).stream()
+        .filter(lesson -> lesson.getStatus() == AlgorithmStatus.PUBLISHED)
+        .forEach(lesson -> published.add(lesson.getId()));
+    var unavailable = lessonIds.stream().filter(id -> !published.contains(id)).toList();
+    if (!unavailable.isEmpty()) {
+      throw ApplicationException.validationFailed("Không thể giao bộ thử thách. Bài chưa công bố hoặc đã ngừng công bố: "
+          + String.join(", ", unavailable));
+    }
+    // The template write lock serializes the history check and insert across deliveries.
+    if (!Collections.disjoint(recipientUserIds, assignments.findDeliveredRecipientIds(classroomId, template.getId()))) {
+      throw ApplicationException.resourceConflict("Một số sinh viên đã nhận bộ thử thách này. Hãy chọn sinh viên chưa nhận.");
+    }
     template.lock(OffsetDateTime.now(ZoneOffset.UTC));
     var assignment = assignments.saveAndFlush(new Assignment(portal.id(), classroomId, template, AssignmentStatus.ACTIVE,
         request.due(), recipientUserIds, request.deliveryRequestId()));
@@ -145,18 +200,26 @@ public class AssignmentServiceImpl implements AssignmentService {
   }
 
   private List<String> enrolledUserIds(String classroomId) {
-    return enrollments.findAllByClassIdIn(List.of(classroomId)).stream().map(Enrollment::getUserId).toList();
+    return enrollments.findLearnerEnrollmentsByClassIdIn(List.of(classroomId)).stream().map(Enrollment::getUserId).toList();
   }
 
   private AssignmentTemplate ownedTemplate(String instructorId, String assignmentTemplateId) {
-    return assignmentTemplates.findByIdAndInstructorId(assignmentTemplateId, instructorId).orElseThrow(ResourceNotFoundException::new);
+    return assignmentTemplates.findByIdAndInstructorId(assignmentTemplateId, instructorId)
+        .filter(template -> template.getArchivedAt() == null)
+        .orElseThrow(ResourceNotFoundException::new);
   }
 
   private void updateTemplate(AssignmentTemplate template, String title, String description,
       List<String> algorithmIds, Map<String, AssignmentLessonConfigRequest> configs) {
     if (template.getLockedAt() != null)
       throw ApplicationException.resourceConflict("Bộ thử thách đã được giao. Hãy nhân bản để chỉnh sửa.");
-    template.update(title.trim(), description, portal.encode(algorithmIds), portal.encode(configs));
+    template.update(trimTitle(title), description, portal.encode(algorithmIds), portal.encode(configs));
+  }
+
+  private String trimTitle(String title) {
+    String trimmed = TITLE_EDGE_SPACE.matcher(title).replaceAll("");
+    if (trimmed.isEmpty()) throw ApplicationException.validationFailed("Hãy nhập tên bộ thử thách.");
+    return trimmed;
   }
 
   private AssignmentTemplateResponse templateResponse(AssignmentTemplate template) {

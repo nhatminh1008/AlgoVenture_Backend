@@ -1,6 +1,7 @@
 package edu.algoventure.service.impl;
 
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
+import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.dto.request.JoinClassRequest;
 import edu.algoventure.dto.request.SubmitQuizRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
@@ -110,7 +111,7 @@ public class LearnerServiceImpl implements LearnerService {
 
   public String deadline(Object date) {
         String text = Objects.toString(date, "");
-        return text.isEmpty() ? "" : LocalDate.parse(text).plusDays(1).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant().toString();
+        return text.isEmpty() ? "" : ClassroomDeadline.cutoff(LocalDate.parse(text)).toString();
   }
 
   private void beforeDue(QuizResponse quiz) {

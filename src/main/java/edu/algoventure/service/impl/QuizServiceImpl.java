@@ -96,21 +96,14 @@ public class QuizServiceImpl implements QuizService {
         auditService.log(owner, "quiz.close");
     }
 
-    public void remove(String owner, String quizId) {
-        archive(owner, quizId, true);
-    }
-
     @Override
-    public void archive(String owner, String quizId) {
-        archive(owner, quizId, false);
-    }
-
-    private void archive(String owner, String quizId, boolean draftOnly) {
+    public void remove(String owner, String quizId) {
         var classroom = portal.ownedQuizClassForWrite(quizId, owner);
         var quiz = quizzes.findByIdAndClassId(quizId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
-        if (quiz.getArchivedAt() != null) return;
-        if (draftOnly && quiz.getStatus() != QuizStatus.DRAFT)
+        if (quiz.getStatus() != QuizStatus.DRAFT)
             throw ApplicationException.validationFailed("Chỉ có thể xóa bản nháp.");
+        if (quiz.getArchivedAt() != null) return;
+        if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
         quiz.archive(OffsetDateTime.now(ZoneOffset.UTC));
         auditService.log(owner, "quiz.archive");
     }

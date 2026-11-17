@@ -13,19 +13,12 @@ public interface CompletionRecordRepository extends JpaRepository<CompletionReco
     @Query("select c from CompletionRecord c where c.userId = :userId and c.assignmentId is null and c.awardRecorded = true order by c.lessonId, c.stage")
     List<CompletionRecord> findAllByUserIdOrderByLessonIdAscStageAsc(String userId);
 
-    @Query("select count(c) > 0 from CompletionRecord c where c.userId = :userId and c.lessonId = :lessonId and c.stage = :stage and c.assignmentId is null and c.awardRecorded = true")
-    boolean existsByUserIdAndLessonIdAndStage(String userId, String lessonId, int stage);
-
-    @Query("select count(c) > 0 from CompletionRecord c where c.userId = :userId and c.lessonId = :lessonId and c.assignmentId is null and c.awardRecorded = true")
-    boolean existsByUserIdAndLessonId(String userId, String lessonId);
-
     @Query("select c from CompletionRecord c where c.assignmentId = :assignmentId and c.userId = :userId and c.awardRecorded = true")
     List<CompletionRecord> findAllByAssignmentIdAndUserId(String assignmentId, String userId);
 
     @Query("select c from CompletionRecord c where c.assignmentId in :assignmentIds and c.userId = :userId and c.awardRecorded = true")
     List<CompletionRecord> findAllByAssignmentIdInAndUserId(List<String> assignmentIds, String userId);
 
-    @Query("select c from CompletionRecord c where c.assignmentId in :assignmentIds and c.userId in :userIds and c.awardRecorded = true")
     List<CompletionRecord> findAllByAssignmentIdInAndUserIdIn(List<String> assignmentIds, List<String> userIds);
 
     Optional<CompletionRecord> findByAssignmentIdAndUserIdAndLessonId(String assignmentId, String userId, String lessonId);

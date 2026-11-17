@@ -24,11 +24,13 @@ public class LearnerController {
 
     private final LearnerService learnerService;
 
+    // Lấy danh sách lớp mà sinh viên đã tham gia.
     @GetMapping("/classes")
     public ResponseEntity<List<LearnerClassResponse>> getMyClasses(Authentication authentication) {
         return ResponseEntity.ok(learnerService.classes(authentication));
     }
 
+    // Tham gia lớp bằng mã mời.
     @PostMapping("/classes/join")
     public ResponseEntity<LearnerClassResponse> joinClass(Authentication authentication,
                                                           @Valid @RequestBody JoinClassRequest joinRequest) {
@@ -36,6 +38,7 @@ public class LearnerController {
                 .body(learnerService.join(authentication, joinRequest));
     }
 
+    // Rời một lớp đang tham gia.
     @DeleteMapping("/classes/{classId}")
     public ResponseEntity<Void> leaveClass(Authentication authentication,
                                            @PathVariable String classId) {
@@ -43,18 +46,21 @@ public class LearnerController {
         return ResponseEntity.noContent().build();
     }
 
+    // Lấy các bài được giao cho sinh viên trong một lớp.
     @GetMapping("/classes/{classId}/assignments")
     public ResponseEntity<List<LearnerAssignmentResponse>> getClassAssignments(Authentication authentication,
                                                                                @PathVariable String classId) {
         return ResponseEntity.ok(learnerService.assignments(authentication, classId));
     }
 
+    // Lấy chi tiết một bài được giao.
     @GetMapping("/assignments/{assignmentId}")
     public ResponseEntity<LearnerAssignmentResponse> getAssignment(Authentication authentication,
                                                                    @PathVariable String assignmentId) {
         return ResponseEntity.ok(learnerService.assignment(authentication, assignmentId));
     }
 
+    // Nộp câu trả lời trắc nghiệm và nhận kết quả.
     @PostMapping("/assignments/{assignmentId}/attempts")
     public ResponseEntity<QuizSubmissionResponse> submitQuiz(Authentication authentication,
                                                              @PathVariable String assignmentId,
@@ -63,6 +69,7 @@ public class LearnerController {
                 .body(learnerService.submit(authentication, assignmentId, submitRequest));
     }
 
+    // Lấy lịch sử nộp bài trắc nghiệm của sinh viên.
     @GetMapping("/assignments/{assignmentId}/attempts")
     public ResponseEntity<List<QuizSubmissionResponse>> getAttempts(Authentication authentication,
                                                                     @PathVariable String assignmentId) {

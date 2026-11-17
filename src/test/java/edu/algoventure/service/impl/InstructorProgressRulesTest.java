@@ -1,0 +1,41 @@
+package edu.algoventure.service.impl;
+
+import edu.algoventure.domain.ClassroomDeadline;
+import edu.algoventure.enums.AssignmentStatus;
+import edu.algoventure.model.Assignment;
+import edu.algoventure.model.AssignmentTemplate;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+import static edu.algoventure.dto.response.InstructorProgressResponse.*;
+import static edu.algoventure.service.impl.InstructorProgressRules.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class InstructorProgressRulesTest {
+    @Test
+    void timingUsesInclusiveCutoffAnd72HoursInClassroomTime() {
+        var due = LocalDate.of(2026, 11, 16);
+        var cutoff = Instant.parse("2026-11-16T17:00:00Z");
+        var assignment = new Assignment("set", "class",
+                new AssignmentTemplate("template", "instructor", "Set", "", "[]", "{}"),
+                AssignmentStatus.ACTIVE, due, List.of("student"), null);
+        assertEquals(cutoff, ClassroomDeadline.cutoff(due));
+        assertFalse(ClassroomDeadline.expired(due, cutoff.minusNanos(1)));
+        assertTrue(ClassroomDeadline.expired(due, cutoff));
+        assertEquals(Timing.NONE, at(assignment, cutoff.minus(Duration.ofHours(72)).minusNanos(1)));
+        assertEquals(Timing.DUE_SOON, at(assignment, cutoff.minus(Duration.ofHours(72))));
+        assertEquals(Timing.DUE_SOON, at(assignment, cutoff.minusNanos(1)));
+        assertEquals(Timing.OVERDUE, at(assignment, cutoff));
+        assertEquals(Timing.NONE, timing(false, Reception.EXPIRED, due, cutoff));
+        assignment.close();
+        assertEquals(Timing.NONE, at(assignment, cutoff));
+    }
+
+    private Timing at(Assignment assignment, Instant now) {
+        return timing(true, reception(assignment, false, now), assignment.getDue(), now);
+    }
+}

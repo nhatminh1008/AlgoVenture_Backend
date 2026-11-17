@@ -4,15 +4,15 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Instant;
 import lombok.AccessLevel;
-import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.Generated;
 
 @Entity
 @Table(name = "game_challenges")
 @Getter
-@AllArgsConstructor
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class GameChallenge {
     @Id
@@ -36,6 +36,30 @@ public class GameChallenge {
 
     @Column(name = "time_limit_seconds")
     private Integer timeLimitSeconds;
+
+    @Column(name = "result_config", insertable = false, updatable = false, columnDefinition = "text")
+    @Generated
+    private String resultConfig;
+
+    @Column(name = "issued_at", insertable = false, updatable = false)
+    @Generated
+    private Instant issuedAt;
+
+    public GameChallenge(String id, String userId, String lessonId, String assignmentId, String difficulty, String inputJson,
+                         Integer timeLimitSeconds) {
+        this.id = id;
+        this.userId = userId;
+        this.lessonId = lessonId;
+        this.assignmentId = assignmentId;
+        this.difficulty = difficulty;
+        this.inputJson = inputJson;
+        this.timeLimitSeconds = timeLimitSeconds;
+    }
+
+    public boolean acceptsSubmissionAt(Instant submittedAt) {
+        return issuedAt != null && timeLimitSeconds != null && !submittedAt.isBefore(issuedAt)
+                && !submittedAt.isAfter(issuedAt.plusSeconds(timeLimitSeconds));
+    }
 
     public GameChallenge(String id, String userId, String lessonId, String assignmentId, String difficulty, String inputJson) {
         this(id, userId, lessonId, assignmentId, difficulty, inputJson, null);

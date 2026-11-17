@@ -1,6 +1,7 @@
 package edu.algoventure.service;
 
 import edu.algoventure.dto.response.GameStateResponse;
+import edu.algoventure.dto.response.AttemptResultResponse;
 import edu.algoventure.dto.response.BubbleChallengeResponse;
 import edu.algoventure.dto.response.CurriculumResponse;
 import edu.algoventure.dto.response.LeaderboardResponse;
@@ -25,9 +26,11 @@ public interface GameService {
 
     GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v);
 
-    BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId);
+    BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty);
 
     GameStateResponse complete(Authentication auth, CompleteLessonRequest v);
+
+    AttemptResultResponse attemptResult(Authentication auth, String attemptId);
 
     CurriculumResponse curriculum();
 

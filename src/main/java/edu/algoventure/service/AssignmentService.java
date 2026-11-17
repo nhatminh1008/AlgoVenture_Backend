@@ -8,6 +8,7 @@ import edu.algoventure.dto.request.DeliverAssignmentRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.AssignmentTemplateResponse;
 import java.util.List;
+import java.util.Set;
 
 public interface AssignmentService {
   static boolean supportsCustomGameplay(String lessonId) {
@@ -18,7 +19,9 @@ public interface AssignmentService {
   List<AssignmentTemplateResponse> templates(String instructorId);
   AssignmentTemplateResponse saveTemplate(String instructorId, String assignmentTemplateId, SaveAssignmentTemplateRequest request);
   AssignmentTemplateResponse duplicateTemplate(String instructorId, String assignmentTemplateId);
+  void removeTemplate(String instructorId, String assignmentTemplateId);
   AssignmentResponse deliver(String instructorId, String classroomId, DeliverAssignmentRequest request);
+  Set<String> deliveredRecipientIds(String instructorId, String classroomId, String templateId);
   void close(String owner, String assignmentId);
 
   void archive(String owner, String assignmentId);

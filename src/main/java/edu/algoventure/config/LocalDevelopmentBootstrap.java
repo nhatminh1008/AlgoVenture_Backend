@@ -25,6 +25,7 @@ import org.springframework.core.io.support.ResourcePropertySource;
 final class LocalDevelopmentBootstrap {
     private static final String GENERATED_SOURCE = "algoventureGeneratedLocalConfig";
     private static final String CONFIG_FILE = ".runtime/application-local.properties";
+    private static final String SHARED_ENVIRONMENT = "shared-environment.properties";
 
     void prepare(ConfigurableEnvironment environment) {
         Path project = Path.of("").toAbsolutePath().normalize();
@@ -67,7 +68,7 @@ final class LocalDevelopmentBootstrap {
         for (PropertySource<?> source : environment.getPropertySources()) {
             // Spring's aggregate would make the packaged default datasource appear explicit.
             if ("configurationProperties".equals(source.getName())) continue;
-            if (isPackagedProperty(source, "spring.config.import")
+            if (isPackagedProperty(source, "spring.config.import", SHARED_ENVIRONMENT)
                     && "optional:file:./.env[.properties]".equals(source.getProperty("spring.config.import"))) {
                 continue;
             }
@@ -95,23 +96,24 @@ final class LocalDevelopmentBootstrap {
     }
 
     private static boolean isPackagedDefaults(PropertySource<?> source) {
-        return isPackagedProperty(source, "spring.datasource.url");
+        return isPackagedProperty(source, "spring.datasource.url", "application.properties");
     }
 
-    private static boolean isPackagedProperty(PropertySource<?> source, String property) {
+    private static boolean isPackagedProperty(PropertySource<?> source, String property, String resourcePath) {
         var origin = OriginLookup.getOrigin(source, property);
         if (!(origin instanceof TextResourceOrigin text)) return false;
         var resource = text.getResource();
         while (resource instanceof OriginTrackedResource tracked) resource = tracked.getResource();
         return resource instanceof ClassPathResource classpath
-                && "application.properties".equals(classpath.getPath());
+                && resourcePath.equals(classpath.getPath());
     }
 
     private static boolean hasDefaultDatabaseSettings(PropertySource<?> source) {
         if (!"${DB_URL:jdbc:postgresql://127.0.0.1:55433/algoventure}".equals(source.getProperty("spring.datasource.url"))
                 || !"${DB_USER:algoventure}".equals(source.getProperty("spring.datasource.username"))
                 || !"${DB_PASSWORD}".equals(source.getProperty("spring.datasource.password"))
-                || !"optional:file:./.runtime/application-local.properties".equals(source.getProperty("spring.config.import"))) {
+                || !("optional:file:./" + CONFIG_FILE + ",classpath:" + SHARED_ENVIRONMENT)
+                        .equals(source.getProperty("spring.config.import"))) {
             return false;
         }
         if (source instanceof EnumerablePropertySource<?> enumerable) {

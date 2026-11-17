@@ -1,5 +1,6 @@
 package edu.algoventure.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.enums.AlgorithmDifficulty;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -19,4 +20,7 @@ public class AlgorithmResponse {
     boolean hasDifficultyPresets;
     boolean hasScoreThresholds;
     boolean hasHints;
+    boolean hasOfficialResult;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    InsertionScoringVersion scoring;
 }

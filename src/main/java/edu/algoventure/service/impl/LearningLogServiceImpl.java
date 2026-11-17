@@ -3,6 +3,7 @@ package edu.algoventure.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.bubble.BubbleAttemptMetadata;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
+import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.dto.request.UploadBubbleAttemptRequest;
 import edu.algoventure.dto.request.UploadGameplayAttemptRequest;
 import edu.algoventure.dto.response.KnowledgeComponentResponse;
@@ -228,6 +229,10 @@ public class LearningLogServiceImpl implements LearningLogService {
         boolean addsEvents = previous.isEmpty() || upload.getEvents().size() > old.size();
         if (upload.getAssignmentId() != null) {
             s.learnerAssignment(uid, upload.getAssignmentId().toString(), upload.getLessonId(), addsEvents);
+        }
+        if (MatrixTrace.supports(upload.getLessonId()) && upload.getServerChallengeId() != null
+                && !id.equals(upload.getServerChallengeId())) {
+            throw ApplicationException.validationFailed("Mã nhật ký Matrix phải trùng mã đề máy chủ.");
         }
         var issued = gameChallenges.findById(upload.getServerChallengeId() == null ? aid : upload.getServerChallengeId().toString());
         if (upload.getServerChallengeId() != null && issued.isEmpty()) throw new ResourceNotFoundException();

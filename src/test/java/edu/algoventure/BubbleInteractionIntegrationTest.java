@@ -33,6 +33,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +43,7 @@ import org.springframework.test.web.servlet.ResultActions;
 @Import(PersistenceFixture.class)
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class BubbleInteractionIntegrationTest {
+  @MockitoSpyBean edu.algoventure.integration.AdaptiveGateway adaptiveGateway;
   @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired PortalService store;
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
@@ -232,6 +234,61 @@ class BubbleInteractionIntegrationTest {
         .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(95));
   }
 
+  @Test void easyUnlocksSelectionAndSavesTheDifficultyClosestToSeventyPercent() throws Exception {
+    String token = register("bubble.adaptive-unlock");
+    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='adaptive'");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("difficulty", "easy")
+        .header("Authorization", token)).andExpect(status().isCreated())
+        .andExpect(jsonPath("$.difficulty").value("easy")).andExpect(jsonPath("$.input.length()").value(5))
+        .andReturn().getResponse().getContentAsString());
+    var attemptId = UUID.fromString(issued.path("clientAttemptId").asText());
+    var input = new ArrayList<Integer>();
+    issued.path("input").forEach(value -> input.add(value.asInt()));
+    var trace = new BubbleTrace(input);
+    var events = new ArrayList<Map<String, Object>>();
+    while (!trace.done()) events.add(move(trace, events.size() + 1, trace.items().get(trace.pair()).getId(), trace.pair() + 1));
+    events.add(event(events.size() + 1, "completed", 12000));
+    upload(token, attemptId, header(input, events)).andExpect(status().isOk());
+    mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("lessonId", "bubble", "clientAttemptId", attemptId, "stage", 1))))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.completed.bubble").value(true))
+        .andExpect(jsonPath("$.bubbleDifficulties.length()").value(1))
+        .andExpect(jsonPath("$.bubbleDifficulties[0]").value("easy"));
+
+    org.mockito.Mockito.doReturn(new edu.algoventure.integration.AdaptiveGateway.BubblePassProbabilities(
+        "completion-test", Map.of("medium", .86, "hard", .72)))
+        .when(adaptiveGateway).bubblePassProbabilities(org.mockito.ArgumentMatchers.anyList(),
+            org.mockito.ArgumentMatchers.eq(List.of("medium", "hard")));
+    var nextPath = "/api/game/me/bubble-next-actions/" + attemptId;
+    for (int retry = 0; retry < 2; retry++) {
+      mvc.perform(post(nextPath).header("Authorization", token)).andExpect(status().isOk())
+          .andExpect(jsonPath("$.targetDifficulty").value("hard")).andExpect(jsonPath("$.source").value("ai"))
+          .andExpect(jsonPath("$.predictedCompletion").value(.72)).andExpect(jsonPath("$.elapsedSeconds").value(12));
+    }
+    org.mockito.Mockito.verify(adaptiveGateway).bubblePassProbabilities(org.mockito.ArgumentMatchers.anyList(),
+        org.mockito.ArgumentMatchers.eq(List.of("medium", "hard")));
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.bubbleNextAction.attemptId").value(attemptId.toString()))
+        .andExpect(jsonPath("$.selectionStarted").value(false));
+    mvc.perform(post("/api/game/me/bubble-challenges").param("difficulty", "hard").header("Authorization", token))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.input.length()").value(8));
+    mvc.perform(post(nextPath).header("Authorization", register("bubble.adaptive-other"))).andExpect(status().isNotFound());
+  }
+
+  @Test void easyTimeoutRecommendsDemoAndRetryWithoutUnlocking() throws Exception {
+    String token = register("bubble.adaptive-timeout");
+    UUID attemptId = UUID.randomUUID();
+    var timeout = event(1, "timed_out", 300000);
+    timeout.put("reason", "timeout");
+    upload(token, attemptId, header(List.of(4, 1, 3, 2, 5), List.of(timeout))).andExpect(status().isOk());
+    mvc.perform(post("/api/game/me/bubble-next-actions/" + attemptId).header("Authorization", token))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.kind").value("demo"))
+        .andExpect(jsonPath("$.targetDifficulty").value("easy")).andExpect(jsonPath("$.source").value("rules"));
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.completed.bubble").doesNotExist())
+        .andExpect(jsonPath("$.bubbleDifficulties.length()").value(0));
+  }
+
   @Test
   void standardBubbleRequiresASeparateVerifiedAttemptForEachAssignment() throws Exception {
     String token = register("bubble.assignment-scope");
@@ -293,6 +350,7 @@ class BubbleInteractionIntegrationTest {
       submitBubble(token, mapAttempt, assignmentId).andExpect(status().isBadRequest());
     } finally {
       transaction.executeWithoutResult(status -> {
+        jdbc.update("DELETE FROM lesson_attempt_scores WHERE user_id=?", learner);
         jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", learner);
         jdbc.update("DELETE FROM completion_records WHERE user_id=?", learner);
         jdbc.update("DELETE FROM learning_attempts WHERE user_id=?", learner);
@@ -312,7 +370,7 @@ class BubbleInteractionIntegrationTest {
     String token = register(name);
     String learner = accounts.byEmail(name + "@example.test").id();
     String fault = "receipt_fault_" + suffix;
-    var tables = List.of("accepted_attempts", "completion_records",
+    var tables = List.of("lesson_attempt_scores", "accepted_attempts", "completion_records",
         "lesson_progress", "learner_activity_days");
     try {
       UUID attempt = verifiedHardAttempt(token, null);

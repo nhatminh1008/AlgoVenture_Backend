@@ -259,7 +259,13 @@ function Save-DevEnvironment {
 
 function Restore-DevEnvironment {
     param($Saved)
-    foreach ($name in $Saved.Keys) { [Environment]::SetEnvironmentVariable($name, $Saved[$name], 'Process') }
+    foreach ($name in $Saved.Keys) {
+        if ($null -eq $Saved[$name]) {
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($name, $Saved[$name], 'Process')
+        }
+    }
 }
 
 function ConvertTo-DevProperty {

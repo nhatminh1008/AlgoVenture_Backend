@@ -43,7 +43,7 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     @Query("select account from Account account where account.id = :id and account.role = :role and account.status = :status")
     Optional<Account> lockByIdWithRoleAndStatus(String id, UserRole role, UserStatus status);
 
-    @Query("select account from Account account join Enrollment enrollment on enrollment.userId = account.id where enrollment.classId = :classId order by account.name, account.id")
+    @Query("select account from Account account join Enrollment enrollment on enrollment.userId = account.id where enrollment.classId = :classId and account.role = edu.algoventure.enums.UserRole.LEARNER order by account.name, account.id")
     List<Account> findClassMembers(String classId);
 
     @Query("select account.role as role, count(account) as total from Account account group by account.role order by account.role")
