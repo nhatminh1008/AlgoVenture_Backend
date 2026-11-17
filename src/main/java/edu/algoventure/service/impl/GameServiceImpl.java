@@ -7,6 +7,11 @@ import edu.algoventure.dto.response.BubbleChallengeResponse;
 import edu.algoventure.dto.response.CurriculumLessonResponse;
 import edu.algoventure.dto.response.CurriculumResponse;
 import edu.algoventure.dto.response.GameStateResponse;
+import edu.algoventure.dto.response.AttemptResultResponse;
+import edu.algoventure.model.AcceptedAttemptId;
+import edu.algoventure.repository.AcceptedAttemptRepository;
+import edu.algoventure.service.AchievementService;
+import edu.algoventure.service.OfficialLessonScores;
 import edu.algoventure.dto.response.LeaderboardEntryResponse;
 import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.response.LessonRuleResponse;
@@ -67,6 +72,9 @@ public class GameServiceImpl implements GameService {
     private final LearnerProfileService learnerProfiles;
     private final LessonCompletionService lessonCompletion;
     private final GameStateService gameState;
+    private final AcceptedAttemptRepository acceptedAttempts;
+    private final OfficialLessonScores attemptScores;
+    private final AchievementService achievements;
 
     private final AlgorithmRepository algorithms;
     private final AccountRepository accounts;
@@ -81,10 +89,10 @@ public class GameServiceImpl implements GameService {
     }
 
     public GameStateResponse state(Authentication auth) {
-        var result = gameState.state(user(auth));
+        var result = stateWithAchievements(user(auth));
         return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
                 result.getLessonProgress(), lessonRules(), leaderboardEnabled(), result.getBubbleDifficulties(),
-                result.getBubbleNextAction(), result.getSelectionStarted());
+                result.getBubbleNextAction(), result.getSelectionStarted(), null, result.getAchievements(), null);
     }
 
     @Override
@@ -163,8 +171,23 @@ public class GameServiceImpl implements GameService {
     @Override
     public GameStateResponse complete(Authentication auth, CompleteLessonRequest request) {
         String userId = user(auth);
-        lessonCompletion.complete(userId, request);
-        return gameState.state(userId);
+        var score = lessonCompletion.complete(userId, request);
+        return stateWithAchievements(userId).withAttemptScore(score)
+                .withNewAchievements(achievements.forAttempt(userId, request.getClientAttemptId().toString()));
+    }
+
+    private GameStateResponse stateWithAchievements(String userId) {
+        var state = gameState.state(userId);
+        return state.withAchievements(achievements.synchronize(userId, state.getCompleted(), state.getProfile().getPracticeDays()));
+    }
+
+    @Override
+    public AttemptResultResponse attemptResult(Authentication auth, String attemptId) {
+        String userId = user(auth);
+        var receipt = acceptedAttempts.findById(new AcceptedAttemptId(userId, attemptId))
+                .filter(row -> row.isReceiptRecorded()).orElseThrow(ResourceNotFoundException::new);
+        return new AttemptResultResponse(attemptId, receipt.getLessonId(), "CONFIRMED",
+                attemptScores.find(userId, attemptId).orElse(null), achievements.forAttempt(userId, attemptId));
     }
 
     @Transactional(readOnly = true)

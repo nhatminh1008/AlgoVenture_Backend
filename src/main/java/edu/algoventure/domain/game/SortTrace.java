@@ -81,19 +81,8 @@ public final class SortTrace {
     }
 
     private static boolean insertion(List<Integer> input, Trace trace) {
-        var cards = ids(input.size());
-        for (int cursor = 1; cursor < cards.size(); cursor++) {
-            int key = cards.get(cursor);
-            if (input.get(cards.get(cursor - 1)) <= input.get(key)) continue;
-            if (trace.take("lift") != key) return false;
-            int hole = cursor;
-            while (hole > 0 && input.get(cards.get(hole - 1)) > input.get(key)) {
-                int shifted = cards.get(hole - 1);
-                if (trace.take("shift") != shifted) return false;
-                cards.set(hole--, shifted);
-            }
-            if (trace.take("insert") != key) return false;
-            cards.set(hole, key);
+        for (var move : InsertionTrace.plan(input)) {
+            if (trace.take(move.action()) != move.card()) return false;
         }
         return true;
     }

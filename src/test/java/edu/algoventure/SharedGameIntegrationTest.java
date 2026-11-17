@@ -22,6 +22,9 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.persistence.EntityManager;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -29,6 +32,7 @@ import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -59,6 +63,7 @@ class SharedGameIntegrationTest {
   @Autowired HistoricalSchemaFixture historical;
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired PortalService store;
   @Autowired JdbcTemplate jdbc;
+  @Autowired EntityManager entityManager;
   @Autowired TransactionTemplate transaction;
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   @BeforeEach void enableLeaderboard() {
@@ -130,6 +135,380 @@ class SharedGameIntegrationTest {
       return;
     }
     fail("Bubble lesson rules are missing");
+  }
+
+  @Test void insertionScoringVersionsStayWithTheIssuedAttempt() throws Exception {
+    var admin = loginAdmin();
+    String token = bearer(register("scoring-version@example.test"));
+    var legacy = insertionDeck(token);
+    assertFalse(legacy.has("scoring"));
+    var thresholds = List.of(100, 300, 450);
+    var a = configureInsertionScoring(admin, thresholds, 100);
+    var oldDeck = insertionDeck(token);
+    assertEquals(a.path("version"), oldDeck.path("scoring").path("version"));
+    assertEquals(100, oldDeck.path("scoring").path("pointsPerStep").asInt());
+    assertEquals(json.valueToTree(thresholds), oldDeck.path("scoring").path("starThresholds"));
+    assertFalse(oldDeck.path("scoring").has("updatedBy"));
+    assertTrue(a.path("updatedBy").isTextual());
+    assertTrue(a.path("updatedAt").isTextual());
+
+    var b = configureInsertionScoring(admin, thresholds, 80);
+    var fresh = insertionDeck(token);
+    assertNotEquals(a.path("version"), b.path("version"));
+    assertEquals(b.path("version"), fresh.path("scoring").path("version"));
+    assertEquals(80, fresh.path("scoring").path("pointsPerStep").asInt());
+    assertEquals(b.path("version"), configureInsertionScoring(admin, thresholds, 80).path("version"));
+    assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM lesson_scoring_versions WHERE lesson_id='insertion'", Integer.class));
+    var snapshot = jdbc.queryForObject("SELECT input_json FROM game_challenges WHERE id=?", String.class,
+        oldDeck.path("clientAttemptId").asText());
+    assertEquals(oldDeck.path("scoring"), json.readTree(snapshot).path("scoring"));
+
+    var settings = mvc.perform(get("/api/admin/algorithms").session(loginAdmin()))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertEquals(b, rowWith(json.readTree(settings), "id", "insertion").path("scoring"));
+    String historyPath = "/api/admin/algorithms/insertion/scoring-versions";
+    mvc.perform(get(historyPath).session(admin)).andExpect(status().isOk())
+        .andExpect(content().json(json.writeValueAsString(List.of(b, a))));
+    mvc.perform(get(historyPath).param("beforeVersion", b.path("version").asText()).session(admin))
+        .andExpect(status().isOk()).andExpect(content().json(json.writeValueAsString(List.of(a))));
+    mvc.perform(get(historyPath).param("beforeVersion", "0").session(admin))
+        .andExpect(status().isBadRequest());
+    mvc.perform(get(historyPath)).andExpect(status().isUnauthorized());
+  }
+
+  @Test void insertionScoringRejectsInvalidValuesAndUnsupportedLessons() throws Exception {
+    var admin = loginAdmin();
+    String valid = body(insertionScoringBody(List.of(100, 300, 450), 100));
+    mvc.perform(put("/api/admin/algorithms/selection").session(admin).with(csrf())
+        .contentType("application/json").content(valid)).andExpect(status().isBadRequest());
+    mvc.perform(put("/api/admin/algorithms/insertion").with(csrf())
+        .contentType("application/json").content(valid)).andExpect(status().isUnauthorized());
+    mvc.perform(put("/api/admin/algorithms/insertion").session(admin).with(csrf())
+        .contentType("application/json").content(body(insertionScoringBody(List.of(100, 100, 450), 100))))
+        .andExpect(status().isBadRequest());
+    mvc.perform(put("/api/admin/algorithms/insertion").session(admin).with(csrf())
+        .contentType("application/json").content(body(insertionScoringBody(List.of(100, 300, 450), 0))))
+        .andExpect(status().isBadRequest());
+    assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM lesson_scoring_versions", Integer.class));
+  }
+
+  @Test void insertionAwardUsesReplayAndOriginalVersionAcrossRetries() throws Exception {
+    var admin = loginAdmin();
+    var learner = register("scoring-results@example.test");
+    String token = bearer(learner);
+    String uid = learner.path("userId").asText();
+    seedInsertionPrerequisites(uid);
+    var thresholds = List.of(100, 300, 450);
+    var versionA = configureInsertionScoring(admin, thresholds, 100);
+    var a = fiveMoveInsertionDeck(token);
+    var versionB = configureInsertionScoring(admin, thresholds, 80);
+    var b = fiveMoveInsertionDeck(token);
+    uploadInsertionLog(token, a, a, "completed");
+    uploadInsertionLog(token, b, b, "completed");
+
+    var first = submitInsertion(token, a).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.configurationVersion").value(versionA.path("version").asLong()))
+        .andExpect(jsonPath("$.attemptScore.validMoves").value(5))
+        .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(2))
+        .andExpect(jsonPath("$.attemptScore.score").value(450))
+        .andExpect(jsonPath("$.attemptScore.stars").value(3))
+        .andExpect(jsonPath("$.completed.insertion").value(true))
+        .andReturn().getResponse().getContentAsString();
+    submitInsertion(token, b).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.configurationVersion").value(versionB.path("version").asLong()))
+        .andExpect(jsonPath("$.attemptScore.score").value(350))
+        .andExpect(jsonPath("$.attemptScore.stars").value(2));
+    jdbc.update("UPDATE game_challenges SET issued_at = issued_at - INTERVAL '1 hour' WHERE id=?", a);
+    var retry = submitInsertion(token, a).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertEquals(json.readTree(first).path("attemptScore"), json.readTree(retry).path("attemptScore"));
+    assertEquals(List.of(350, 450), jdbc.queryForList(
+        "SELECT score FROM lesson_attempt_scores WHERE user_id=? ORDER BY score", Integer.class, uid));
+    assertEquals(2, jdbc.queryForObject(
+        "SELECT count(*) FROM accepted_attempts WHERE user_id=? AND lesson_id='insertion'", Integer.class, uid));
+    mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(300));
+  }
+
+  @Test void insertionEvidenceAndScoreAreScopedToOneIssuedAttempt() throws Exception {
+    var learner = register("scoring-evidence@example.test");
+    String token = bearer(learner);
+    seedInsertionPrerequisites(learner.path("userId").asText());
+    configureInsertionScoring(loginAdmin(), List.of(100, 300, 450), 100);
+    String oldClient = fiveMoveInsertionDeck(token);
+    uploadInsertionLog(token, UUID.randomUUID().toString(), oldClient, "completed");
+    submitInsertion(token, oldClient).andExpect(status().isOk())
+        .andExpect(jsonPath("$.completed.insertion").value(true)).andExpect(jsonPath("$.attemptScore").doesNotExist());
+
+    String abandoned = fiveMoveInsertionDeck(token);
+    uploadInsertionLog(token, abandoned, abandoned, "abandoned");
+    submitInsertion(token, abandoned).andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore").doesNotExist());
+
+    String expired = fiveMoveInsertionDeck(token);
+    uploadInsertionLog(token, expired, expired, "completed");
+    String other = bearer(register("scoring-other-player@example.test"));
+    submitInsertion(other, expired).andExpect(status().isBadRequest());
+    jdbc.update("UPDATE game_challenges SET issued_at = issued_at - INTERVAL '1 hour' WHERE id=?", expired);
+    entityManager.clear();
+    submitInsertion(token, expired).andExpect(status().isBadRequest());
+    assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM lesson_attempt_scores WHERE user_id=?", Integer.class,
+        learner.path("userId").asText()));
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void simultaneousInsertionSubmissionsReturnTheSameSingleScore() throws Exception {
+    var learner = register("scoring-concurrent-" + UUID.randomUUID() + "@example.test");
+    String uid = learner.path("userId").asText();
+    String token = bearer(learner);
+    long version = jdbc.queryForObject("""
+        INSERT INTO lesson_scoring_versions
+          (lesson_id,formula,points_per_step,penalty_per_error,star_one,star_two,star_three)
+        VALUES ('insertion','insertion_moves_v1',100,25,100,300,450) RETURNING version
+        """, Long.class);
+    try {
+      seedInsertionPrerequisites(uid);
+      String id = fiveMoveInsertionDeck(token);
+      uploadInsertionLog(token, id, id, "completed");
+      var ready = new CountDownLatch(2);
+      var signal = new CountDownLatch(1);
+      try (var pool = Executors.newFixedThreadPool(2)) {
+        Callable<JsonNode> submit = () -> {
+          ready.countDown();
+          if (!signal.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start gate timed out");
+          var response = submitInsertion(token, id).andExpect(status().isOk())
+              .andReturn().getResponse().getContentAsString();
+          return json.readTree(response).path("attemptScore");
+        };
+        var first = pool.submit(submit);
+        var second = pool.submit(submit);
+        boolean readyTogether = ready.await(10, TimeUnit.SECONDS);
+        signal.countDown();
+        assertTrue(readyTogether);
+        var result = first.get(15, TimeUnit.SECONDS);
+        assertEquals(450, result.path("score").asInt());
+        assertEquals(result, second.get(15, TimeUnit.SECONDS));
+      }
+      assertEquals(1, jdbc.queryForObject(
+          "SELECT count(*) FROM lesson_attempt_scores WHERE user_id=? AND client_attempt_id=?", Integer.class, uid, id));
+      assertEquals(1, jdbc.queryForObject(
+          "SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=?", Integer.class, uid, id));
+    } finally {
+      transaction.executeWithoutResult(status -> {
+        jdbc.update("DELETE FROM lesson_attempt_scores WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM completion_records WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM learning_interactions WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM learning_attempts WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM audit_events WHERE actor_id=?", uid);
+        jdbc.update("DELETE FROM app_users WHERE id=?", uid);
+        jdbc.update("DELETE FROM lesson_scoring_versions WHERE version=?", version);
+      });
+    }
+  }
+
+  @Test void rewardsUseIssuedRuleVersionAndSavedEvidence() throws Exception {
+    var admin = loginAdmin();
+    var thresholds = List.of(100, 300, 450);
+    configureInsertionScoring(admin, thresholds, 100);
+    var rule = saveAchievementRule(admin, null, "insertion", null, 450, true);
+    String email = "achievement-score@example.test";
+    var learner = register(email);
+    String token = bearer(learner);
+    String uid = learner.path("userId").asText();
+    seedInsertionPrerequisites(uid);
+    String beforeUpdate = fiveMoveInsertionDeck(token);
+
+    String id = rule.path("id").asText();
+    var disabled = saveAchievementRule(admin, id, "insertion", null, 450, false);
+    assertTrue(disabled.path("version").asLong() > rule.path("version").asLong());
+    String afterUpdate = fiveMoveInsertionDeck(token);
+
+    String other = bearer(register("achievement-other@example.test"));
+    mvc.perform(get("/api/admin/achievements").header("Authorization", other)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/game/me/completions/{id}", beforeUpdate).header("Authorization", other))
+        .andExpect(status().isNotFound());
+
+    uploadInsertionLog(token, beforeUpdate, beforeUpdate, "completed");
+    entityManager.flush();
+    // Place the authoritative receipt times within the earlier issue window. Only completion arrives late.
+    jdbc.update("""
+        UPDATE game_challenges SET issued_at=clock_timestamp()-INTERVAL '20 seconds', time_limit_seconds=10 WHERE id=?
+        """, beforeUpdate);
+    jdbc.update("""
+        UPDATE learning_interactions SET received_at=clock_timestamp()-INTERVAL '15 seconds' WHERE client_attempt_id=?
+        """, beforeUpdate);
+    entityManager.clear();
+    var awarded = submitInsertion(token, beforeUpdate).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.score").value(450))
+        .andExpect(jsonPath("$.newAchievements[0].id").value(id))
+        .andReturn().getResponse().getContentAsString();
+    var repeated = submitInsertion(token, beforeUpdate).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertEquals(json.readTree(awarded).path("newAchievements"), json.readTree(repeated).path("newAchievements"));
+    uploadInsertionLog(token, afterUpdate, afterUpdate, "completed");
+    submitInsertion(token, afterUpdate).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.score").value(450))
+        .andExpect(jsonPath("$.newAchievements").isEmpty());
+
+    saveAchievementRule(admin, id, "insertion", null, 450, true);
+    var config = new LinkedHashMap<>(insertionScoringBody(thresholds, 101));
+    config.put("scoring", Map.of("pointsPerStep", 101, "penaltyPerError", 28));
+    mvc.perform(put("/api/admin/algorithms/insertion").session(admin).with(csrf())
+        .contentType("application/json").content(body(config))).andExpect(status().isOk());
+    var belowLearner = register("achievement-below-threshold@example.test");
+    String belowToken = bearer(belowLearner);
+    seedInsertionPrerequisites(belowLearner.path("userId").asText());
+    String below = fiveMoveInsertionDeck(belowToken);
+    uploadInsertionLog(belowToken, below, below, "completed");
+    submitInsertion(belowToken, below).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.score").value(449))
+        .andExpect(jsonPath("$.newAchievements").isEmpty());
+
+    var newToken = bearer(json.readTree(mvc.perform(post("/api/game/auth/login").contentType("application/json")
+        .content(body(Map.of("email", email, "password", "Learner@12345")))).andExpect(status().isOk())
+        .andReturn().getResponse().getContentAsString()));
+    mvc.perform(get("/api/game/me/completions/{id}", beforeUpdate).header("Authorization", newToken))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore.stars").value(3))
+        .andExpect(jsonPath("$.newAchievements[0].id").value(id));
+    mvc.perform(get("/api/game/me/state").header("Authorization", newToken)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievements[*].id").value(Matchers.hasItems(id, "first")));
+    assertEquals(1, jdbc.queryForObject(
+        "SELECT count(*) FROM player_achievements WHERE user_id=? AND achievement_id=?", Integer.class, uid, id));
+  }
+
+  @Test void awardForOneLinkedRoundUsesVerifiedStage() throws Exception {
+    var admin = loginAdmin();
+    String id = saveAchievementRule(admin, null, "linked-list", 2, null, true).path("id").asText();
+    String token = bearer(register("achievement-round@example.test"));
+    var roundTwo = linkedRoute(token, "linked-list", 2);
+    submitLinked(token, roundTwo).andExpect(status().isBadRequest());
+    submitLinked(token, linkedRoute(token, "linked-list", 1)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.newAchievements").isEmpty());
+    var wrongStage = new LinkedHashMap<>(roundTwo);
+    wrongStage.put("stage", 1);
+    submitLinked(token, wrongStage).andExpect(status().isBadRequest());
+    submitLinked(token, roundTwo).andExpect(status().isOk()).andExpect(jsonPath("$.newAchievements[0].id").value(id));
+    submitLinked(token, linkedRoute(token, "linked-list", 3)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.newAchievements").isEmpty());
+  }
+
+  @Test void legacyBadgesAreReconciledFromServerProgressAndActivityDays() throws Exception {
+    var learner = register("legacy-achievement-fixture@example.test");
+    String uid = learner.path("userId").asText();
+    String token = bearer(learner);
+    for (var topic : store.catalog().topics()) {
+      for (var lesson : topic.path("lessons")) {
+        String id = lesson.path(0).asText();
+        for (int stage = 1; stage <= (id.startsWith("linked-") ? 3 : 1); stage++) {
+          jdbc.update("""
+              INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
+              VALUES (?,?,?,?,CURRENT_TIMESTAMP,true,false)
+              """, store.id(), uid, id, stage);
+        }
+      }
+    }
+    for (int day = 1; day <= 3; day++) {
+      jdbc.update("""
+          INSERT INTO learner_activity_days(user_id,activity_date,first_activity_at,last_activity_at) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+          """, uid, LocalDate.of(2026, 1, day));
+    }
+    var first = getState(token).path("achievements");
+    assertEquals(4, first.size());
+    var ids = new HashSet<String>();
+    first.forEach(item -> ids.add(item.path("id").asText()));
+    assertEquals(Set.of("first", "region", "streak", "all"), ids);
+    assertEquals(first, getState(token).path("achievements"));
+    assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM player_achievements WHERE user_id=?", Integer.class, uid));
+  }
+
+  private JsonNode saveAchievementRule(MockHttpSession admin, String id, String lesson, Integer round,
+                                       Integer minimumScore, boolean enabled) throws Exception {
+    var form = json.createObjectNode().put("name", "Achievement fixture").put("description", "Verified result")
+        .put("icon", "first").put("lessonId", lesson).put("enabled", enabled);
+    if (round != null) form.put("round", round);
+    if (minimumScore != null) form.put("minimumScore", minimumScore);
+    var request = id == null ? post("/api/admin/achievements") : put("/api/admin/achievements/{id}", id);
+    return json.readTree(mvc.perform(request.session(admin).with(csrf()).contentType("application/json").content(body(form)))
+        .andExpect(id == null ? status().isCreated() : status().isOk()).andReturn().getResponse().getContentAsString());
+  }
+
+  private static final List<Integer> INSERTION_INPUT = List.of(2, 3, 4, 1, 5, 6, 7, 8);
+
+  private String fiveMoveInsertionDeck(String token) throws Exception {
+    var deck = insertionDeck(token);
+    String id = deck.path("clientAttemptId").asText();
+    var input = json.createObjectNode();
+    input.set("input", json.valueToTree(INSERTION_INPUT));
+    input.set("scoring", deck.path("scoring"));
+    jdbc.update("UPDATE game_challenges SET input_json=? WHERE id=?", body(input), id);
+    entityManager.clear();
+    return id;
+  }
+
+  private void seedInsertionPrerequisites(String uid) {
+    for (String lesson : List.of("bubble", "selection")) {
+      jdbc.update("""
+          INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
+          VALUES (?,?,?,1,CURRENT_TIMESTAMP,true,false)
+          """, store.id(), uid, lesson);
+    }
+  }
+
+  private ResultActions submitInsertion(String token, String id) throws Exception {
+    return mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+        .contentType("application/json").content(body(Map.of("clientAttemptId", id, "lessonId", "insertion",
+            "stage", 1, "actions", List.of(
+                Map.of("action", "lift", "index", 3), Map.of("action", "shift", "index", 2),
+                Map.of("action", "shift", "index", 1), Map.of("action", "shift", "index", 0),
+                Map.of("action", "insert", "index", 3))))));
+  }
+
+  private void uploadInsertionLog(String token, String logId, String challengeId, String terminal) throws Exception {
+    var events = json.createArrayNode();
+    var now = Instant.now().toString();
+    insertionEvent(events, now, "started").set("inputSnapshot", json.valueToTree(Map.of("input", INSERTION_INPUT)));
+    insertionEvent(events, now, "action").put("action", "lift").put("index", 0).put("clientOutcome", "accepted");
+    insertionEvent(events, now, "action").put("action", "lift").put("index", 3).put("clientOutcome", "rejected");
+    insertionEvent(events, now, "action").put("action", "lift").put("index", 3).put("target", 3).put("clientOutcome", "accepted");
+    insertionEvent(events, now, "action").put("action", "lift").put("index", 3).put("target", -1);
+    insertionEvent(events, now, "action").put("action", "shift").put("index", 0).put("clientOutcome", "undone");
+    for (int index : List.of(2, 1, 0)) {
+      insertionEvent(events, now, "action").put("action", "shift").put("index", index);
+    }
+    insertionEvent(events, now, "action").put("action", "insert").put("index", 3).put("target", 0);
+    insertionEvent(events, now, terminal);
+    var payload = Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", "insertion",
+        "difficulty", "hard", "mode", "play", "source", "map", "stage", 1, "startedAt", now,
+        "serverChallengeId", challengeId, "inputSnapshot", Map.of("input", INSERTION_INPUT));
+    ObjectNode log = json.valueToTree(payload);
+    log.set("events", events);
+    mvc.perform(put("/api/game/me/learning-attempts/{id}", logId).param("format", "gameplay-v1")
+        .header("Authorization", token).contentType("application/json").content(body(log)))
+        .andExpect(status().isOk());
+  }
+
+  private ObjectNode insertionEvent(ArrayNode events, String timestamp, String kind) {
+    int sequence = events.size() + 1;
+    return events.addObject().put("eventId", UUID.randomUUID().toString()).put("sequence", sequence)
+        .put("kind", kind).put("occurredAt", timestamp).put("elapsedMs", sequence * 20);
+  }
+
+  private JsonNode insertionDeck(String token) throws Exception {
+    return json.readTree(mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token)
+        .param("lessonId", "insertion")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+  }
+
+  private JsonNode configureInsertionScoring(MockHttpSession admin, List<Integer> thresholds, int points) throws Exception {
+    var rows = mvc.perform(put("/api/admin/algorithms/insertion").session(admin).with(csrf())
+        .contentType("application/json").content(body(insertionScoringBody(thresholds, points))))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    return rowWith(json.readTree(rows), "id", "insertion").path("scoring");
+  }
+
+  private Map<String, Object> insertionScoringBody(List<Integer> thresholds, int points) {
+    return Map.of("name", "Insertion Sort", "difficulty", "Easy", "status", "Published",
+        "config", Map.of("timeLimit", 300, "starThresholds", thresholds, "hintsAllowed", true, "prerequisites", List.of()),
+        "scoring", Map.of("pointsPerStep", points, "penaltyPerError", 25));
   }
 
   @Test void publishedLessonRulesReflectTheSavedAdminConfiguration() throws Exception {
@@ -954,6 +1333,35 @@ class SharedGameIntegrationTest {
     var completion = new LinkedHashMap<>(collectionCompletion(issued, lessonId));
     completion.put("assignmentId", assignmentId);
     return completion;
+  }
+
+  @Test void collectionStarsUseServerTimeInsteadOfClientElapsed() throws Exception {
+    String token = bearer(register("official-stack-time@example.test"));
+    String lesson = "stack-push";
+    var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+        .param("lessonId", lesson)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    var completion = collectionCompletion(issued, lesson);
+    String id = issued.path("clientAttemptId").asText();
+    jdbc.update("UPDATE game_challenges SET issued_at=clock_timestamp()-INTERVAL '180 seconds' WHERE id=?", id);
+    entityManager.clear();
+    var events = json.createArrayNode();
+    String now = Instant.now().toString();
+    insertionEvent(events, now, "started");
+    for (int index = 0; index < issued.path("input").size(); index++)
+      insertionEvent(events, now, "action").put("action", "push").put("index", index);
+    insertionEvent(events, now, "completed");
+    ObjectNode log = json.valueToTree(Map.of(
+        "schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", lesson,
+        "difficulty", "hard", "mode", "play", "source", "map", "stage", 1,
+        "startedAt", now, "serverChallengeId", id, "inputSnapshot", Map.of("input", issued.path("input"))));
+    log.set("events", events);
+    mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
+        .header("Authorization", token).contentType("application/json").content(body(log))).andExpect(status().isOk());
+    submitSearch(token, completion).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.score").value(issued.path("input").size() * 100))
+        .andExpect(jsonPath("$.attemptScore.stars").value(2));
+    mvc.perform(get("/api/game/me/completions/{id}", id).header("Authorization", token))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore.stars").value(2));
   }
 
   private Map<String, Object> collectionCompletion(JsonNode issued, String lessonId) {

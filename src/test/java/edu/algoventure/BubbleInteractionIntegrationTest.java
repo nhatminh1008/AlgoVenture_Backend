@@ -350,6 +350,7 @@ class BubbleInteractionIntegrationTest {
       submitBubble(token, mapAttempt, assignmentId).andExpect(status().isBadRequest());
     } finally {
       transaction.executeWithoutResult(status -> {
+        jdbc.update("DELETE FROM lesson_attempt_scores WHERE user_id=?", learner);
         jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", learner);
         jdbc.update("DELETE FROM completion_records WHERE user_id=?", learner);
         jdbc.update("DELETE FROM learning_attempts WHERE user_id=?", learner);
@@ -369,7 +370,7 @@ class BubbleInteractionIntegrationTest {
     String token = register(name);
     String learner = accounts.byEmail(name + "@example.test").id();
     String fault = "receipt_fault_" + suffix;
-    var tables = List.of("accepted_attempts", "completion_records",
+    var tables = List.of("lesson_attempt_scores", "accepted_attempts", "completion_records",
         "lesson_progress", "learner_activity_days");
     try {
       UUID attempt = verifiedHardAttempt(token, null);

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import lombok.Value;
+import lombok.With;
 
 @Value
 public class GameStateResponse {
@@ -20,4 +21,13 @@ public class GameStateResponse {
     List<String> bubbleDifficulties;
     BubbleNextActionResponse bubbleNextAction;
     Boolean selectionStarted;
+    @With
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    LessonAttemptScore attemptScore;
+    @With
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    List<PlayerAchievement> achievements;
+    @With
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    List<PlayerAchievement> newAchievements;
 }

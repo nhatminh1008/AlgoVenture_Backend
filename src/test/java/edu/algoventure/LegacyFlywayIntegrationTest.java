@@ -159,10 +159,17 @@ class LegacyFlywayIntegrationTest {
       });
 
       flyway(schema, "33").migrate();
+      assertEquals(8, flyway(schema, "41").migrate().migrationsExecuted);
+      var beforeScoring = inSchema(schema, () -> db.queryForList(
+          "SELECT * FROM flyway_schema_history ORDER BY installed_rank"));
       var current = flyway(schema, null);
-      assertEquals(5, current.migrate().migrationsExecuted);
+      assertEquals(1, current.migrate().migrationsExecuted);
+      assertEquals("42", current.info().current().getVersion().getVersion());
       current.validate();
       inSchema(schema, () -> {
+        assertEquals(beforeScoring, db.queryForList(
+            "SELECT * FROM flyway_schema_history WHERE version IS DISTINCT FROM '42' ORDER BY installed_rank"));
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM lesson_attempt_scores", Integer.class));
         assertEquals(before, consolidatedHistory());
         assertEquals(CURRENT_LESSONS, db.queryForList("""
             SELECT algorithm.algorithm_id FROM assignments assignment

@@ -1,9 +1,11 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
+import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.exception.ApplicationException;
@@ -33,18 +35,26 @@ public class SortChallengeService {
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final InsertionScoringConfigurations scoring;
 
     public record IssuedSortChallenge(String clientAttemptId, List<Integer> input, String difficulty,
-                                      int timeLimitSeconds) {
+                                      int timeLimitSeconds, @JsonInclude(JsonInclude.Include.NON_NULL)
+                                      InsertionScoringVersion.Snapshot scoring) {
     }
 
-    public record SortDeck(List<Integer> input) {
+    public record SortDeck(List<Integer> input, @JsonInclude(JsonInclude.Include.NON_NULL)
+                           InsertionScoringVersion.Snapshot scoring) {
     }
 
     @Transactional
     public IssuedSortChallenge issue(Authentication auth, String lessonId, String assignmentId) {
         if (!SortTrace.supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+        boolean insertion = InsertionScoringConfigurations.LESSON.equals(lessonId);
+        // Share the algorithm lock with admin updates so time and scoring represent one committed configuration.
+        var algorithm = (insertion
+                ? algorithms.lockForDelivery(List.of(lessonId)).stream()
+                    .filter(row -> row.getStatus() == AlgorithmStatus.PUBLISHED).findFirst()
+                : algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED))
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.byEmail(auth.getName()).id();
         var config = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
@@ -56,22 +66,31 @@ public class SortChallengeService {
         List<Integer> input = config != null && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
         String id = portal.id();
+        var version = insertion ? scoring.current().map(InsertionScoringVersion::snapshot).orElse(null) : null;
         challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
-                portal.encode(new SortDeck(input)), limit));
-        return new IssuedSortChallenge(id, input, difficulty.value(), limit);
+                portal.encode(new SortDeck(input, version)), limit));
+        return new IssuedSortChallenge(id, input, difficulty.value(), limit, version);
     }
 
-    public void verify(String userId, CompleteLessonRequest request, Instant submittedAt) {
+    public record VerifiedSort(GameChallenge challenge, SortDeck deck, boolean receivedBeforeDeadline) {}
+
+    public VerifiedSort verify(String userId, CompleteLessonRequest request, Instant submittedAt) {
         var challenge = challenges.findById(request.getClientAttemptId().toString())
                 .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
                         && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt sắp xếp không khớp đề máy chủ đã cấp."));
-        if (!challenge.acceptsSubmissionAt(submittedAt))
-            throw ApplicationException.validationFailed("Lượt sắp xếp đã hết hạn hoặc thiếu thời hạn đã cấp. Hãy bắt đầu lượt mới.");
         var deck = portal.decode(challenge.getInputJson(), SortDeck.class);
+        boolean inTime = challenge.acceptsSubmissionAt(submittedAt);
+        if (!inTime && (!InsertionScoringConfigurations.LESSON.equals(challenge.getLessonId()) || deck.scoring() == null))
+            throw expired();
         if (!SortTrace.verifies(challenge.getLessonId(), deck.input(), request.getActions())) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài sắp xếp.");
         }
+        return new VerifiedSort(challenge, deck, inTime);
+    }
+
+    public static ApplicationException expired() {
+        return ApplicationException.validationFailed("Lượt sắp xếp đã hết hạn hoặc thiếu thời hạn đã cấp. Hãy bắt đầu lượt mới.");
     }
 
     static List<Integer> createInput(String lessonId, GameDifficulty difficulty) {

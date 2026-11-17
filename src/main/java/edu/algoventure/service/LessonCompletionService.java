@@ -1,7 +1,8 @@
 package edu.algoventure.service;
 
 import edu.algoventure.dto.request.CompleteLessonRequest;
+import edu.algoventure.dto.response.LessonAttemptScore;
 
 public interface LessonCompletionService {
-    void complete(String userId, CompleteLessonRequest request);
+    LessonAttemptScore complete(String userId, CompleteLessonRequest request);
 }

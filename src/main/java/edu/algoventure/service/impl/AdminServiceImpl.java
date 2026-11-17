@@ -2,6 +2,7 @@ package edu.algoventure.service.impl;
 
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.LessonConfiguration;
+import edu.algoventure.domain.game.OfficialLessonResult;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.core.type.TypeReference;
 import edu.algoventure.dto.request.AccountProfileFields;
@@ -20,6 +21,7 @@ import edu.algoventure.dto.response.AuditLogResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.FeatureResponse;
+import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.RoleCountResponse;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -42,6 +44,7 @@ import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.SystemSettingRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminService;
+import edu.algoventure.service.InsertionScoringConfigurations;
 import edu.algoventure.security.PasswordPolicy;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.ClassroomService;
@@ -74,6 +77,7 @@ public class AdminServiceImpl implements AdminService {
 
     private final AccountRepository accounts;
     private final AlgorithmRepository algorithms;
+    private final InsertionScoringConfigurations scoring;
     private final AssignmentRepository assignments;
     private final AuditEventRepository auditEvents;
     private final FeatureToggleRepository features;
@@ -209,14 +213,25 @@ public class AdminServiceImpl implements AdminService {
         return algorithms.findAllByStatusNotOrderByTopicIdAscNameAsc(AlgorithmStatus.RETIRED).stream()
                 .map(algorithm -> {
                     String id = algorithm.getId();
+                    var config = LessonConfiguration.from(store.decode(algorithm.getConfig(), JsonNode.class));
+                    boolean insertion = InsertionScoringConfigurations.LESSON.equals(id);
+                    var coefficients = insertion ? scoring.forEditor(config.starThresholds()) : null;
+                    boolean official = insertion ? coefficients.version() != null : OfficialLessonResult.supports(id);
                     return new AlgorithmResponse(id, algorithm.getTopicId(), algorithm.getName(),
-                            algorithm.getDifficulty(), algorithm.getStatus(),
-                            LessonConfiguration.from(store.decode(algorithm.getConfig(), JsonNode.class)),
+                            algorithm.getDifficulty(), algorithm.getStatus(), config,
                             LessonPrerequisites.requiredBefore(id), LessonConfiguration.hasDifficultyPresets(id),
-                            LessonConfiguration.hasScoreThresholds(id), LessonConfiguration.hasHints(id));
+                            LessonConfiguration.hasScoreThresholds(id), LessonConfiguration.hasHints(id),
+                            official, coefficients);
                 }).toList();
     }
 
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<InsertionScoringVersion> scoringHistory(String lesson, Long beforeVersion) {
+        if (!InsertionScoringConfigurations.LESSON.equals(lesson)) throw new ResourceNotFoundException();
+        return scoring.history(beforeVersion);
+    }
 
     public List<AlgorithmResponse> configure(Authentication a, String id, UpdateAlgorithmRequest v) {
         if (!store.catalog().isCurrent(id)) throw new ResourceNotFoundException();
@@ -224,6 +239,9 @@ public class AdminServiceImpl implements AdminService {
             throw ApplicationException.validationFailed("Trạng thái bài học không hợp lệ.");
         if (v.getConfig().getPrerequisites().stream().anyMatch(lesson -> !store.catalog().isCurrent(lesson)))
             throw ApplicationException.validationFailed("Bài tiên quyết không còn thuộc danh mục hiện tại.");
+        boolean insertion = InsertionScoringConfigurations.LESSON.equals(id);
+        if (!insertion && v.getScoring() != null)
+            throw ApplicationException.validationFailed("Bài học chưa hỗ trợ cấu hình hệ số điểm.");
         List<Integer> stars = v.getConfig().getStarThresholds();
         if (stars.get(0) >= stars.get(1) || stars.get(1) >= stars.get(2))
             throw ApplicationException.validationFailed("Ngưỡng điểm sao phải tăng dần.");
@@ -255,7 +273,9 @@ public class AdminServiceImpl implements AdminService {
         }
         locked.stream().filter(algorithm -> id.equals(algorithm.getId())).findFirst().orElseThrow(ResourceNotFoundException::new)
                 .configure(v.getName().trim(), v.getDifficulty(), v.getStatus(), store.encode(v.getConfig()));
-        auditService.log(actor(a), "algorithm.configure");
+        String actorId = actor(a);
+        if (insertion) scoring.recordIfChanged(v.getScoring(), stars, actorId);
+        auditService.log(actorId, "algorithm.configure");
         return algorithms();
     }
 

@@ -72,6 +72,6 @@ public class GameStateServiceImpl implements GameStateService {
     return new GameStateResponse(profile, completion.completed(), linkedLevels, progressRows, null, null,
         bubbleDifficulties, bubbleNextActions.latest(uid),
         completion.isComplete("selection") || challenges.existsByUserIdAndLessonIdAndAssignmentIdIsNull(uid, "selection")
-            || learningAttempts.hasStartedSelectionOnMap(uid));
+            || learningAttempts.hasStartedSelectionOnMap(uid), null, null, null);
   }
 }

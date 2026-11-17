@@ -1,6 +1,7 @@
 package edu.algoventure.controller;
 
 import edu.algoventure.dto.response.GameStateResponse;
+import edu.algoventure.dto.response.AttemptResultResponse;
 import edu.algoventure.dto.response.LessonRuleResponse;
 import edu.algoventure.dto.response.BubbleChallengeResponse;
 import edu.algoventure.dto.response.BubbleNextActionResponse;
@@ -31,6 +32,7 @@ import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
 import edu.algoventure.service.MatrixChallengeService;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -108,6 +110,11 @@ public class GameController {
     public ResponseEntity<GameStateResponse> completeLesson(Authentication authentication,
                                                             @Valid @RequestBody CompleteLessonRequest completion) {
         return ResponseEntity.ok(gameService.complete(authentication, completion));
+    }
+
+    @GetMapping("/me/completions/{attemptId}")
+    public AttemptResultResponse getAttemptResult(Authentication authentication, @PathVariable UUID attemptId) {
+        return gameService.attemptResult(authentication, attemptId.toString());
     }
 
     @PostMapping("/me/bubble-next-actions/{attemptId}")

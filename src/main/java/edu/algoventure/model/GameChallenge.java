@@ -37,6 +37,10 @@ public class GameChallenge {
     @Column(name = "time_limit_seconds")
     private Integer timeLimitSeconds;
 
+    @Column(name = "result_config", insertable = false, updatable = false, columnDefinition = "text")
+    @Generated
+    private String resultConfig;
+
     @Column(name = "issued_at", insertable = false, updatable = false)
     @Generated
     private Instant issuedAt;

@@ -11,6 +11,7 @@ import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
+import edu.algoventure.dto.response.LessonAttemptScore;
 import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.AttemptStatus;
 import edu.algoventure.enums.GameDifficulty;
@@ -39,6 +40,9 @@ import edu.algoventure.service.SearchChallengeService;
 import edu.algoventure.service.CollectionChallengeService;
 import edu.algoventure.service.GraphChallengeService;
 import edu.algoventure.service.SortChallengeService;
+import edu.algoventure.service.InsertionAttemptScores;
+import edu.algoventure.service.OfficialLessonScores;
+import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
@@ -75,13 +79,16 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final CollectionChallengeService collectionChallenges;
   private final GraphChallengeService graphChallenges;
   private final SortChallengeService sortChallenges;
+  private final InsertionAttemptScores insertionScores;
+  private final OfficialLessonScores officialScores;
+  private final AchievementService achievements;
   private final LinkedRouteChallengeService linkedRoutes;
   private final TreeTraversalChallengeService treeTraversals;
   private final TreeWorkChallengeService treeWork;
   private final MatrixChallengeService matrixChallenges;
 
   @Override
-  public void complete(String userId, CompleteLessonRequest request) {
+  public LessonAttemptScore complete(String userId, CompleteLessonRequest request) {
     Instant submittedAt = Instant.now();
     String lessonId = request.getLessonId();
     String assignmentId = request.getAssignmentId();
@@ -91,14 +98,23 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
 
     // Serialize receipt checks, evidence reads and award writes for this learner.
     accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
-    if (alreadyAccepted(userId, attemptId, lessonId, stage, assignmentId)) return;
+    if (alreadyAccepted(userId, attemptId, lessonId, stage, assignmentId)) {
+      return officialScores.find(userId, attemptId).orElse(null);
+    }
 
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     if (searchChallenges.supports(lessonId)) searchChallenges.verify(userId, request);
     if (CollectionTrace.supports(lessonId)) collectionChallenges.verify(userId, request, submittedAt);
     if (GraphTrace.supports(lessonId)) graphChallenges.verify(userId, request);
-    if (SortTrace.supports(lessonId)) sortChallenges.verify(userId, request, submittedAt);
+    LessonAttemptScore score = null;
+    if (SortTrace.supports(lessonId)) {
+      var verified = sortChallenges.verify(userId, request, submittedAt);
+      if ("insertion".equals(lessonId)) {
+        score = insertionScores.calculate(userId, request, verified).orElse(null);
+        if (!verified.receivedBeforeDeadline() && score == null) throw SortChallengeService.expired();
+      }
+    }
     if (linkedRoutes.supports(lessonId)) linkedRoutes.verify(userId, request);
     if (treeTraversals.supports(lessonId)) treeTraversals.verify(userId, request);
     if (TreeWorkTrace.supports(lessonId)) treeWork.verify(userId, request);
@@ -109,8 +125,13 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     Instant completedAt = assignment == null
         ? completeMapLesson(userId, lessonId, attemptId, stage)
         : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
-    acceptedAttempts.save(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
-        assignment == null ? portal.id() : null, completedAt));
+    if (!"insertion".equals(lessonId)) score = officialScores.calculate(userId, request).orElse(null);
+    var receipt = AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
+        assignment == null ? portal.id() : null, completedAt);
+    acceptedAttempts.saveAndFlush(receipt);
+    if (score != null) officialScores.persist(userId, score);
+    achievements.award(userId, attemptId, lessonId, stage, assignmentId, score);
+    return score;
   }
 
   private void verifyMatrixCompletion(String userId, String attemptId, String lessonId, int stage, String assignmentId) {

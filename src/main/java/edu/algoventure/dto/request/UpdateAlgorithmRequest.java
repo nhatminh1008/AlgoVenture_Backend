@@ -28,4 +28,6 @@ public class UpdateAlgorithmRequest {
     @NotNull
     @Valid
     private AlgorithmConfigRequest config;
+    @Valid
+    private InsertionScoringRequest scoring;
 }
