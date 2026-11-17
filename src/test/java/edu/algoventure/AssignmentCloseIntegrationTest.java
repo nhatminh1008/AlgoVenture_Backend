@@ -25,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -46,40 +47,81 @@ class AssignmentCloseIntegrationTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired TransactionTemplate transaction;
 
-  @Test void concurrentDeliveryRetriesReturnTheSameAssignmentAndANewIntentCreatesAnother() throws Exception {
+  @Test void templateTitleIsUniqueAfterTrimmingAndIgnoringCaseOnCreateAndRename() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    String path = "/api/instructor/assignment-templates";
+    String title = "Đề thử " + UUID.randomUUID();
+    var body = new HashMap<String, Object>(Map.of("title", "  " + title + "  ", "description", "", "algorithmIds", List.of(LESSON)));
+    String firstId = read(jsonPost(path, body).session(teacher).with(csrf()), 201).path("id").asText();
+    String secondId = null;
+    try {
+      body.put("title", "\u00a0" + title.toUpperCase(java.util.Locale.ROOT) + "\t");
+      mvc.perform(jsonPost(path, body).session(teacher).with(csrf())).andExpect(status().isConflict())
+          .andExpect(jsonPath("$.errors.title").isString());
+      body.put("title", title + " B");
+      secondId = read(jsonPost(path, body).session(teacher).with(csrf()), 201).path("id").asText();
+      body.put("title", title.toUpperCase(java.util.Locale.ROOT));
+      mvc.perform(put(path + "/" + secondId).session(teacher).with(csrf())
+          .contentType("application/json").content(json.writeValueAsString(body)))
+          .andExpect(status().isConflict()).andExpect(jsonPath("$.errors.title").isString());
+      mvc.perform(put(path + "/" + firstId).session(teacher).with(csrf())
+          .contentType("application/json").content(json.writeValueAsString(body)))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.title").value(body.get("title")));
+      mvc.perform(delete(path + "/" + firstId).session(teacher).with(csrf())).andExpect(status().isNoContent());
+      mvc.perform(put(path + "/" + secondId).session(teacher).with(csrf())
+          .contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isOk());
+    } finally {
+      jdbc.update("DELETE FROM assignment_templates WHERE id=? OR id=?", firstId, secondId);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void concurrentDeliveriesReplayTheSameIntentAndRejectOverlappingNewIntents(boolean sameIntent) throws Exception {
     String template = null;
     try (var data = scenario()) {
       template = read(jsonPost("/api/instructor/assignment-templates",
-          Map.of("title", "Concurrent delivery", "description", "", "algorithmIds", List.of(LESSON)))
+          Map.of("title", "Concurrent delivery " + data.cid, "description", "", "algorithmIds", List.of(LESSON)))
           .session(data.teacher).with(csrf()), 201).path("id").asText();
       String path = "/api/instructor/classes/" + data.cid + "/assignment-deliveries";
-      var payload = Map.of("assignmentTemplateId", template, "recipientUserIds", List.of(data.uid),
+      var payload = Map.<String, Object>of("assignmentTemplateId", template, "recipientUserIds", List.of(data.uid),
           "due", LocalDate.now().plusDays(7), "deliveryRequestId", UUID.randomUUID());
+      var otherPayload = new HashMap<>(payload);
+      if (!sameIntent) otherPayload.put("deliveryRequestId", UUID.randomUUID());
+      var callOrder = new AtomicInteger();
       var ready = new CountDownLatch(2);
       var pool = Executors.newFixedThreadPool(2);
       try {
-        Callable<String> deliver = () -> {
+        Callable<MockHttpServletResponse> deliver = () -> {
+          var request = callOrder.getAndIncrement() == 0 ? payload : otherPayload;
           ready.countDown();
           if (!ready.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Delivery start gate timed out");
-          return read(jsonPost(path, payload).session(data.teacher).with(csrf()), 201).path("id").asText();
+          return mvc.perform(jsonPost(path, request).session(data.teacher).with(csrf())).andReturn().getResponse();
         };
         var first = pool.submit(deliver);
         var second = pool.submit(deliver);
-        String assignmentId = second.get(15, TimeUnit.SECONDS);
-        assertEquals(assignmentId, first.get(15, TimeUnit.SECONDS));
-        assertEquals(assignmentId, read(jsonPost(path, payload).session(data.teacher).with(csrf()), 201)
+        var results = List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+        assertEquals(sameIntent ? List.of(201, 201) : List.of(201, 409),
+            results.stream().map(MockHttpServletResponse::getStatus).sorted().toList());
+        String assignmentId = jdbc.queryForObject("SELECT id FROM assignments WHERE assignment_template_id=?",
+            String.class, template);
+        var storedRequestId = jdbc.queryForObject("SELECT delivery_request_id FROM assignments WHERE id=?", UUID.class, assignmentId);
+        var winningPayload = storedRequestId.equals(payload.get("deliveryRequestId")) ? payload : otherPayload;
+        for (var response : results.stream().filter(result -> result.getStatus() == 201).toList()) {
+          assertEquals(assignmentId, json.readTree(response.getContentAsString()).path("id").asText());
+        }
+        assertEquals(assignmentId, read(jsonPost(path, winningPayload).session(data.teacher).with(csrf()), 201)
             .path("id").asText());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM assignment_recipients WHERE assignment_id=?",
             Integer.class, assignmentId));
         var newIntent = new HashMap<>(payload);
         newIntent.put("deliveryRequestId", UUID.randomUUID());
-        assertNotEquals(assignmentId, read(jsonPost(path, newIntent).session(data.teacher).with(csrf()), 201)
-            .path("id").asText());
-        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM assignments WHERE assignment_template_id=?",
+        mvc.perform(jsonPost(path, newIntent).session(data.teacher).with(csrf())).andExpect(status().isConflict());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM assignments WHERE assignment_template_id=?",
             Integer.class, template));
         mvc.perform(delete("/api/instructor/classes/{id}", data.cid).session(data.teacher).with(csrf()))
             .andExpect(status().isNoContent());
-        assertEquals(assignmentId, read(jsonPost(path, payload).session(data.teacher).with(csrf()), 201)
+        assertEquals(assignmentId, read(jsonPost(path, winningPayload).session(data.teacher).with(csrf()), 201)
             .path("id").asText());
         newIntent.put("deliveryRequestId", UUID.randomUUID());
         mvc.perform(jsonPost(path, newIntent).session(data.teacher).with(csrf()))
@@ -308,7 +350,7 @@ class AssignmentCloseIntegrationTest {
     }
 
     String challenge(String status) throws Exception {
-      return read(jsonPost("/api/instructor/assignments", Map.of("classId", cid, "title", status + " Graph",
+      return read(jsonPost("/api/instructor/assignments", Map.of("classId", cid, "title", status + " Graph " + cid,
           "description", "", "status", status, "due", LocalDate.now().plusDays(7), "lessonIds", List.of(LESSON)))
           .session(teacher).with(csrf()), 201).path("id").asText();
     }

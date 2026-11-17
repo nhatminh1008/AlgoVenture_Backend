@@ -82,9 +82,15 @@ public class InstructorProgressService {
                 : completions.findAllByAssignmentIdInAndUserIdIn(
                         assigned.stream().map(Assignment::getId).toList(), List.of(student.getUserId())).stream()
                         .collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));
-        var practice = assigned.stream().map(assignment -> assignmentProgress(assignment,
-                lessonIds(portal, assignment), completionTimes(records.getOrDefault(assignment.getId(), List.of())),
-                archived, now)).toList();
+        var practice = new ArrayList<AssignmentProgress>();
+        var assignmentItems = new LinkedHashMap<String, List<PracticeCompletion>>();
+        for (var assignment : assigned) {
+            var lessons = lessonIds(portal, assignment);
+            var completed = completionTimes(records.getOrDefault(assignment.getId(), List.of()));
+            practice.add(assignmentProgress(assignment, lessons, completed, archived, now));
+            assignmentItems.put(assignment.getId(), lessons.stream()
+                    .map(lessonId -> new PracticeCompletion(lessonId, completed.get(lessonId))).toList());
+        }
         var classQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream()
                 .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT).toList();
         var stats = statistics(classQuizzes.stream().map(Quiz::getId).toList(), List.of(student.getUserId()),
@@ -95,7 +101,7 @@ public class InstructorProgressService {
                 practice.stream().mapToInt(AssignmentProgress::completedItems).sum(),
                 practice.stream().mapToInt(AssignmentProgress::assignedItems).sum(),
                 (int) practice.stream().filter(assignment -> assignment.timing() == Timing.OVERDUE).count(),
-                (int) results.stream().filter(quiz -> quiz.timing() == Timing.OVERDUE).count(), practice,
+                (int) results.stream().filter(quiz -> quiz.timing() == Timing.OVERDUE).count(), practice, assignmentItems,
                 results.stream().filter(quiz -> quiz.applicabilityKnown() || quiz.id().equals(quizId)).toList(),
                 results.stream().anyMatch(quiz -> !quiz.applicabilityKnown()));
     }

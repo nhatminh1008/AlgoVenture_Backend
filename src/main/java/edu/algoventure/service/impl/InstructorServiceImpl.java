@@ -132,7 +132,7 @@ public class InstructorServiceImpl implements InstructorService {
     public void archiveAssignment(Authentication authentication, String assignmentId) {
         String owner = owner(authentication);
         if (assignmentRows.existsById(assignmentId)) assignments.archive(owner, assignmentId);
-        else quizzes.archive(owner, assignmentId);
+        else quizzes.remove(owner, assignmentId);
     }
 
     public AssignmentResponse createAssignment(Authentication a, SaveAssignmentRequest v) {

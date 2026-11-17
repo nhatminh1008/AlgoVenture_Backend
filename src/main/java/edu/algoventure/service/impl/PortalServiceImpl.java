@@ -9,6 +9,7 @@ import edu.algoventure.dto.response.InstructorStateResponse;
 import edu.algoventure.dto.response.QuizResponse;
 import edu.algoventure.dto.response.StudentProgressResponse;
 import edu.algoventure.enums.AssignmentStatus;
+import edu.algoventure.enums.QuizStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Account;
@@ -258,7 +259,10 @@ public class PortalServiceImpl implements PortalService {
               archivedClasses.contains(row.getClassId()), now);
         }).toList();
     return new InstructorStateResponse(owned.stream().map(this::classroom).toList(),
-        assigned.stream().map(this::assignment).toList(), quizResponses(quizRows), students);
+        assigned.stream().map(this::assignment).toList(),
+        quizResponses(quizRows.stream()
+            .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT || quiz.getArchivedAt() == null)
+            .toList()), students);
   }
 
   @Value

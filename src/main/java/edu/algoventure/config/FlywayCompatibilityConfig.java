@@ -57,6 +57,13 @@ public class FlywayCompatibilityConfig {
     private static final RenamedMigration GOOGLE_ONBOARDING = new RenamedMigration("31", "33",
             "V31__account_usernames_and_google_onboarding.sql", "V33__account_usernames_and_google_onboarding.sql",
             1713427693);
+    private static final RenamedMigration ASSIGNMENT_DRAFT_ARCHIVE = new RenamedMigration("36", "37",
+            "V36__archive_assignment_template_drafts.sql", "V37__archive_assignment_template_drafts.sql", -769487633);
+    private static final RenamedMigration ASSIGNMENT_UNIQUE_TITLE = new RenamedMigration("37", "38",
+            "V37__unique_assignment_template_titles.sql", "V38__unique_assignment_template_titles.sql", -1824393842);
+    private static final MigrationVersion BUBBLE_ACTIONS_VERSION = MigrationVersion.fromVersion("36");
+    private static final String BUBBLE_ACTIONS_SCRIPT = "V36__bubble_next_actions.sql";
+    private static final int BUBBLE_ACTIONS_CHECKSUM = 907379865;
     private static final Map<String, SqlMigration> CLASSROOM_BACKFILL = Map.of(
             "29.1", new SqlMigration(CLASSROOM_TOPICS_SCRIPT, CLASSROOM_TOPICS_CHECKSUM),
             "30", new SqlMigration("V30__align_algorithm_topics_and_allow_topic_free_classrooms.sql", -1192588949),
@@ -75,6 +82,8 @@ public class FlywayCompatibilityConfig {
             alignKnownConsolidationVersion(flyway);
             alignKnownClassroomTopicsVersion(flyway);
             alignKnownGoogleVersions(flyway);
+            // Move the old V37 row first so V36 can take its canonical V37 slot.
+            alignRenamedMigrations(flyway, List.of(ASSIGNMENT_UNIQUE_TITLE, ASSIGNMENT_DRAFT_ARCHIVE));
             var info = flyway.info();
             var ignored = Arrays.stream(info.all())
                     .filter(migration -> migration.getState() == MigrationState.IGNORED)
@@ -105,8 +114,13 @@ public class FlywayCompatibilityConfig {
                     && hasAppliedSql(flyway, GOOGLE_LINKS.version(), GOOGLE_LINKS.script(), GOOGLE_LINKS.checksum())
                     && hasAppliedSql(flyway, "28", CONSOLIDATION_SCRIPT, CONSOLIDATION_CHECKSUM)
                     && hasAppliedSql(flyway, "29", TIMER_SCRIPT, TIMER_CHECKSUM);
+            boolean bubbleActionsGap = ignored.size() == 1 && BUBBLE_ACTIONS_VERSION.equals(ignored.getFirst().getVersion())
+                    && BUBBLE_ACTIONS_SCRIPT.equals(ignored.getFirst().getScript())
+                    && Objects.equals(ignored.getFirst().getResolvedChecksum(), BUBBLE_ACTIONS_CHECKSUM)
+                    && hasAppliedSql(flyway, ASSIGNMENT_DRAFT_ARCHIVE.version(), ASSIGNMENT_DRAFT_ARCHIVE.script(),
+                            ASSIGNMENT_DRAFT_ARCHIVE.checksum());
             if (registrationGap || consolidatedAuthGap || passwordResetAuthGap || googleClassroomGap
-                    || (timerGap && ignored.size() == 1)) {
+                    || bubbleActionsGap || (timerGap && ignored.size() == 1)) {
                 Flyway.configure().configuration(flyway.getConfiguration()).outOfOrder(true).load().migrate();
             } else {
                 flyway.migrate();
@@ -136,32 +150,35 @@ public class FlywayCompatibilityConfig {
     }
 
     private void alignKnownGoogleVersions(Flyway flyway) {
+        if (alignRenamedMigrations(flyway, List.of(GOOGLE_LINKS, GOOGLE_ONBOARDING))) {
+            LoggerFactory.getLogger(FlywayCompatibilityConfig.class)
+                    .info("Aligned the known legacy Google migrations with V32/V33 without re-running their SQL");
+        }
+    }
+
+    private boolean alignRenamedMigrations(Flyway flyway, List<RenamedMigration> renamed) {
         var resolved = Arrays.asList(flyway.info().all());
-        var renamed = List.of(GOOGLE_LINKS, GOOGLE_ONBOARDING);
-        if (renamed.stream().anyMatch(migration -> resolved.stream().noneMatch(migration::matchesResolved))) return;
+        if (renamed.stream().anyMatch(migration -> resolved.stream().noneMatch(migration::matchesResolved))) return false;
 
         try (var connection = flyway.getConfiguration().getDataSource().getConnection()) {
             connection.setAutoCommit(false);
             String history = historyTable(flyway, connection);
-            if (!historyExists(connection, history)) return;
+            if (!historyExists(connection, history)) return false;
             try (var lock = connection.createStatement()) {
                 lock.execute("LOCK TABLE " + history + " IN SHARE ROW EXCLUSIVE MODE");
             }
             boolean changed = false;
             for (var migration : renamed) {
-                changed |= alignKnownGoogleVersion(connection, history, migration);
+                changed |= alignRenamedMigration(connection, history, migration);
             }
             connection.commit();
-            if (changed) {
-                LoggerFactory.getLogger(FlywayCompatibilityConfig.class)
-                        .info("Aligned the known legacy Google migrations with V32/V33 without re-running their SQL");
-            }
+            return changed;
         } catch (SQLException ex) {
-            throw new IllegalStateException("Could not align the known Google migration history", ex);
+            throw new IllegalStateException("Could not align the known renamed migrations", ex);
         }
     }
 
-    private boolean alignKnownGoogleVersion(Connection connection, String history, RenamedMigration migration)
+    private boolean alignRenamedMigration(Connection connection, String history, RenamedMigration migration)
             throws SQLException {
         try (var query = connection.prepareStatement("SELECT checksum, type, success FROM " + history
                 + " WHERE version=? AND script=?")) {
@@ -171,7 +188,7 @@ public class FlywayCompatibilityConfig {
                 if (!row.next()) return false;
                 if (!Objects.equals(row.getObject("checksum"), migration.checksum())
                         || !"SQL".equals(row.getString("type")) || !row.getBoolean("success") || row.next()) {
-                    throw new IllegalStateException("Unrecognized legacy Google migration " + migration.legacyScript());
+                    throw new IllegalStateException("Unrecognized legacy migration " + migration.legacyScript());
                 }
             }
         }
@@ -192,7 +209,7 @@ public class FlywayCompatibilityConfig {
             update.setString(4, migration.legacyScript());
             update.setInt(5, migration.checksum());
             if (update.executeUpdate() != 1) {
-                throw new IllegalStateException("Legacy Google migration history changed concurrently");
+                throw new IllegalStateException("Legacy migration history changed concurrently");
             }
         }
         return true;
@@ -204,7 +221,9 @@ public class FlywayCompatibilityConfig {
     private record RenamedMigration(String legacyVersion, String version, String legacyScript, String script, int checksum) {
         boolean matchesResolved(MigrationInfo migration) {
             return MigrationVersion.fromVersion(version).equals(migration.getVersion())
-                    && script.equals(migration.getScript()) && Objects.equals(migration.getResolvedChecksum(), checksum);
+                    && Objects.equals(migration.getResolvedChecksum(), checksum)
+                    && (script.equals(migration.getScript())
+                        || migration.getPhysicalLocation().replace('\\', '/').endsWith("/" + script));
         }
     }
 

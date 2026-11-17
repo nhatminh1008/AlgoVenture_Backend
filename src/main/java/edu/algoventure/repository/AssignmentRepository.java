@@ -9,6 +9,7 @@ import edu.algoventure.model.Assignment;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -47,9 +48,17 @@ public interface AssignmentRepository extends JpaRepository<Assignment, String> 
   Optional<Assignment> findReportAssignment(String id, String classId);
 
   boolean existsByClassId(String classId);
+  boolean existsByAssignmentTemplate_Id(String assignmentTemplateId);
 
   List<Assignment> findAllByClassIdAndStatusAndArchivedAtIsNullOrderByTitle(String classId, AssignmentStatus status);
   Optional<Assignment> findByDeliveryRequestId(UUID deliveryRequestId);
+
+  @Query("""
+      select distinct recipient from Assignment assignment join assignment.recipientUserIds recipient
+      where assignment.classId = :classId and assignment.assignmentTemplate.id = :templateId
+        and assignment.status <> edu.algoventure.enums.AssignmentStatus.DRAFT
+      """)
+  Set<String> findDeliveredRecipientIds(String classId, String templateId);
 
   @Lock(LockModeType.PESSIMISTIC_READ)
   @Query("""

@@ -19,7 +19,8 @@ public final class InstructorProgressResponse {
 
     public record StudentReport(String className, Student student, Long score, int quizzesSubmitted,
             int completedItems, int assignedItems, int overdueAssignments, int overdueQuizzes,
-            List<AssignmentProgress> assignments, List<QuizProgress> quizzes, boolean hasUnverifiedQuizHistory) {}
+            List<AssignmentProgress> assignments, Map<String, List<PracticeCompletion>> assignmentItems,
+            List<QuizProgress> quizzes, boolean hasUnverifiedQuizHistory) {}
 
     public record AssignmentProgress(String id, String title, LocalDate due, Instant cutoff,
             Reception reception, Timing timing, int completedItems, int assignedItems) {}
@@ -30,6 +31,8 @@ public final class InstructorProgressResponse {
     public record AssignmentStudent(Student student, AssignmentProgress assignment) {}
 
     public record PracticeItem(String lessonId, Instant completedAt, Map<String, Object> configuration) {}
+
+    public record PracticeCompletion(String lessonId, Instant completedAt) {}
 
     public record PracticeEvidence(String lessonId, int minigameAttempts, int supplementaryAttempts,
             Instant latestReceivedAt, int observations, int correctFirstResponses) {}

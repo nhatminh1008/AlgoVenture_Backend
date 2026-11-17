@@ -153,10 +153,15 @@ class InstructorProgressIntegrationTest {
                 .andExpect(jsonPath("$.overdueAssignments").value(1))
                 .andExpect(jsonPath("$.overdueQuizzes").value(1))
                 .andExpect(jsonPath("$.hasUnverifiedQuizHistory").value(true))
-                .andExpect(jsonPath("$.assignments.length()").value(3));
+                .andExpect(jsonPath("$.assignments.length()").value(3))
+                .andExpect(jsonPath("$.assignmentItems['%s'][0].lessonId", closed.getId()).value("bubble"))
+                .andExpect(jsonPath("$.assignmentItems['%s'][0].completedAt", closed.getId()).value(FIRST.toInstant().toString()))
+                .andExpect(jsonPath("$.assignmentItems['%s'][1].lessonId", closed.getId()).value("selection"))
+                .andExpect(jsonPath("$.assignmentItems['%s'][1].completedAt", closed.getId()).isEmpty());
         report(other + "/progress").andExpect(status().isOk())
                 .andExpect(jsonPath("$.score").value(0)).andExpect(jsonPath("$.quizzesSubmitted").value(1))
-                .andExpect(jsonPath("$.assignments").isEmpty());
+                .andExpect(jsonPath("$.assignments").isEmpty())
+                .andExpect(jsonPath("$.assignmentItems").isEmpty());
         report(student(second, secondEnrollment) + "/progress").andExpect(status().isOk())
                 .andExpect(jsonPath("$.className").value("Progress B")).andExpect(jsonPath("$.score").value(20));
 

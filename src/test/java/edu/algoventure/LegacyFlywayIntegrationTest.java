@@ -160,7 +160,7 @@ class LegacyFlywayIntegrationTest {
 
       flyway(schema, "33").migrate();
       var current = flyway(schema, null);
-      assertEquals(3, current.migrate().migrationsExecuted);
+      assertEquals(5, current.migrate().migrationsExecuted);
       current.validate();
       inSchema(schema, () -> {
         assertEquals(before, consolidatedHistory());

@@ -151,10 +151,25 @@ class LearnerIntegrationTest {
     assertEquals(assignmentId, postJson(deliveryPath, teacher, delivery).path("id").asText());
     mvc.perform(put(templatePath + "/" + assignmentTemplateId).session(teacher).with(csrf())
         .contentType("application/json").content(json.writeValueAsString(contents))).andExpect(status().isConflict());
+    mvc.perform(delete(templatePath + "/" + assignmentTemplateId).session(teacher).with(csrf()))
+        .andExpect(status().isConflict());
+    mvc.perform(delete("/api/instructor/assignments/" + assignmentId).session(teacher).with(csrf()))
+        .andExpect(status().isConflict());
     var duplicate = postJson(templatePath + "/" + assignmentTemplateId + "/duplicate", teacher, Map.of());
     assertFalse(duplicate.path("locked").asBoolean());
+    assertEquals("Matrix practice (bản sao)", duplicate.path("title").asText());
     assertNotEquals(assignmentTemplateId, duplicate.path("id").asText());
     assertEquals(template.path("algorithmIds"), duplicate.path("algorithmIds"));
+    String duplicateId = duplicate.path("id").asText();
+    String duplicatePath = templatePath + "/" + duplicateId;
+    mvc.perform(delete(duplicatePath).session(teacher).with(csrf())).andExpect(status().isNoContent());
+    mvc.perform(get(templatePath).session(teacher)).andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == '%s')]", duplicateId).isEmpty());
+    mvc.perform(put(duplicatePath).session(teacher).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(contents))).andExpect(status().isNotFound());
+    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("assignmentTemplateId", duplicateId, "recipientUserIds", List.of(selectedUserId),
+            "due", "2099-12-01", "deliveryRequestId", UUID.randomUUID())))).andExpect(status().isNotFound());
 
     var otherClassroom = postJson("/api/instructor/classes", teacher,
         Map.of("name", "Template reuse", "description", "", "level", "basic"));
@@ -189,6 +204,23 @@ class LearnerIntegrationTest {
       if (!classroomId.equals(student.path("classId").asText())) continue;
       assertEquals(selectedUserId.equals(student.path("userId").asText()) ? 1 : 0, student.path("assignedLessons").asInt());
     }
+
+    String excludedUserId = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, "excluded-assignment@example.test");
+    var overlapping = Map.of("assignmentTemplateId", assignmentTemplateId,
+        "recipientUserIds", List.of(selectedUserId, excludedUserId), "due", "2099-12-05", "deliveryRequestId", UUID.randomUUID());
+    fixtures.update("UPDATE assignments SET due = DATE '2000-01-01' WHERE id = ?", assignmentId);
+    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(overlapping))).andExpect(status().isConflict());
+    mvc.perform(post("/api/instructor/assignments/" + assignmentId + "/close").session(teacher).with(csrf()))
+        .andExpect(status().isNoContent());
+    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(overlapping))).andExpect(status().isConflict());
+    String recipientsPath = deliveryPath + "/" + assignmentTemplateId + "/recipients";
+    assertEquals(json.valueToTree(List.of(selectedUserId)), getJson(recipientsPath, teacher));
+    var supplemental = postJson(deliveryPath, teacher, Map.of("assignmentTemplateId", assignmentTemplateId,
+        "recipientUserIds", List.of(excludedUserId), "due", "2099-12-05", "deliveryRequestId", UUID.randomUUID()));
+    assertEquals(supplemental.path("id").asText(), getJson(assignmentList, excluded).get(0).path("id").asText());
+    assertEquals(2, getJson(recipientsPath, teacher).size());
   }
   @Test void matrixAssignmentsFollowTheMapOrderAndUpdateInstructorProgress() throws Exception {
     var ids = List.of("matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs");

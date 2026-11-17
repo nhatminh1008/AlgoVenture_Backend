@@ -12,6 +12,4 @@ public interface QuizService {
     void remove(String owner, String quizId);
 
     void close(String owner, String quizId);
-
-    void archive(String owner, String quizId);
 }
