@@ -34,6 +34,16 @@ public class InsertionScoringConfigurations {
                 InsertionScoringConfigurations::mapVersion, LESSON).stream().findFirst();
     }
 
+    // The caller holds the algorithm row lock through challenge creation.
+    public InsertionScoringVersion.Snapshot forIssue(List<Integer> stars) {
+        var version = forEditor(stars);
+        if (version.version() == null) {
+            recordIfChanged(new InsertionScoringRequest(version.pointsPerStep(), version.penaltyPerError()), stars, null);
+            version = current().orElseThrow();
+        }
+        return version.snapshot();
+    }
+
     public List<InsertionScoringVersion> history(Long beforeVersion) {
         if (beforeVersion == null) {
             return jdbc.query(SELECT_VERSIONS + " order by version desc limit 50",

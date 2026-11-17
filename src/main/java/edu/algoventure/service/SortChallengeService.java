@@ -52,8 +52,7 @@ public class SortChallengeService {
         boolean insertion = InsertionScoringConfigurations.LESSON.equals(lessonId);
         // Share the algorithm lock with admin updates so time and scoring represent one committed configuration.
         var algorithm = (insertion
-                ? algorithms.lockForDelivery(List.of(lessonId)).stream()
-                    .filter(row -> row.getStatus() == AlgorithmStatus.PUBLISHED).findFirst()
+                ? algorithms.lockById(lessonId).filter(row -> row.getStatus() == AlgorithmStatus.PUBLISHED)
                 : algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED))
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.byEmail(auth.getName()).id();
@@ -61,12 +60,13 @@ public class SortChallengeService {
                 .getLessonConfigs().get(lessonId);
         GameDifficulty difficulty = config == null ? GameDifficulty.HARD
                 : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
+        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue()
-                : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
+                : lessonConfig.timeLimit();
         List<Integer> input = config != null && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
         String id = portal.id();
-        var version = insertion ? scoring.current().map(InsertionScoringVersion::snapshot).orElse(null) : null;
+        var version = insertion ? scoring.forIssue(lessonConfig.starThresholds()) : null;
         challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
                 portal.encode(new SortDeck(input, version)), limit));
         return new IssuedSortChallenge(id, input, difficulty.value(), limit, version);
