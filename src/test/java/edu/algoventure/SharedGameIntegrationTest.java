@@ -147,8 +147,15 @@ class SharedGameIntegrationTest {
   @Test void insertionScoringVersionsStayWithTheIssuedAttempt() throws Exception {
     var admin = loginAdmin();
     String token = bearer(register("scoring-version@example.test"));
-    var legacy = insertionDeck(token);
-    assertFalse(legacy.has("scoring"));
+    String historyPath = "/api/admin/algorithms/insertion/scoring-versions";
+    var defaults = insertionDeck(token).path("scoring");
+    assertTrue(defaults.path("version").asLong() > 0);
+    assertEquals(100, defaults.path("pointsPerStep").asInt());
+    assertEquals(25, defaults.path("penaltyPerError").asInt());
+    assertEquals(defaults, insertionDeck(token).path("scoring"));
+    var initial = json.readTree(mvc.perform(get(historyPath).session(admin))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get(0);
+    assertEquals(defaults.path("version"), initial.path("version"));
     var thresholds = List.of(100, 300, 450);
     var a = configureInsertionScoring(admin, thresholds, 100);
     var oldDeck = insertionDeck(token);
@@ -165,7 +172,7 @@ class SharedGameIntegrationTest {
     assertEquals(b.path("version"), fresh.path("scoring").path("version"));
     assertEquals(80, fresh.path("scoring").path("pointsPerStep").asInt());
     assertEquals(b.path("version"), configureInsertionScoring(admin, thresholds, 80).path("version"));
-    assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM lesson_scoring_versions WHERE lesson_id='insertion'", Integer.class));
+    assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM lesson_scoring_versions WHERE lesson_id='insertion'", Integer.class));
     var snapshot = jdbc.queryForObject("SELECT input_json FROM game_challenges WHERE id=?", String.class,
         oldDeck.path("clientAttemptId").asText());
     assertEquals(oldDeck.path("scoring"), json.readTree(snapshot).path("scoring"));
@@ -173,14 +180,109 @@ class SharedGameIntegrationTest {
     var settings = mvc.perform(get("/api/admin/algorithms").session(loginAdmin()))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     assertEquals(b, rowWith(json.readTree(settings), "id", "insertion").path("scoring"));
-    String historyPath = "/api/admin/algorithms/insertion/scoring-versions";
     mvc.perform(get(historyPath).session(admin)).andExpect(status().isOk())
-        .andExpect(content().json(json.writeValueAsString(List.of(b, a))));
+        .andExpect(content().json(json.writeValueAsString(List.of(b, a, initial))));
     mvc.perform(get(historyPath).param("beforeVersion", b.path("version").asText()).session(admin))
-        .andExpect(status().isOk()).andExpect(content().json(json.writeValueAsString(List.of(a))));
+        .andExpect(status().isOk()).andExpect(content().json(json.writeValueAsString(List.of(a, initial))));
     mvc.perform(get(historyPath).param("beforeVersion", "0").session(admin))
         .andExpect(status().isBadRequest());
     mvc.perform(get(historyPath)).andExpect(status().isUnauthorized());
+  }
+
+  @Test void insertionDefaultsSaveScoreAndStarsWithoutAnAdminUpdate() throws Exception {
+    String email = "scoring-defaults@example.test";
+    var learner = register(email);
+    String token = bearer(learner);
+    seedInsertionPrerequisites(learner.path("userId").asText());
+    String id = fiveMoveInsertionDeck(token);
+    var input = json.readTree(jdbc.queryForObject(
+        "SELECT input_json FROM game_challenges WHERE id=?", String.class, id));
+    long version = input.path("scoring").path("version").asLong();
+    assertTrue(version > 0);
+    assertEquals(100, input.path("scoring").path("pointsPerStep").asInt());
+    assertEquals(25, input.path("scoring").path("penaltyPerError").asInt());
+    int stars = 0;
+    for (var threshold : input.path("scoring").path("starThresholds")) {
+      if (450 >= threshold.asInt()) stars++;
+    }
+    uploadInsertionLog(token, id, id, "completed");
+    submitInsertion(token, id).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.configurationVersion").value(version))
+        .andExpect(jsonPath("$.attemptScore.score").value(450))
+        .andExpect(jsonPath("$.attemptScore.stars").value(stars))
+        .andExpect(jsonPath("$.completed.insertion").value(true));
+    var secondLogin = json.readTree(mvc.perform(post("/api/game/auth/login").contentType("application/json")
+        .content(body(Map.of("email", email, "password", "Learner@12345"))))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    assertEquals(learner.path("userId"), secondLogin.path("userId"));
+    mvc.perform(get("/api/game/me/completions/" + id).header("Authorization", bearer(secondLogin)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.score").value(450))
+        .andExpect(jsonPath("$.attemptScore.stars").value(stars));
+    assertEquals(1, jdbc.queryForObject(
+        "SELECT count(*) FROM lesson_scoring_versions WHERE lesson_id='insertion'", Integer.class));
+  }
+
+  @Test void initializingDefaultsPreservesAnUnscoredLegacyAttempt() throws Exception {
+    var learner = register("scoring-legacy-defaults@example.test");
+    String token = bearer(learner);
+    String uid = learner.path("userId").asText();
+    seedInsertionPrerequisites(uid);
+    String id = UUID.randomUUID().toString();
+    String input = body(Map.of("input", INSERTION_INPUT));
+    jdbc.update("""
+        INSERT INTO game_challenges(id,user_id,lesson_id,difficulty,input_json,time_limit_seconds)
+        VALUES (?,?,'insertion','hard',?,300)
+        """, id, uid, input);
+    uploadInsertionLog(token, id, id, "completed");
+    submitInsertion(token, id).andExpect(status().isOk())
+        .andExpect(jsonPath("$.completed.insertion").value(true))
+        .andExpect(jsonPath("$.attemptScore").doesNotExist());
+    assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM lesson_scoring_versions", Integer.class));
+    assertTrue(insertionDeck(token).path("scoring").path("version").asLong() > 0);
+    assertEquals(input, jdbc.queryForObject("SELECT input_json FROM game_challenges WHERE id=?", String.class, id));
+    submitInsertion(token, id).andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore").doesNotExist());
+    assertEquals(1, jdbc.queryForObject(
+        "SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=?", Integer.class, uid, id));
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void simultaneousFirstInsertionChallengesShareOneDefaultVersion() throws Exception {
+    var learner = register("scoring-default-concurrent-" + UUID.randomUUID() + "@example.test");
+    String uid = learner.path("userId").asText();
+    String token = bearer(learner);
+    assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM lesson_scoring_versions", Integer.class));
+    try {
+      var ready = new CountDownLatch(2);
+      var signal = new CountDownLatch(1);
+      try (var pool = Executors.newFixedThreadPool(2)) {
+        Callable<JsonNode> issue = () -> {
+          ready.countDown();
+          if (!signal.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Start gate timed out");
+          return insertionDeck(token).path("scoring");
+        };
+        var first = pool.submit(issue);
+        var second = pool.submit(issue);
+        boolean readyTogether = ready.await(10, TimeUnit.SECONDS);
+        signal.countDown();
+        assertTrue(readyTogether);
+        var result = first.get(15, TimeUnit.SECONDS);
+        assertTrue(result.path("version").asLong() > 0);
+        assertEquals(100, result.path("pointsPerStep").asInt());
+        assertEquals(25, result.path("penaltyPerError").asInt());
+        assertEquals(result, second.get(15, TimeUnit.SECONDS));
+      }
+      assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM lesson_scoring_versions", Integer.class));
+      assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM game_challenges WHERE user_id=?", Integer.class, uid));
+    } finally {
+      transaction.executeWithoutResult(status -> {
+        jdbc.update("DELETE FROM game_challenges WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM audit_events WHERE actor_id=?", uid);
+        jdbc.update("DELETE FROM app_users WHERE id=?", uid);
+        jdbc.update("DELETE FROM lesson_scoring_versions WHERE lesson_id='insertion' AND updated_by IS NULL");
+      });
+    }
   }
 
   @Test void insertionScoringRejectsInvalidValuesAndUnsupportedLessons() throws Exception {

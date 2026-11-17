@@ -15,6 +15,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface AlgorithmRepository extends JpaRepository<Algorithm, String> {
     Optional<Algorithm> findByIdAndStatus(String id, AlgorithmStatus status);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select algorithm from Algorithm algorithm where algorithm.id = :id")
+    Optional<Algorithm> lockById(String id);
+
     List<Algorithm> findAllByStatusNotOrderByTopicIdAscNameAsc(AlgorithmStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
