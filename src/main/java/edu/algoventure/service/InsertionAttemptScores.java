@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import edu.algoventure.domain.game.SortOrder;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.domain.game.InsertionTrace;
@@ -55,7 +57,7 @@ public class InsertionAttemptScores {
         var started = events.getFirst().getInputSnapshot();
         if (started != null && !input.equals(started.path("input"))) return Optional.empty();
 
-        return InsertionTrace.replay(verified.deck().input(), events, request.getActions()).map(metrics -> {
+        return InsertionTrace.replay(SortOrder.normalize(verified.deck().input(), verified.deck().sortOrder()), events, request.getActions()).map(metrics -> {
             int score = Math.max(0, metrics.validMoves() * version.pointsPerStep()
                     - metrics.verifiedErrors() * version.penaltyPerError());
             int stars = (int) version.starThresholds().stream().filter(threshold -> score >= threshold).count();

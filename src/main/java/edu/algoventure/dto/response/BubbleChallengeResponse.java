@@ -13,4 +13,5 @@ public class BubbleChallengeResponse {
     String difficulty;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     Integer timeLimitSeconds;
+    String sortOrder;
 }

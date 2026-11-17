@@ -13,4 +13,5 @@ public class LessonRuleResponse {
     int timeLimit;
     List<Integer> starThresholds;
     boolean hintsAllowed;
+    String sortOrder;
 }

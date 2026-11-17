@@ -40,6 +40,7 @@ public interface LearningInteractionRepository extends JpaRepository<LearningInt
                 and cast(event.evaluation as jsonb)->'firstResponse' = cast('true' as jsonb)
                 and jsonb_typeof(cast(event.evaluation as jsonb)->'correct') = 'boolean'
                 and cast(event.evaluation as jsonb)->>'kcId' = 'bubble.next_swap.v1'
+                and coalesce(cast(event.evaluation as jsonb)->>'encodingVersion', 'bubble-board-v1') = 'bubble-board-v1'
                 and (cast(event.evaluation as jsonb)->'serverVerified' is null
                     or cast(event.evaluation as jsonb)->'serverVerified' = cast('null' as jsonb)
                     or cast(event.evaluation as jsonb)->'serverVerified' = cast('true' as jsonb))

@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import edu.algoventure.domain.game.SortOrder;
+
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.dto.response.*;
@@ -90,7 +92,16 @@ public class InstructorPreviewService {
                 if (input == null)
                     input = collection ? CollectionChallengeService.createInput(difficulty)
                         : SortChallengeService.createInput(lesson, difficulty);
-                configs.put(lesson, Map.of("difficulty", difficulty.value(), "timeLimitSeconds", limit, "input", input));
+                var resolved = new LinkedHashMap<String, Object>();
+                resolved.put("difficulty", difficulty.value());
+                resolved.put("timeLimitSeconds", limit);
+                resolved.put("input", input);
+                if (SortOrder.supports(lesson)) {
+                    String policy = rules.stream().filter(r -> r.getId().equals(lesson))
+                        .map(LessonRuleResponse::getSortOrder).filter(Objects::nonNull).findFirst().orElse("random");
+                    resolved.put("sortOrder", SortOrder.resolve(policy, custom));
+                }
+                configs.put(lesson, resolved);
             }
         }
         return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),

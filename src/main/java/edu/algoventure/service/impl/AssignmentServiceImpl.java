@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.SortOrder;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import edu.algoventure.dto.request.AssignmentLessonConfigRequest;
 import edu.algoventure.dto.request.DeliverAssignmentRequest;
@@ -243,6 +245,9 @@ public class AssignmentServiceImpl implements AssignmentService {
         && !AssignmentService.supportsCustomGameplay(entry.getKey()))) {
       throw ApplicationException.validationFailed("Dữ liệu ban đầu dạng dãy số chỉ hỗ trợ cho bài sắp xếp và Stack.");
     }
+    if (configs.entrySet().stream().anyMatch(entry -> entry.getValue().getSortOrder() != null
+        && !SortOrder.supports(entry.getKey())))
+      throw ApplicationException.validationFailed("Chiều sắp xếp chỉ áp dụng cho các bài sắp xếp.");
     return configs;
   }
 }

@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.SortOrder;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.bubble.BubbleAttemptMetadata;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
@@ -75,7 +77,8 @@ public class LearningLogServiceImpl implements LearningLogService {
         if (issued.isPresent()) {
             var challenge = issued.get();
             if (!uid.equals(challenge.getUserId())) throw new ResourceNotFoundException();
-            if (!challenge.getDifficulty().equals(v.getDifficulty().value()) || v.getActivity() != null || !Objects.equals(challenge.getAssignmentId(), Objects.toString(v.getAssignmentId(), null)) || !v.getInput().equals(s.decode(challenge.getInputJson())))
+            if (!challenge.getDifficulty().equals(v.getDifficulty().value()) || v.getActivity() != null || !Objects.equals(challenge.getAssignmentId(), Objects.toString(v.getAssignmentId(), null)) || !v.getInput().equals(SortOrder.values(s.decode(challenge.getInputJson(), JsonNode.class)))
+                    || !SortOrder.issued(s.decode(challenge.getInputJson(), JsonNode.class)).equals(Objects.toString(v.getSortOrder(), "ascending")))
                 throw ApplicationException.validationFailed("Nhật ký Bubble Sort không khớp đề máy chủ đã cấp.");
         }
         if ((v.getSource() == PracticeSource.CLASSROOM) != (v.getAssignmentId() != null))
@@ -118,7 +121,10 @@ public class LearningLogServiceImpl implements LearningLogService {
         for (int i = 0; i < Math.min(old.size(), v.getEvents().size()); i++)
             if (!old.get(i).equals(s.encode(v.getEvents().get(i))))
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");
-        var trace = new BubbleTrace(v.getInput());
+        String sortOrder = Objects.toString(v.getSortOrder(), "ascending");
+        if (v.getActivity() != null && !"ascending".equals(sortOrder))
+            throw ApplicationException.validationFailed("Bài bổ trợ này chỉ hỗ trợ sắp xếp tăng dần.");
+        var trace = new BubbleTrace(v.getInput(), sortOrder);
         var evaluations = new ArrayList<Map<String, Object>>();
         Set<UUID> seen = new HashSet<>();
         AttemptStatus status = AttemptStatus.IN_PROGRESS;
@@ -138,7 +144,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                 boolean correct = trace.move(e.getItemId(), e.getTargetIndex());
                 evaluation.putAll(s.map("kcId", KC, "correct", correct, "opportunity", opportunity, "firstResponse", first, "before", before, "after", trace.snapshot(), "automaticComparisons", trace.comparisons() - comparisons - (correct ? 1 : 0)));
                 evaluation.putAll(s.map("lessonId", "bubble", "questionId", PracticeCatalogService.questionId(before),
-                        "encodingVersion", "bubble-board-v1", "predictionTarget", "first_swap_opportunity",
+                        "encodingVersion", "descending".equals(sortOrder) ? "bubble-board-descending-v1" : "bubble-board-v1", "predictionTarget", "first_swap_opportunity",
                         "serverVerified", true, "inputVerified", issued.isPresent(),
                         "inputProvenance", issued.isPresent() ? "server_challenge" : "validated_client_snapshot"));
                 first = false;

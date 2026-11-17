@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.SortOrder;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
@@ -295,7 +297,8 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (!"bubble-v1".equals(metadata.get("engineVersion")) || !"play".equals(metadata.get("mode"))
         || !source.value().equals(metadata.get("source")) || !Objects.equals(assignmentId, metadata.get("assignmentId"))
         || metadata.get("activity") != null || !challenge.getDifficulty().equals(metadata.get("difficulty"))
-        || !(metadata.get("input") instanceof List<?> input) || !input.equals(portal.decode(challenge.getInputJson()))) {
+        || !(metadata.get("input") instanceof List<?> input) || !input.equals(SortOrder.values(portal.decode(challenge.getInputJson(), JsonNode.class)))
+        || !SortOrder.issued(portal.decode(challenge.getInputJson(), JsonNode.class)).equals(Objects.toString(metadata.get("sortOrder"), "ascending"))) {
       throw ApplicationException.validationFailed("Nhật ký Bubble Sort không khớp đề máy chủ đã cấp.");
     }
     var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());

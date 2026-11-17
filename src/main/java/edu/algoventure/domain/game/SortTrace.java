@@ -32,6 +32,19 @@ public final class SortTrace {
         return won && !trace.remaining();
     }
 
+    public static boolean verifies(String lesson, List<Integer> input, List<GameplayActionRequest> actions, String order) {
+        return verifies(lesson, "quick".equals(lesson) ? input : SortOrder.normalize(input, order), actions);
+    }
+
+    public static boolean validatePrefix(String lesson, List<Integer> input, List<GameplayActionRequest> actions, String order) {
+        return validatePrefix(lesson, "quick".equals(lesson) ? input : SortOrder.normalize(input, order), actions);
+    }
+
+    public static boolean validateMergeSlot(List<Integer> input, List<GameplayActionRequest> prefix,
+                                            String action, int itemId, int targetGroup, int slot, String order) {
+        return validateMergeSlot(SortOrder.normalize(input, order), prefix, action, itemId, targetGroup, slot);
+    }
+
     /**
      * Replays only supplied decisions; reaching the next decision is a valid unfinished prefix.
      */

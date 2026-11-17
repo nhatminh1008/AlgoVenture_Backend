@@ -59,6 +59,13 @@ import org.springframework.test.web.servlet.ResultActions;
 @Import({PersistenceFixture.class, HistoricalSchemaFixture.class})
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class SharedGameIntegrationTest {
+  // These existing replay proofs exercise ascending challenges explicitly.
+  // Random policy and descending gameplay are covered by SortOrderIntegrationTest.
+  @org.junit.jupiter.api.BeforeEach
+  void useAscendingSortProofs() {
+    transaction.executeWithoutResult(status -> fixtures.update("UPDATE algorithms SET config=jsonb_set(config::jsonb, '{sortOrder}', '\"ascending\"'::jsonb)::text WHERE id IN ('bubble','selection','insertion','merge','quick')"));
+  }
+
   @Autowired PersistenceFixture fixtures;
   @Autowired HistoricalSchemaFixture historical;
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired PortalService store;
@@ -514,7 +521,7 @@ class SharedGameIntegrationTest {
   @Test void publishedLessonRulesReflectTheSavedAdminConfiguration() throws Exception {
     var admin = loginAdmin();
     var config = Map.of("timeLimit", 137, "starThresholds", List.of(120, 250, 600),
-        "hintsAllowed", false, "prerequisites", List.of("linear"));
+        "hintsAllowed", false, "prerequisites", List.of("linear"), "sortOrder", "descending");
     var saved = mvc.perform(put("/api/admin/algorithms/insertion").session(admin).with(csrf())
         .contentType("application/json").content(body(Map.of("name", "Insertion Lab", "difficulty", "Medium",
             "status", "Published", "config", config)))).andExpect(status().isOk()).andReturn();

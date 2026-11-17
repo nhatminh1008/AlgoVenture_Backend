@@ -59,4 +59,6 @@ public class UploadBubbleAttemptRequest {
     @Min(LessonConfiguration.MIN_TIME_SECONDS)
     @Max(LessonConfiguration.MAX_TIME_SECONDS)
     private Integer timeLimitSeconds;
+    @Pattern(regexp = "ascending|descending")
+    private String sortOrder;
 }

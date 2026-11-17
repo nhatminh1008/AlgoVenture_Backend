@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.SortOrder;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.UpdateGameProfileRequest;
@@ -104,7 +106,8 @@ public class GameServiceImpl implements GameService {
             required.addAll(config.prerequisites());
             return new LessonRuleResponse(algorithm.getId(), algorithm.getStatus() == AlgorithmStatus.PUBLISHED,
                     List.copyOf(required), algorithm.getName(), algorithm.getDifficulty().value(),
-                    config.timeLimit(), config.starThresholds(), config.hintsAllowed());
+                    config.timeLimit(), config.starThresholds(), config.hintsAllowed(),
+                    SortOrder.supports(algorithm.getId()) ? config.sortOrder() : null);
         }).toList();
     }
 
@@ -151,17 +154,18 @@ public class GameServiceImpl implements GameService {
                     input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
             }
         }
+        String sortOrder = SortOrder.resolve(LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class)).sortOrder(), custom);
         int inversions = 0;
         for (int i = 0; i < input.size(); i++)
             for (int j = i + 1; j < input.size(); j++)
-                if (input.get(i) > input.get(j)) inversions++;
+                if ("descending".equals(sortOrder) ? input.get(i) < input.get(j) : input.get(i) > input.get(j)) inversions++;
         if (custom == null && (difficulty == GameDifficulty.HARD ? inversions < 8 : inversions == 0))
             Collections.reverse(input);
         String id = s.id();
-        challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(input), timeLimitSeconds));
+        challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(Map.of("input", input, "sortOrder", sortOrder)), timeLimitSeconds));
         return new BubbleChallengeResponse(id, input, assignmentId == null && requestedDifficulty == null ? null : difficulty.value(),
                 assignmentId == null && timeLimitSeconds == LessonConfiguration.DEFAULT_TIME_SECONDS
-                        ? null : timeLimitSeconds);
+                        ? null : timeLimitSeconds, sortOrder);
     }
 
     static int bubbleSize(GameDifficulty difficulty) {

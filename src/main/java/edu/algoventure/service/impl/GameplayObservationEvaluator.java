@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.SortOrder;
+
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -231,16 +233,20 @@ public class GameplayObservationEvaluator {
 
     private boolean validGesture(String lesson, JsonNode input, List<GameplayActionRequest> prefix, GameplayEventRequest event) {
         Integer drop = integer(event.getTarget(), event.getDetails(), "target");
-        if (drop != null && "selection".equals(lesson)) return drop == selectionDrop(input.path("input"), prefix);
+        if (drop != null && "selection".equals(lesson)) return drop == selectionDrop(directionalValues(input), prefix);
         if (drop != null && "insertion".equals(lesson))
-            return drop == insertionDrop(input.path("input"), prefix.size());
+            return drop == insertionDrop(directionalValues(input), prefix.size());
         Integer slot = integer(null, event.getDetails(), "slot");
         if ("merge".equals(lesson) && slot != null) return event.getIndex() != null && event.getTarget() != null
-                && SortTrace.validateMergeSlot(integers(input.path("input"), 2, 32), prefix, event.getAction(), event.getIndex(), event.getTarget(), slot);
+                && SortTrace.validateMergeSlot(integers(input.path("input"), 2, 32), prefix, event.getAction(), event.getIndex(), event.getTarget(), slot, SortOrder.issued(input));
         Integer concept = integer(null, event.getDetails(), "concept");
         if ("linked-list".equals(lesson) && "label".equals(event.getAction()) && concept != null)
             return Objects.equals(event.getIndex(), concept);
         return true;
+    }
+
+    private JsonNode directionalValues(JsonNode input) {
+        return json.valueToTree(SortOrder.normalize(integers(input.path("input"), 2, 32), SortOrder.issued(input)));
     }
 
     private int selectionDrop(JsonNode values, List<GameplayActionRequest> prefix) {
@@ -329,6 +335,9 @@ public class GameplayObservationEvaluator {
             List<Integer> values = integers(value.path("input"), 2, 32);
             if (values == null) return null;
             normalized.set("input", json.valueToTree(values));
+            String order = SortOrder.issued(value);
+            if (!Set.of("ascending", "descending").contains(order)) return null;
+            if ("descending".equals(order)) normalized.put("sortOrder", order);
         } else if ("linear".equals(lesson) || "binary".equals(lesson)) {
             List<Integer> values = integers(value.path("values"), 1, 64);
             JsonNode target = value.path("target");
@@ -471,7 +480,7 @@ public class GameplayObservationEvaluator {
             if (actions.stream().anyMatch(action -> action.index() == null || action.index() < 0 || action.index() > 126
                     || action.target() != null && (action.target() < 0 || action.target() > 126))) return false;
             if (SortTrace.supports(lesson))
-                return SortTrace.validatePrefix(lesson, integers(input.path("input"), 2, 32), actions);
+                return SortTrace.validatePrefix(lesson, integers(input.path("input"), 2, 32), actions, SortOrder.issued(input));
             if ("linear".equals(lesson))
                 return SearchTrace.validateLinearPrefix(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
             if ("binary".equals(lesson))
@@ -499,7 +508,7 @@ public class GameplayObservationEvaluator {
     private boolean complete(String lesson, int stage, JsonNode input, List<GameplayActionRequest> actions) {
         try {
             if (SortTrace.supports(lesson))
-                return SortTrace.verifies(lesson, integers(input.path("input"), 2, 32), actions);
+                return SortTrace.verifies(lesson, integers(input.path("input"), 2, 32), actions, SortOrder.issued(input));
             if ("linear".equals(lesson))
                 return SearchTrace.verifiesLinear(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
             if ("binary".equals(lesson))

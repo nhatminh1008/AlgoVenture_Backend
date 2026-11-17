@@ -37,6 +37,7 @@ public final class BubbleTrace {
     }
 
     private final List<Item> items;
+    private final boolean descending;
     private int pair = 0;
     private int end;
     private int pass = 1;
@@ -47,6 +48,11 @@ public final class BubbleTrace {
     private boolean passBoundary = false;
 
     public BubbleTrace(List<Integer> input) {
+        this(input, "ascending");
+    }
+
+    public BubbleTrace(List<Integer> input, String sortOrder) {
+        descending = "descending".equals(sortOrder);
         items = new ArrayList<>();
         for (int index = 0; index < input.size(); index++) items.add(new Item(index, input.get(index)));
         end = items.size() - 1;
@@ -97,7 +103,8 @@ public final class BubbleTrace {
                 changed = false;
                 passBoundary = false;
             }
-            if (items.get(pair).getValue() > items.get(pair + 1).getValue()) break;
+            if (descending ? items.get(pair).getValue() < items.get(pair + 1).getValue()
+                    : items.get(pair).getValue() > items.get(pair + 1).getValue()) break;
             step(false);
         }
     }

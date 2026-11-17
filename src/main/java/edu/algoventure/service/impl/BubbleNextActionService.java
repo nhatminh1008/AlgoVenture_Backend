@@ -30,7 +30,7 @@ public class BubbleNextActionService {
     private final AdaptiveGateway gateway;
     private final GameFeatures features;
 
-    private record Summary(String difficulty, boolean completed, int elapsedSeconds, int timeLimitSeconds,
+    private record Summary(String difficulty, boolean completed, int elapsedSeconds, int timeLimitSeconds, String sortOrder,
             int correctMoves, int incorrectMoves, int firstCorrect, int firstTotal) {}
 
     public BubbleNextActionResponse latest(String userId) {
@@ -79,11 +79,11 @@ public class BubbleNextActionService {
         };
         if (!current.completed()) return action(id, current, "demo", fallback, "rules", null, null);
         if (fallback == null) return action(id, current, "finished", null, "rules", null, null);
-        if (!"easy".equals(current.difficulty()) || !features.enabled("adaptive"))
+        if (!"easy".equals(current.difficulty()) || "descending".equals(current.sortOrder()) || !features.enabled("adaptive"))
             return action(id, current, "play", fallback, "rules", null, null);
 
         var candidates = List.of("medium", "hard");
-        var observations = history.stream().map(row -> Map.of(
+        var observations = history.stream().filter(row -> !"descending".equals(row.sortOrder())).map(row -> Map.of(
                 "difficulty", row.difficulty(), "completed", row.completed(),
                 "elapsedFraction", Math.min(1d, (double) row.elapsedSeconds() / row.timeLimitSeconds()),
                 "correctMoves", row.correctMoves(), "incorrectMoves", row.incorrectMoves(),
@@ -120,7 +120,7 @@ public class BubbleNextActionService {
                     var metadata = portal.decode(attempt.getMetadata(), JsonNode.class);
                     int limit = Math.max(1, metadata.path("timeLimitSeconds").asInt(300));
                     return new Summary(metadata.path("difficulty").asText(), attempt.getStatus() == AttemptStatus.COMPLETED,
-                            row.getInt("elapsed"), limit, row.getInt("correct"), row.getInt("incorrect"),
+                            row.getInt("elapsed"), limit, metadata.path("sortOrder").asText("ascending"), row.getInt("correct"), row.getInt("incorrect"),
                             row.getInt("first_correct"), row.getInt("first_total"));
                 }, attempt.getUserId(), attempt.getClientAttemptId());
     }

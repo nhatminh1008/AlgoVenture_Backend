@@ -226,6 +226,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     var history = new ArrayList<AdaptiveGateway.Observation>();
     for (var row : rows) {
       var e = (Map<?, ?>) s.decode(row);
+      if ("bubble-board-descending-v1".equals(e.get("encodingVersion"))) continue;
       if (!Boolean.TRUE.equals(e.get("firstResponse"))) continue;
       var before = (Map<?, ?>) e.get("before");
       var items = ((List<?>) before.get("items")).stream()

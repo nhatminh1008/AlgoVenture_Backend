@@ -17,6 +17,8 @@ import lombok.Setter;
 @Setter
 @NoArgsConstructor
 public class AssignmentLessonConfigRequest {
+    @jakarta.validation.constraints.Pattern(regexp = "random|ascending|descending")
+    private String sortOrder;
     @Min(30)
     @Max(3600)
     private Integer timeLimitSeconds = 300;

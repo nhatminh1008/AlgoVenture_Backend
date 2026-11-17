@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import edu.algoventure.domain.game.SortOrder;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
@@ -39,11 +41,11 @@ public class SortChallengeService {
 
     public record IssuedSortChallenge(String clientAttemptId, List<Integer> input, String difficulty,
                                       int timeLimitSeconds, @JsonInclude(JsonInclude.Include.NON_NULL)
-                                      InsertionScoringVersion.Snapshot scoring) {
+                                      InsertionScoringVersion.Snapshot scoring, String sortOrder) {
     }
 
     public record SortDeck(List<Integer> input, @JsonInclude(JsonInclude.Include.NON_NULL)
-                           InsertionScoringVersion.Snapshot scoring) {
+                           InsertionScoringVersion.Snapshot scoring, String sortOrder) {
     }
 
     @Transactional
@@ -65,11 +67,12 @@ public class SortChallengeService {
                 : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
         List<Integer> input = config != null && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
+        String sortOrder = SortOrder.resolve(LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).sortOrder(), config);
         String id = portal.id();
         var version = insertion ? scoring.current().map(InsertionScoringVersion::snapshot).orElse(null) : null;
         challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
-                portal.encode(new SortDeck(input, version)), limit));
-        return new IssuedSortChallenge(id, input, difficulty.value(), limit, version);
+                portal.encode(new SortDeck(input, version, sortOrder)), limit));
+        return new IssuedSortChallenge(id, input, difficulty.value(), limit, version, sortOrder);
     }
 
     public record VerifiedSort(GameChallenge challenge, SortDeck deck, boolean receivedBeforeDeadline) {}
@@ -83,7 +86,7 @@ public class SortChallengeService {
         boolean inTime = challenge.acceptsSubmissionAt(submittedAt);
         if (!inTime && (!InsertionScoringConfigurations.LESSON.equals(challenge.getLessonId()) || deck.scoring() == null))
             throw expired();
-        if (!SortTrace.verifies(challenge.getLessonId(), deck.input(), request.getActions())) {
+        if (!SortTrace.verifies(challenge.getLessonId(), deck.input(), request.getActions(), deck.sortOrder())) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài sắp xếp.");
         }
         return new VerifiedSort(challenge, deck, inTime);

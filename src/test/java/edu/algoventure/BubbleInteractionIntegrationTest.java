@@ -43,6 +43,13 @@ import org.springframework.test.web.servlet.ResultActions;
 @Import(PersistenceFixture.class)
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class BubbleInteractionIntegrationTest {
+  // These existing replay proofs exercise ascending challenges explicitly.
+  // Random policy and descending gameplay are covered by SortOrderIntegrationTest.
+  @org.junit.jupiter.api.BeforeEach
+  void useAscendingSortProofs() {
+    transaction.executeWithoutResult(status -> fixtures.update("UPDATE algorithms SET config=jsonb_set(config::jsonb, '{sortOrder}', '\"ascending\"'::jsonb)::text WHERE id IN ('bubble','selection','insertion','merge','quick')"));
+  }
+
   @MockitoSpyBean edu.algoventure.integration.AdaptiveGateway adaptiveGateway;
   @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired PortalService store;
@@ -226,6 +233,7 @@ class BubbleInteractionIntegrationTest {
     timeout.put("reason", "timeout");
     var log = header(input, List.of(timeout));
     log.put("difficulty", "hard");
+    log.put("sortOrder", issued.path("sortOrder").asText());
     log.put("timeLimitSeconds", 95);
     upload(token, id, log).andExpect(status().isBadRequest());
     log.put("timeLimitSeconds", 137);

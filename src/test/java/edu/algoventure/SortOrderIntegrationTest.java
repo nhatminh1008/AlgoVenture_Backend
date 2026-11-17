@@ -1,0 +1,121 @@
+package edu.algoventure;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.SortOrder;
+import edu.algoventure.dto.request.*;
+import edu.algoventure.enums.*;
+import edu.algoventure.repository.GameChallengeRepository;
+import edu.algoventure.service.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.LocalDate;
+import java.time.Instant;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest @ActiveProfiles("test") @Transactional @Import(PersistenceFixture.class)
+class SortOrderIntegrationTest {
+    @Autowired SortChallengeService sorts;
+    @Autowired GameService game;
+    @Autowired PortalService portal;
+    @Autowired AccountService accounts;
+    @Autowired AssignmentService assignments;
+    @Autowired ClassroomService classrooms;
+    @Autowired GameChallengeRepository challenges;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired PersistenceFixture fixtures;
+    @Autowired AdminService administration;
+    @Autowired LearningLogService logs;
+
+    private void policy(String lesson, String order) {
+        jdbc.update("UPDATE algorithms SET config=jsonb_set(config::jsonb, '{sortOrder}', to_jsonb(cast(? as text)))::text WHERE id=?", order, lesson);
+    }
+    private UsernamePasswordAuthenticationToken admin() { return new UsernamePasswordAuthenticationToken("admin@algoventure.edu", ""); }
+
+    @Test void adminCanSavePolicyAndDescendingBubbleCanBeLoggedAndCompleted() {
+        var row=administration.algorithms().stream().filter(r->r.getId().equals("bubble")).findFirst().orElseThrow();
+        var config=new AlgorithmConfigRequest();
+        config.setTimeLimit(300); config.setStarThresholds(List.of(100,200,300));
+        config.setHintsAllowed(true); config.setPrerequisites(List.of()); config.setSortOrder("descending");
+        var change=new UpdateAlgorithmRequest();
+        change.setName(row.getName()); change.setDifficulty(row.getDifficulty()); change.setStatus(row.getStatus()); change.setConfig(config);
+        var saved=administration.configure(admin(),"bubble",change).stream().filter(r->r.getId().equals("bubble")).findFirst().orElseThrow();
+        assertEquals("descending",saved.getConfig().sortOrder());
+        var issued=game.issueBubbleChallenge(admin(),null,"easy");
+        var trace=new edu.algoventure.domain.game.bubble.BubbleTrace(issued.getInput(),issued.getSortOrder());
+        var events=new ArrayList<BubbleEventRequest>();
+        while(!trace.done()) {
+            var event=bubbleEvent(events.size()+1,"move");
+            event.setItemId(trace.items().get(trace.pair()).getId()); event.setTargetIndex(trace.pair()+1);
+            event.setInputMethod("keyboard"); event.setBefore(trace.snapshot());
+            trace.move(event.getItemId(),event.getTargetIndex()); events.add(event);
+        }
+        events.add(bubbleEvent(events.size()+1,"completed"));
+        var upload=new UploadBubbleAttemptRequest();
+        upload.setSchemaVersion(1); upload.setEngineVersion("bubble-v1"); upload.setLessonId("bubble"); upload.setMode("play");
+        upload.setSource(PracticeSource.MAP); upload.setDifficulty(GameDifficulty.EASY); upload.setInput(issued.getInput());
+        upload.setSortOrder(issued.getSortOrder()); upload.setStartedAt(Instant.now()); upload.setEvents(events);
+        UUID id=UUID.fromString(issued.getClientAttemptId());
+        assertEquals(AttemptStatus.COMPLETED,logs.upload(admin(),id,upload).getStatus());
+        var completion=new CompleteLessonRequest();
+        completion.setClientAttemptId(id); completion.setLessonId("bubble"); completion.setStage(1);
+        assertDoesNotThrow(()->game.complete(admin(),completion));
+    }
+    private BubbleEventRequest bubbleEvent(int sequence,String kind) {
+        var event=new BubbleEventRequest(); event.setEventId(UUID.randomUUID()); event.setSequence(sequence);
+        event.setKind(kind); event.setElapsedMs(sequence*100); event.setOccurredAt(Instant.now());
+        return event;
+    }
+
+    @Test void missingPolicyRandomizesAndIssuedDirectionIsPinned() {
+        jdbc.update("UPDATE algorithms SET config=(config::jsonb - 'sortOrder')::text WHERE id='bubble'");
+        var orders = new HashSet<String>();
+        for (int i=0; i<40; i++) {
+            var issued=game.issueBubbleChallenge(admin(), null, "easy");
+            orders.add(issued.getSortOrder());
+            var stored=challenges.findById(issued.getClientAttemptId()).orElseThrow();
+            assertEquals(issued.getSortOrder(), SortOrder.issued(portal.decode(stored.getInputJson(), JsonNode.class)));
+            assertEquals(issued.getInput(), SortOrder.values(portal.decode(stored.getInputJson(), JsonNode.class)));
+        }
+        assertEquals(Set.of("ascending", "descending"), orders);
+    }
+
+    @Test void teacherOverrideIsDeliveredAndUsedByEverySortGame() {
+        var lessons=List.of("bubble","selection","insertion","merge","quick");
+        for (String lesson:lessons) policy(lesson,"descending");
+        String teacher=accounts.byEmail("instructor@algoventure.edu").id();
+        String learner=UUID.randomUUID().toString();
+        accounts.create(learner,"sort-direction@example.test","Sort learner","unused-integration-hash",UserRole.LEARNER,UserStatus.ACTIVE);
+        var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("Sort directions","",ClassroomLevel.BASIC));
+        fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",UUID.randomUUID().toString(),classroom.getId(),learner);
+        var configs=new LinkedHashMap<String,AssignmentLessonConfigRequest>();
+        for(String lesson:lessons) {
+            var config=new AssignmentLessonConfigRequest(300,GameDifficulty.EASY,List.of(3,1,2));
+            config.setSortOrder("ascending");
+            configs.put(lesson,config);
+        }
+        var template=assignments.saveTemplate(teacher,null,new SaveAssignmentTemplateRequest("Sort directions","",lessons,configs));
+        var delivered=assignments.deliver(teacher,classroom.getId(),new DeliverAssignmentRequest(UUID.randomUUID(),template.id(),LocalDate.now().plusDays(2),List.of(learner)));
+        var auth=new UsernamePasswordAuthenticationToken("sort-direction@example.test","");
+        assertEquals("ascending",delivered.getLessonConfigs().get("selection").get("sortOrder"));
+        assertEquals("ascending",game.issueBubbleChallenge(auth,delivered.getId(),null).getSortOrder());
+        for(String lesson:lessons.subList(1,lessons.size())) {
+            assertEquals("descending",sorts.issue(auth,lesson,null).sortOrder());
+            assertEquals("ascending",sorts.issue(auth,lesson,delivered.getId()).sortOrder());
+        }
+        var issued=sorts.issue(auth,"selection",delivered.getId());
+        var request=new CompleteLessonRequest();
+        request.setLessonId("selection"); request.setAssignmentId(delivered.getId());
+        request.setClientAttemptId(UUID.fromString(issued.clientAttemptId()));
+        request.setActions(List.of(new GameplayActionRequest("select",2)));
+        assertThrows(RuntimeException.class,()->sorts.verify(learner,request,Instant.now()));
+        request.setActions(List.of(new GameplayActionRequest("select",1),new GameplayActionRequest("select",2)));
+        assertDoesNotThrow(()->sorts.verify(learner,request,Instant.now()));
+    }
+}
