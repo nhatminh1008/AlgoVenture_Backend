@@ -76,6 +76,12 @@ class EmailRegistrationIntegrationTest {
         assertNotNull(otpMac);
         assertTrue(otpMac.matches("[a-f0-9]{64}"));
 
+        postJson(PATH + "/verify", Map.of("registrationId", challenge.id(), "otp", proof.otp(),
+                "fullName", "Verified Learner", "password", "Registration123"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("ký tự đặc biệt")));
+        assertEquals(0, accountCount(email));
+
         var verified = body(verify(challenge.id(), "otp", proof.otp()).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.role").value("learner")).andExpect(jsonPath("$.token").doesNotExist()));
         assertEquals(1, accountCount(email));

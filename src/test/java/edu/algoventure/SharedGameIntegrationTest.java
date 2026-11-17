@@ -358,6 +358,10 @@ class SharedGameIntegrationTest {
 
   @Test void validationAndRoleChangesAreEnforcedByServer() throws Exception {
     mvc.perform(post("/api/game/auth/register").contentType("application/json").content(body(Map.of("email","invalid","password","x","fullName","")))).andExpect(status().isBadRequest());
+    mvc.perform(post("/api/game/auth/register").contentType("application/json")
+        .content(body(Map.of("email", "weak-password@example.test", "password", "learner123!", "fullName", "Learner"))))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("chữ hoa")));
     var auth=register("suspended.shared@example.test");
     fixtures.update("UPDATE app_users SET status=2 WHERE email=?","suspended.shared@example.test");
     mvc.perform(get("/api/game/me/state").header("Authorization",bearer(auth))).andExpect(status().isForbidden());

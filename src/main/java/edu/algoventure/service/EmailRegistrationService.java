@@ -73,7 +73,7 @@ public class EmailRegistrationService {
         if ((request.otp() == null) == (request.token() == null)) {
             throw ApplicationException.validationFailed("Hãy gửi mã OTP hoặc token trong liên kết xác thực.");
         }
-        PasswordPolicy.requireBcryptLength(request.password());
+        PasswordPolicy.requireRegistrationPassword(request.password());
         var registration = registrations.lockById(request.registrationId()).orElseThrow(this::invalidProof);
         var now = Instant.now();
         if (registration.getVerifiedAt() != null) throw invalidProof();

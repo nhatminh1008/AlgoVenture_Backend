@@ -25,7 +25,7 @@ Tài khoản/mật khẩu trong backend 8080 trước đây không tự được
 | GET | `/api/game/curriculum` | Danh mục, trạng thái, cấu hình bài và feature flags |
 | GET | `/api/game/leaderboard?period=weekly` | weekly hoặc all-time; 100 điểm/bài hoàn thành lần đầu |
 
-Register: tên tối đa 100 ký tự, email 254, mật khẩu 6–72 ký tự và không quá 72 byte UTF-8. Tên hiển thị game tối đa 24 ký tự. Avatar JPG/PNG/WebP dạng data URL, tối đa 500.000 ký tự sau khi frontend thu nhỏ.
+Register: tên tối đa 100 ký tự, email 254, mật khẩu 6–72 ký tự và không quá 72 byte UTF-8. Mật khẩu phải có ít nhất một chữ hoa, một chữ thường, một chữ số và một ký tự đặc biệt. Đăng ký qua email hoặc hoàn tất tài khoản Google yêu cầu ít nhất 10 ký tự với cùng quy tắc thành phần và giới hạn byte. Tên hiển thị game tối đa 24 ký tự. Avatar JPG/PNG/WebP dạng data URL, tối đa 500.000 ký tự sau khi frontend thu nhỏ.
 
 Response auth có userId dạng số ổn định từ learner_profiles, liên kết UUID app_users.id; role LEARNER, tokenType Bearer, expiresIn tính bằng millisecond, expiresAt là Unix epoch millisecond. Game giữ token trong sessionStorage theo tab. Tải lại/đăng nhập lấy dữ liệu chuẩn từ server.
 

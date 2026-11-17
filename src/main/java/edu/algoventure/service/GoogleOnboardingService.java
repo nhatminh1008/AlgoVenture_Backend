@@ -61,7 +61,7 @@ public class GoogleOnboardingService {
         if (identities.isEmpty()) throw expired();
         var identity = identities.getFirst();
         String username = UsernamePolicy.normalize(form.username());
-        PasswordPolicy.requireBcryptLength(form.password());
+        PasswordPolicy.requireRegistrationPassword(form.password());
         if (accounts.existsByEmail(identity.email())
                 || accounts.existsByGoogleSubjectAndIdNot(identity.subject(), "")) {
             throw ApplicationException.resourceConflict("Email Google đã có tài khoản. Hãy đăng nhập lại.");

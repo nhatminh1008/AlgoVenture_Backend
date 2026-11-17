@@ -52,7 +52,7 @@ public class GameAuthServiceImpl implements GameAuthService {
         if (!legacyRegistrationEnabled) {
             throw ApplicationException.accessDenied("Đăng ký mới yêu cầu xác thực email. Vui lòng cập nhật ứng dụng.");
         }
-        PasswordPolicy.requireBcryptLength(body.getPassword());
+        PasswordPolicy.requireRegistrationPassword(body.getPassword());
         if (users.existsByEmail(body.getEmail().trim()))
             throw ApplicationException.resourceConflict("Email đã được sử dụng.");
         String id = store.id();

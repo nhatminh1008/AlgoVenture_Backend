@@ -14,6 +14,7 @@ import edu.algoventure.integration.GoogleOpenId;
 import edu.algoventure.integration.GoogleOpenId.Identity;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.service.AccountService;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -172,6 +173,13 @@ class GoogleLoginIntegrationTest {
         mvc.perform(post("/api/auth/google/onboarding").session(session)
                         .contentType("application/json").content(json.writeValueAsString(profile(username))))
                 .andExpect(status().isForbidden());
+        var weakProfile = new HashMap<>(profile(username));
+        weakProfile.put("password", "GoogleLearner!");
+        mvc.perform(post("/api/auth/google/onboarding").session(session).with(csrf())
+                        .contentType("application/json").content(json.writeValueAsString(weakProfile)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("chữ số")));
+        assertFalse(accounts.existsByEmail(email));
         mvc.perform(post("/api/auth/google/onboarding").session(session).with(csrf())
                         .contentType("application/json").content(json.writeValueAsString(profile(username))))
                 .andExpect(status().isNoContent());
