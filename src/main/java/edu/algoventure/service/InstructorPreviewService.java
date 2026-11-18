@@ -82,13 +82,14 @@ public class InstructorPreviewService {
             for (String lesson : assignment.getLessonIds()) {
                 boolean collection = CollectionTrace.supports(lesson);
                 if (!collection && !"bubble".equals(lesson) && !SortTrace.supports(lesson)) continue;
-                var custom = !collection || CollectionTrace.supportsAssignmentConfig(lesson) ? configs.get(lesson) : null;
-                var difficulty = custom == null ? GameDifficulty.HARD
+                var custom = configs.get(lesson);
+                var difficulty = collection ? CollectionChallengeService.assignedDifficulty(lesson, custom)
+                    : custom == null ? GameDifficulty.HARD
                     : GameDifficulty.fromValue(Objects.toString(custom.get("difficulty"), "easy"));
                 int limit = rules.stream().filter(r -> r.getId().equals(lesson))
                     .mapToInt(LessonRuleResponse::getTimeLimit).findFirst().orElse(300);
                 if (custom != null && custom.get("timeLimitSeconds") instanceof Number number) limit = number.intValue();
-                Object input = custom == null ? null : custom.get("input");
+                Object input = custom == null || collection && !CollectionTrace.supportsCustomInput(lesson) ? null : custom.get("input");
                 if (input == null)
                     input = collection ? CollectionChallengeService.createInput(difficulty)
                         : SortChallengeService.createInput(lesson, difficulty);

@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.domain.game.SortOrder;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -242,12 +244,16 @@ public class AssignmentServiceImpl implements AssignmentService {
       throw ApplicationException.validationFailed("Chỉ được cấu hình các bài đã chọn.");
     }
     if (configs.entrySet().stream().anyMatch(entry -> entry.getValue().getInput() != null
-        && !AssignmentService.supportsCustomGameplay(entry.getKey()))) {
+        && (!AssignmentService.supportsCustomGameplay(entry.getKey())
+            || CollectionTrace.supports(entry.getKey()) && !CollectionTrace.supportsCustomInput(entry.getKey())))) {
       throw ApplicationException.validationFailed("Dữ liệu ban đầu dạng dãy số chỉ hỗ trợ cho bài sắp xếp và Stack.");
     }
     if (configs.entrySet().stream().anyMatch(entry -> entry.getValue().getSortOrder() != null
         && !SortOrder.supports(entry.getKey())))
       throw ApplicationException.validationFailed("Chiều sắp xếp chỉ áp dụng cho các bài sắp xếp.");
+    configs.forEach((lesson, config) -> {
+      if (CollectionTrace.singleOperation(lesson)) config.setDifficulty(GameDifficulty.EASY);
+    });
     return configs;
   }
 }

@@ -22,12 +22,25 @@ public class PracticeRecommendationResponse {
     String encodingVersion;
     String candidateKind;
     Boolean testOnly;
+    String modelArchitecture;
+    Boolean experimental;
+    Boolean qualityValidated;
+    String deploymentPurpose;
 
     public PracticeRecommendationResponse(String id, String status, String exerciseId, Double predictedCorrectness,
                                           String modelVersion, String policyVersion, String reasonCode, String predictionTarget, int observationCount,
                                           Integer historyUsed, Integer historySkipped) {
         this(id, status, exerciseId, predictedCorrectness, modelVersion, policyVersion, reasonCode, predictionTarget,
                 observationCount, historyUsed, historySkipped, "bubble", "bubble-board-v1", "playable_exercise", false);
+    }
+
+    public PracticeRecommendationResponse(String id, String status, String exerciseId, Double predictedCorrectness,
+                                          String modelVersion, String policyVersion, String reasonCode, String predictionTarget,
+                                          int observationCount, Integer historyUsed, Integer historySkipped, String lessonId,
+                                          String encodingVersion, String candidateKind, Boolean testOnly) {
+        this(id, status, exerciseId, predictedCorrectness, modelVersion, policyVersion, reasonCode, predictionTarget,
+                observationCount, historyUsed, historySkipped, lessonId, encodingVersion, candidateKind, testOnly,
+                null, null, null, null);
     }
 
     @JsonCreator
@@ -45,7 +58,11 @@ public class PracticeRecommendationResponse {
                                           @JsonProperty("lessonId") String lessonId,
                                           @JsonProperty("encodingVersion") String encodingVersion,
                                           @JsonProperty("candidateKind") String candidateKind,
-                                          @JsonProperty("testOnly") Boolean testOnly) {
+                                          @JsonProperty("testOnly") Boolean testOnly,
+                                          @JsonProperty("modelArchitecture") String modelArchitecture,
+                                          @JsonProperty("experimental") Boolean experimental,
+                                          @JsonProperty("qualityValidated") Boolean qualityValidated,
+                                          @JsonProperty("deploymentPurpose") String deploymentPurpose) {
         this.id = id;
         this.status = status;
         this.exerciseId = exerciseId;
@@ -61,5 +78,9 @@ public class PracticeRecommendationResponse {
         this.encodingVersion = encodingVersion == null ? "bubble-board-v1" : encodingVersion;
         this.candidateKind = candidateKind == null ? "playable_exercise" : candidateKind;
         this.testOnly = Boolean.TRUE.equals(testOnly);
+        this.modelArchitecture = modelArchitecture;
+        this.experimental = experimental == null ? "experimental_target_correctness".equals(reasonCode) : experimental;
+        this.qualityValidated = Boolean.TRUE.equals(qualityValidated);
+        this.deploymentPurpose = deploymentPurpose;
     }
 }

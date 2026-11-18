@@ -42,6 +42,8 @@ Bootstrap tự động chỉ áp dụng cho source checkout trên Windows, với
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1
 ```
 
+Để chạy ngầm, thêm `-Background`. Script chờ `/api/health` trả về `UP`, ghi PID và đường dẫn log vào `.runtime/backend-background.json`, và giữ lại Backend đang chạy khỏe từ cùng JAR nếu gọi lại.
+
 Không chạy IDE và terminal Backend cùng lúc trên cổng 8081. `-SkipBuild` chỉ dùng khi đã có JAR được build từ source hiện tại.
 
 Sau khi pull bản có migration được đổi tên, dừng Backend và chạy `.\mvnw.cmd clean` rồi **Build → Rebuild Project** trong IntelliJ trước khi Run. Script chạy terminal tự `clean package` để SQL cũ trong `target/classes` không còn nằm trong JAR mới.
@@ -168,12 +170,51 @@ Backend vẫn lắng nghe `127.0.0.1:8081`. Proxy `/api` trong Admin UI và Game
 
 Dịch vụ AI tùy chọn chạy từ repo [AlgoVenture_AI](../AlgoVenture_AI/README.md). Đặt `AI_SERVICE_URL=http://127.0.0.1:8000` trong `.env` khi chạy AI bằng cấu hình local mặc định. Khi thiếu cấu hình AI, API trả trạng thái mô hình chưa sẵn sàng.
 
-Với model Bubble dùng đặc trưng bàn chơi từ log minigame, đặt thêm
-`AI_BUBBLE_FEATURE_MODEL_ENABLED=true`. Backend lọc lịch sử minigame trước giới hạn
-2.000 first response, gửi `historyScope=minigame` và trạng thái trước thao tác của
-từng bài ứng viên. Bật model tương ứng theo README AI rồi khởi động lại Backend.
-Mặc định cờ này tắt để giữ contract của model ONNX cũ. Model mới vẫn mang nhãn
-AI thử nghiệm trong Game.
+Với cấu hình đã chọn **simpleKT + Target Correctness 70%**, đặt
+`AI_EXPECTED_MODEL_ARCHITECTURE=simplekt`, `AI_BUBBLE_FEATURE_MODEL_ENABLED=false`
+và `AI_BUBBLE_HISTORY_SCOPE=minigame` cho checkpoint mới huấn luyện trên minigame.
+Backend gửi tối đa 2.000 first response được server chấm theo thứ tự lịch sử.
+Các hàng không hợp lệ và lần thử lại được lọc trước giới hạn. Bài bổ trợ được lưu
+riêng và không tự biến thành dữ liệu minigame. Khi dùng checkpoint cũ đã huấn luyện
+trên cả hai nguồn, chọn `AI_BUBBLE_HISTORY_SCOPE=all_verified_bubble` đúng manifest.
+AI nhận board canonical của lịch sử/ứng viên cùng question hash gốc; model tự áp
+dụng encoding đã được kiểm tra trong manifest rồi chọn bài gần 0,70 nhất. Backend chỉ chấp
+nhận `ready` khi `modelArchitecture=simplekt`, policy là `target-correctness-v1:0.70`
+và bài được chọn thuộc danh sách đã gửi. Sai architecture trả
+`model_not_ready/unexpected_model_architecture`, không thay bằng model khác.
+
+Ngân hàng hiện hành có ba bài phiên bản 2, mảng 5/7/8 giá trị khác nhau. Các ID
+phiên bản 1 vẫn được giữ nguyên để đọc đề xuất cũ và nhận nhật ký đang gửi dở,
+nhưng không thuộc danh sách ứng viên mới. Người học chưa có lịch sử minigame
+phù hợp cần chơi Bubble Sort thông thường trước; bài bổ trợ không thay thế đầu
+vào huấn luyện đã chọn.
+
+`GET /api/game/me/knowledge-state?lessonId=bubble` (JWT của người học; hỗ trợ
+`assignmentId`) trả bằng chứng theo KC và dự đoán trên ngân hàng bài tham chiếu:
+
+- `observationCount`, `correctCount`, `observedCorrectnessRate`: tối đa 2.000 lần
+  trả lời đầu được chấm, gồm minigame và bổ trợ; chưa có dữ liệu thì tỷ lệ là null.
+- `historyScope`, `modelObservationCount`, `historyUsed`, `historySkipped`: phạm vi
+  và số mẫu thực sự đưa vào model, có thể khác số quan sát được thống kê.
+- `candidatePredictions` và mean/min/max trong `knowledgeComponents`: xác suất
+  dự đoán trên các bài tham chiếu, không phải phần trăm thành thạo đã đo được.
+- `modelStatus`, `reasonCode`, `modelVersion`, `modelArchitecture`, `experimental`,
+  `qualityValidated`: nguồn và trạng thái của ước lượng. AI không sẵn sàng vẫn
+  trả thống kê quan sát, để trống dự đoán.
+
+Endpoint này không lưu đề xuất, không thay đổi tiến độ và không giữ kết nối DB
+trong lúc gọi AI. `POST /api/game/me/practice/recommendations` mới chọn/lưu đề xuất.
+
+Artifact thử nghiệm dùng để kiểm tra tích hợp chưa chứng minh hiệu quả học tập.
+Xác suất ở đây là trả lời đúng tại cơ hội đổi chỗ đầu tiên của bài, không phải
+xác suất vượt qua toàn bộ màn. `/v1/bubble/pass-probabilities` là contract riêng
+`bubble_level_completion`; khi chưa có model tương ứng, gợi ý màn dùng quy tắc
+và không gán xác suất simpleKT cho kết quả hoàn thành màn.
+
+Cờ `AI_BUBBLE_FEATURE_MODEL_ENABLED=true` chỉ dành cho model structural Bubble
+khác: nó buộc lịch sử minigame và `historyScope=minigame`.
+Không bật cờ này cho checkpoint simpleKT nói trên. Bật AI theo README của repo AI
+rồi khởi động lại Backend sau khi đổi cấu hình.
 
 Nhật ký của 33 bài ngoài Bubble dùng `gameplay-v1`: `inputSnapshot` lưu trạng thái đầu, `serverChallengeId` liên kết đề server khi có, còn `events` giữ thao tác, đúng/sai phía client, hoàn tác, chuyển màn và vòng đời lượt chơi. Mỗi lần PUT gửi toàn bộ chuỗi tích lũy; backend chỉ nối phần mới và từ chối sửa sự kiện đã nhận. Log nằm trong `learning_attempts` và `learning_interactions`, không cần thêm bảng.
 
@@ -253,6 +294,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-backend.ps1
 ```
 
 Script dùng database riêng `algoventure_test`, không chạy bộ test lên `algoventure`. Nếu đã chọn runtime/cổng khác, truyền cùng `-DatabaseRuntimeDirectory` và `-DatabasePort`. Các cluster đã dừng cần được chuẩn bị/khởi động lại bằng `start-backend.ps1 -PrepareOnly` trước.
+
+Khi AI simpleKT đã chạy ở máy local, đặt `$env:AI_INTEGRATION_URL='http://127.0.0.1:8000'`
+trước lệnh kiểm thử để bật `AdaptiveSimpleKtLiveIntegrationTest`. Test này dùng
+HTTP thật tới AI, dữ liệu người học giả lập trong database test được rollback,
+và kiểm tra bài Backend chọn có xác suất gần 0,70 nhất trong cả ba ứng viên.
+Không đặt biến này thì test tích hợp AI được bỏ qua; các test contract vẫn chạy.
 
 Với PostgreSQL do bạn quản lý, tạo database **riêng dành cho test** (ví dụ `algoventure_test`, owner `algoventure`), rồi đặt biến trước khi chạy:
 

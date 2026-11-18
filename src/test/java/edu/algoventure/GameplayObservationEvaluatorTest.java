@@ -65,6 +65,25 @@ class GameplayObservationEvaluatorTest {
     assertEquals(split.get("questionId"), merge.evaluate(event("split", 0, 1, "accepted")).get("questionId"));
   }
 
+  @Test void combinedQueueQuestionMatchesTrainingCatalogAfterInspectingAnOddFront() throws Exception {
+    var input = json.readTree("{\"input\":[1,2,4,3,5,6,7,8],\"difficulty\":\"hard\"}");
+    var session = evaluator.start("queue-mixed", 1, input, true);
+    var beforeRead = session.evaluate(event("peek", 0, null, "accepted"));
+    assertEquals(true, beforeRead.get("correct"));
+    var mistakenRemoval = session.evaluate(event("dequeue", 0, null, "accepted"));
+    assertEquals(false, mistakenRemoval.get("correct"));
+    assertEquals(true, mistakenRemoval.get("firstResponse"));
+    assertEquals("game-state-v1:4745299103351a8b5dcc11025e21a8edd91bb9037baa801515a2de4e83d8bc93",
+        mistakenRemoval.get("questionId"));
+    var retry = session.evaluate(event("enqueue", 5, null, "accepted"));
+    assertEquals(true, retry.get("correct"));
+    assertEquals(false, retry.get("firstResponse"));
+    assertEquals(true, session.evaluate(event("dequeue", 0, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("dequeue", 1, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("peek", 2, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("dequeue", 2, null, "accepted")).get("correct"));
+  }
+
   @Test void missingInvalidAndPausedInputsRemainRawButNotTrainingEvidence() throws Exception {
     for (var input : List.of(json.readTree("{}"), json.readTree("{\"values\":[3,1],\"target\":1}"))) {
       var result = evaluator.start("binary", 1, input, false).evaluate(event("choose-middle", 0, null, "accepted"));

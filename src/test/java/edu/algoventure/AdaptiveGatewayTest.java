@@ -69,11 +69,59 @@ class AdaptiveGatewayTest {
     assertEquals("invalid_model_response",call(response,request,true).getReasonCode());
   }
 
+  @Test void configuredSimpleKtRejectsDifferentOrUndeclaredArchitecture() throws Exception {
+    var response = new AdaptiveGateway.Result("ready","exercise",.72,"simplekt-pilot",
+        "target-correctness-v1:0.70","experimental_target_correctness",1,0,
+        "first_swap_opportunity","bubble-board-v1","bubble","bubble-simplekt",false);
+    for (String architecture : Arrays.asList(null, "bubble-logistic-features-v1")) {
+      response.setModelArchitecture(architecture);
+      var rejected = call(response,request,false,"simplekt");
+      assertEquals("model_not_ready",rejected.getStatus());
+      assertEquals("unexpected_model_architecture",rejected.getReasonCode());
+      assertNull(rejected.getPredictedCorrectness());
+    }
+    response.setModelArchitecture("simplekt");
+    assertEquals(response,call(response,request,false,"simplekt"));
+  }
+
+  @Test void configuredSimpleKtStillRequiresTargetCorrectnessSeventyPercent() throws Exception {
+    var response = new AdaptiveGateway.Result("ready","exercise",.72,"simplekt-pilot",
+        "target-correctness-v1:0.80","experimental_target_correctness",1,0,
+        "first_swap_opportunity","bubble-board-v1","bubble","bubble-simplekt",false);
+    response.setModelArchitecture("simplekt");
+    assertEquals("invalid_model_response",call(response,request,false,"simplekt").getReasonCode());
+  }
+
+  @Test void referencePredictionsMustMatchTheRequestedBankAndSelectedProbability() throws Exception {
+    var response = new AdaptiveGateway.Result("ready","exercise",.72,"simplekt-pilot",
+        "target-correctness-v1:0.70","experimental_target_correctness",1,0,
+        "first_swap_opportunity","bubble-board-v1","bubble","simplekt",false,"simplekt");
+    for (var prediction : List.of(
+        new AdaptiveGateway.CandidatePrediction("exercise","wrong","bubble.next_swap.v1",.72),
+        new AdaptiveGateway.CandidatePrediction("exercise","known","wrong",.72),
+        new AdaptiveGateway.CandidatePrediction("exercise","known","bubble.next_swap.v1",.95),
+        new AdaptiveGateway.CandidatePrediction("exercise","known","bubble.next_swap.v1",Double.NaN))) {
+      response.setCandidatePredictions(List.of(prediction));
+      assertEquals("invalid_model_response",call(response,request,false,"simplekt").getReasonCode());
+    }
+    response.setCandidatePredictions(List.of());
+    assertEquals("invalid_model_response",call(response,request,false,"simplekt").getReasonCode());
+    response.setCandidatePredictions(List.of(new AdaptiveGateway.CandidatePrediction("exercise","known","bubble.next_swap.v1",.72)));
+    response.setExperimental(true);
+    response.setQualityValidated(false);
+    assertEquals(response,call(response,request,false,"simplekt"));
+  }
+
   AdaptiveGateway.Result call(AdaptiveGateway.Result result) throws Exception {
     return call(result, request, false);
   }
 
   AdaptiveGateway.Result call(AdaptiveGateway.Result result, AdaptiveGateway.Request input, boolean allowTest) throws Exception {
+    return call(result,input,allowTest,"");
+  }
+
+  AdaptiveGateway.Result call(AdaptiveGateway.Result result, AdaptiveGateway.Request input, boolean allowTest,
+                              String expectedArchitecture) throws Exception {
     // Blocking loopback socket avoids the Windows AF_UNIX selector restriction.
     try(var server=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))) {
       server.setSoTimeout(4000);
@@ -97,7 +145,7 @@ class AdaptiveGatewayTest {
           output.write(bytes); output.flush();
         } catch(Exception e) { throw new CompletionException(e); }
       });
-      var response=new AdaptiveGateway("http://127.0.0.1:"+server.getLocalPort(),json,allowTest).recommend(input);
+      var response=new AdaptiveGateway("http://127.0.0.1:"+server.getLocalPort(),json,allowTest,expectedArchitecture).recommend(input);
       served.get(5,TimeUnit.SECONDS);
       return response;
     }

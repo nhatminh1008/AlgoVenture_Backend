@@ -4,9 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.dto.request.RecommendPracticeRequest;
+import edu.algoventure.enums.GameDifficulty;
+import edu.algoventure.dto.response.BubbleNextActionResponse;
 import edu.algoventure.dto.response.PracticeExerciseResponse;
 import edu.algoventure.dto.response.PracticeExercisesResponse;
 import edu.algoventure.dto.response.PracticeRecommendationResponse;
+import edu.algoventure.dto.response.KnowledgeStateResponse;
 import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.exception.ApplicationException;
@@ -39,6 +42,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import jakarta.annotation.PostConstruct;
 
 @Service
 @RequiredArgsConstructor
@@ -60,6 +64,19 @@ public class AdaptiveServiceImpl implements AdaptiveService {
 
   @Value("${app.ai.bubble-feature-model-enabled:false}")
   private boolean bubbleFeatureModelEnabled;
+
+  @Value("${app.ai.bubble-history-scope:all_verified_bubble}")
+  private String bubbleHistoryScope = "all_verified_bubble";
+
+  @PostConstruct
+  void validateHistoryScope() {
+    if (!Set.of("minigame", "all_verified_bubble").contains(bubbleHistoryScope))
+      throw new IllegalArgumentException("app.ai.bubble-history-scope must be minigame or all_verified_bubble");
+  }
+
+  private String bubbleHistoryScope() {
+    return bubbleFeatureModelEnabled ? "minigame" : bubbleHistoryScope;
+  }
 
     public String owner(Authentication auth) {
         return users.byEmail(auth.getName()).id();
@@ -109,6 +126,65 @@ public class AdaptiveServiceImpl implements AdaptiveService {
             exercise.getInputSnapshot(), exercise.getAcceptedActions(), exercise.getInputProvenance(), exercise.getInputVerified())).toList());
   }
 
+  /** Recompute a learner snapshot without recording a recommendation or holding a DB connection during inference. */
+  public KnowledgeStateResponse knowledgeState(Authentication auth, UUID assignmentId, String requestedLesson) {
+    String uid = owner(auth);
+    String lessonId = normalizedLesson(requestedLesson);
+    var snapshot = transaction.execute(status -> {
+      var lesson = eligibleLesson(uid, assignmentId, lessonId);
+      var generic = "bubble".equals(lessonId) ? List.<JsonNode>of() : genericRows(uid, lessonId);
+      var history = "bubble".equals(lessonId) ? bubbleHistory(uid, false) : genericHistory(generic);
+      var modelHistory = "bubble".equals(lessonId) && "minigame".equals(bubbleHistoryScope())
+          ? bubbleHistory(uid, true) : history;
+      var exercises = lesson == null ? List.<PracticeCatalogService.Exercise>of()
+          : "bubble".equals(lessonId) ? catalog.all() : reviewStates(lessonId, lesson.getName(), generic);
+      return new KnowledgeContext(history, modelHistory, exercises, features.enabled("practice") && features.enabled("adaptive"), Instant.now());
+    });
+    AdaptiveGateway.Result result;
+    if (!snapshot.enabled()) result = AdaptiveGateway.unavailable("model_not_ready", "adaptive_disabled");
+    else if (snapshot.modelHistory().isEmpty()) result = AdaptiveGateway.unavailable("insufficient_history", "no_verified_observations");
+    else if (snapshot.exercises().isEmpty()) result = AdaptiveGateway.unavailable("model_not_ready", "no_eligible_exercises");
+    else {
+      var input = new AdaptiveGateway.Request(1, target(lessonId), encoding(lessonId), snapshot.modelHistory(),
+          snapshot.exercises().stream().map(this::candidate).toList(), lessonId);
+      if ("bubble".equals(lessonId)) input.setHistoryScope(bubbleHistoryScope());
+      result = gateway.recommend(input);
+      if ("ready".equals(result.getStatus()) && result.getCandidatePredictions() == null)
+        result = AdaptiveGateway.unavailable("model_not_ready", "reference_predictions_unavailable");
+    }
+    var predictions = "ready".equals(result.getStatus()) ? result.getCandidatePredictions()
+        : List.<AdaptiveGateway.CandidatePrediction>of();
+    var skills = new TreeSet<String>();
+    skills.add("bubble".equals(lessonId) ? BubbleTrace.KNOWLEDGE_COMPONENT : lessonId + ".next_action.v1");
+    snapshot.history().forEach(row -> skills.add(row.getKcId()));
+    predictions.forEach(row -> skills.add(row.kcId()));
+    var components = new ArrayList<KnowledgeStateResponse.Component>();
+    for (String skill : skills) {
+      var observed = snapshot.history().stream().filter(row -> skill.equals(row.getKcId())).toList();
+      int correct = observed.stream().mapToInt(AdaptiveGateway.Observation::getResponse).sum();
+      var estimated = predictions.stream().filter(row -> skill.equals(row.kcId()))
+          .mapToDouble(AdaptiveGateway.CandidatePrediction::predictedCorrectness).summaryStatistics();
+      components.add(new KnowledgeStateResponse.Component(skill, observed.size(), correct,
+          observed.isEmpty() ? null : (double) correct / observed.size(),
+          estimated.getCount() == 0 ? null : estimated.getAverage(),
+          estimated.getCount() == 0 ? null : estimated.getMin(),
+          estimated.getCount() == 0 ? null : estimated.getMax(), (int) estimated.getCount()));
+    }
+    return new KnowledgeStateResponse(1, lessonId, snapshot.asOf().toString(), 2000, snapshot.history().size(),
+        snapshot.modelHistory().size(), "bubble".equals(lessonId) ? bubbleHistoryScope() : "all_verified",
+        result.getStatus(), result.getReasonCode(), result.getModelVersion(), result.getModelArchitecture(), target(lessonId),
+        result.getExperimental(), result.getQualityValidated(), result.getHistoryUsed(), result.getHistorySkipped(),
+        components, predictions, List.of(
+            "Observed correctness uses at most 2000 recent server-graded first responses including supplementary practice; retries do not count.",
+            "Model inputs follow historyScope; modelObservationCount and historyUsed/historySkipped may differ from the observed evidence count.",
+            "Predicted correctness is estimated on the listed reference exercises, not a measured mastery percentage.",
+            "A probability for the next action is not the probability of completing a whole level.",
+            "Model validity and experimental status must be considered separately from observed performance."));
+  }
+
+  private record KnowledgeContext(List<AdaptiveGateway.Observation> history, List<AdaptiveGateway.Observation> modelHistory,
+                                  List<PracticeCatalogService.Exercise> exercises, boolean enabled, Instant asOf) {}
+
   /**
    * Recommends an exercise for the learner.
    *
@@ -123,17 +199,38 @@ public class AdaptiveServiceImpl implements AdaptiveService {
    * </ol>
    */
   public PracticeRecommendationResponse recommend(Authentication auth, RecommendPracticeRequest request) {
+    return recommend(owner(auth), request.getClientRequestId(), request.getAssignmentId(),
+        normalizedLesson(request.getLessonId()), null, null);
+  }
+
+  @Override
+  public BubbleNextActionResponse.Replay recommendBubbleReplay(String uid, UUID attemptId, GameDifficulty maximumDifficulty) {
+    if (!features.enabled("practice") || !features.enabled("adaptive")) return null;
+    UUID requestId = UUID.nameUUIDFromBytes(("bubble-replay:" + attemptId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    var recommendation = recommend(uid, requestId, null, "bubble", attemptId, maximumDifficulty);
+    if (!"ready".equals(recommendation.getStatus()) || Boolean.TRUE.equals(recommendation.getTestOnly())
+        || !"simplekt".equals(recommendation.getModelArchitecture())
+        || !"target-correctness-v1:0.70".equals(recommendation.getPolicyVersion())
+        || !"first_swap_opportunity".equals(recommendation.getPredictionTarget())
+        || recommendation.getPredictedCorrectness() == null) return null;
+    var exercise = catalog.get(recommendation.getExerciseId());
+    return new BubbleNextActionResponse.Replay(exercise.getId(), exercise.getVersion(), exercise.getDifficulty(),
+        exercise.getInput(), recommendation.getId(), recommendation.getModelVersion(), recommendation.getModelArchitecture(),
+        recommendation.getPolicyVersion(), recommendation.getPredictionTarget(), recommendation.getPredictedCorrectness());
+  }
+
+  private PracticeRecommendationResponse recommend(String uid, UUID requestId, UUID assignmentId, String lessonId,
+      UUID sourceAttemptId, GameDifficulty maximumDifficulty) {
     features.requireEnabled("practice");
     features.requireEnabled("adaptive");
-    String uid = owner(auth);
-    String lessonId = normalizedLesson(request.getLessonId());
-    String context = "bubble".equals(lessonId) ? s.encode(s.map("assignmentId", request.getAssignmentId()))
-        : s.encode(s.map("assignmentId", request.getAssignmentId(), "lessonId", lessonId));
-    String clientRequestId = request.getClientRequestId().toString();
+    String context = sourceAttemptId != null ? s.encode(s.map("assignmentId", null, "sourceAttemptId", sourceAttemptId.toString()))
+        : "bubble".equals(lessonId) ? s.encode(s.map("assignmentId", assignmentId))
+        : s.encode(s.map("assignmentId", assignmentId, "lessonId", lessonId));
+    String clientRequestId = requestId.toString();
 
     // Phase 1: load history inside a short read transaction (releases DB connection before HTTP).
     RecommendContext ctx = transaction.execute(status ->
-        loadRecommendContext(uid, context, clientRequestId, request.getAssignmentId(), lessonId));
+        loadRecommendContext(uid, context, clientRequestId, assignmentId, lessonId, sourceAttemptId, maximumDifficulty));
 
     // Early return if this clientRequestId was already processed (idempotency).
     if (ctx.getCachedResponse() != null) {
@@ -151,7 +248,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     else {
       var input = new AdaptiveGateway.Request(1, target(lessonId), encoding(lessonId), ctx.getHistory(),
           ctx.getExercises().stream().map(this::candidate).toList(), lessonId);
-      if (bubbleFeatureModelEnabled && "bubble".equals(lessonId)) input.setHistoryScope("minigame");
+      if ("bubble".equals(lessonId))
+        input.setHistoryScope(bubbleHistoryScope());
       result = gateway.recommend(input);
     }
 
@@ -161,7 +259,11 @@ public class AdaptiveServiceImpl implements AdaptiveService {
         ready ? result.getPredictedCorrectness() : null, result.getModelVersion(), result.getPolicyVersion(),
         result.getReasonCode(), target(lessonId), ctx.getHistory().size(), result.getHistoryUsed(),
         result.getHistorySkipped(), lessonId, encoding(lessonId),
-        "bubble".equals(lessonId) ? "playable_exercise" : "review_state", result.getTestOnly());
+        "bubble".equals(lessonId) ? "playable_exercise" : "review_state", result.getTestOnly(),
+        result.getModelArchitecture(), result.getExperimental(), result.getQualityValidated(), result.getDeploymentPurpose());
+
+    // A classroom review can be requested again after the learner gains suitable history or AI recovers.
+    if (sourceAttemptId != null && !ready) return response;
 
     // Phase 3: persist result inside a separate write transaction.
     return transaction.execute(status -> saveRecommendation(uid, clientRequestId, context, id, response, lessonId));
@@ -183,7 +285,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
    * Returns immediately with a non-null {@code cachedResponse} when the request was already
    * processed; otherwise returns the exercises and history needed for the AI call.
    */
-  private RecommendContext loadRecommendContext(String uid, String context, String clientRequestId, UUID assignmentId, String lessonId) {
+  private RecommendContext loadRecommendContext(String uid, String context, String clientRequestId, UUID assignmentId, String lessonId,
+      UUID sourceAttemptId, GameDifficulty maximumDifficulty) {
     // Serialize concurrent requests for the same user (FOR UPDATE on learner profile row).
     accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
 
@@ -198,7 +301,11 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     var generic = "bubble".equals(lessonId) || lesson == null ? List.<JsonNode>of() : genericRows(uid, lessonId);
     var exercises = lesson == null ? List.<PracticeCatalogService.Exercise>of()
         : "bubble".equals(lessonId) ? catalog.all() : reviewStates(lessonId, lesson.getName(), generic);
-    if (exercises.size() > 1) {
+    if (sourceAttemptId != null) {
+      exercises = exercises.stream()
+          .filter(exercise -> GameDifficulty.fromValue(exercise.getDifficulty()).compareTo(maximumDifficulty) <= 0)
+          .toList();
+    } else if (exercises.size() > 1) {
       String lastExercise = recommendations.findTop5ByUserIdOrderByCreatedAtDescIdDesc(uid).stream()
           .filter(record -> Objects.equals(((Map<?, ?>) s.decode(record.getContextJson())).get("assignmentId"),
               Objects.toString(assignmentId, null)))
@@ -214,12 +321,19 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     }
 
     if (!"bubble".equals(lessonId)) {
-      var history = generic.stream().map(row -> new AdaptiveGateway.Observation(row.path("questionId").asText(),
-          row.path("kcId").asText(), row.path("correct").asBoolean() ? 1 : 0)).toList();
-      return new RecommendContext(null, exercises, history);
+      return new RecommendContext(null, exercises, genericHistory(generic));
     }
+    return new RecommendContext(null, exercises, bubbleHistory(uid, "minigame".equals(bubbleHistoryScope())));
+  }
+
+  private List<AdaptiveGateway.Observation> genericHistory(List<JsonNode> rows) {
+    return rows.stream().map(row -> new AdaptiveGateway.Observation(row.path("questionId").asText(),
+        row.path("kcId").asText(), row.path("correct").asBoolean() ? 1 : 0)).toList();
+  }
+
+  private List<AdaptiveGateway.Observation> bubbleHistory(String uid, boolean minigameOnly) {
     // Arrival order is deterministic across offline attempts; sequence orders decisions within each upload.
-    var rows = new ArrayList<>(bubbleFeatureModelEnabled
+    var rows = new ArrayList<>(minigameOnly
         ? interactions.findRecentBubbleMinigameEvaluations(uid, PageRequest.of(0, 2000))
         : interactions.findRecentBubbleEvaluations(uid, PageRequest.of(0, 2000)));
     Collections.reverse(rows);
@@ -242,10 +356,10 @@ public class AdaptiveServiceImpl implements AdaptiveService {
       history.add(new AdaptiveGateway.Observation(
           PracticeCatalogService.questionId(snapshot),
           BubbleTrace.KNOWLEDGE_COMPONENT,
-          Boolean.TRUE.equals(e.get("correct")) ? 1 : 0));
+          Boolean.TRUE.equals(e.get("correct")) ? 1 : 0, board(snapshot)));
     }
 
-    return new RecommendContext(null, exercises, history);
+    return history;
   }
 
   /**
@@ -286,13 +400,13 @@ public class AdaptiveServiceImpl implements AdaptiveService {
 
   private AdaptiveGateway.Candidate candidate(PracticeCatalogService.Exercise exercise) {
     var candidate = new AdaptiveGateway.Candidate(exercise.getId(), exercise.getQuestionId(), exercise.getKcId());
-    if (bubbleFeatureModelEnabled && "bubble".equals(exercise.getLessonId())) {
-      var board = new BubbleTrace(exercise.getInput()).snapshot();
-      candidate.setBefore(Map.of("items", board.getItems().stream()
-          .map(item -> Map.of("value", item.getValue())).toList(),
-          "pair", board.getPair(), "end", board.getEnd(), "pass", board.getPass()));
-    }
+    if ("bubble".equals(exercise.getLessonId())) candidate.setBefore(board(new BubbleTrace(exercise.getInput()).snapshot()));
     return candidate;
+  }
+
+  private static Map<String, Object> board(BubbleTrace.Snapshot snapshot) {
+    return Map.of("items", snapshot.getItems().stream().map(item -> Map.of("value", item.getValue())).toList(),
+        "pair", snapshot.getPair(), "end", snapshot.getEnd(), "pass", snapshot.getPass());
   }
 
   private List<PracticeCatalogService.Exercise> reviewStates(String lessonId, String name, List<JsonNode> history) {

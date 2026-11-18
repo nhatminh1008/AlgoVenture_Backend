@@ -221,8 +221,10 @@ class PortalIntegrationTest {
     });
     assertEquals(List.of("linear", "binary", "bubble", "selection", "insertion", "merge", "quick",
         "matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs"), byTopic.get("array"));
-    assertEquals(34, byTopic.values().stream().mapToInt(List::size).sum());
-    assertEquals(34, byTopic.values().stream().flatMap(List::stream).distinct().count());
+    assertEquals(List.of("stack-push", "stack-pop", "stack-peek", "stack-mixed"), byTopic.get("stack"));
+    assertEquals(List.of("queue-enqueue", "queue-dequeue", "queue-peek", "queue-mixed"), byTopic.get("queue"));
+    assertEquals(36, byTopic.values().stream().mapToInt(List::size).sum());
+    assertEquals(36, byTopic.values().stream().flatMap(List::stream).distinct().count());
     byTopic.forEach((topicId, ids) -> assertEquals(new HashSet<>(ids), new HashSet<>(jdbc.queryForList(
         "SELECT id FROM algorithms WHERE topic_id=? AND status <> 'Retired'", String.class, topicId))));
     mvc.perform(get("/api/admin/curriculum").session(instructor)).andExpect(status().isForbidden());
@@ -572,7 +574,8 @@ class PortalIntegrationTest {
   void savesTimeAndDifficultyForSelectedLessonsAcrossAllTopics() throws Exception {
     var instructor = login("instructor");
     String classId = classroom(instructor, "Configure all topics");
-    var lessons = List.of("linear", "matrix-spiral", "linked-list", "stack-push", "queue-enqueue", "tree-basics", "graph-basics");
+    var lessons = List.of("linear", "matrix-spiral", "linked-list", "stack-push", "stack-mixed",
+        "queue-enqueue", "queue-mixed", "tree-basics", "graph-basics");
     var configs = new LinkedHashMap<String, Object>();
     for (int i = 0; i < lessons.size(); i++) {
       configs.put(lessons.get(i), Map.of("timeLimitSeconds", 60 + i, "difficulty", "medium"));
@@ -587,7 +590,9 @@ class PortalIntegrationTest {
     for (int i = 0; i < lessons.size(); i++) {
       var config = savedConfigs.path(lessons.get(i));
       assertEquals(60 + i, config.path("timeLimitSeconds").asInt());
-      assertEquals("medium", config.path("difficulty").asText());
+      String lesson = lessons.get(i);
+      assertEquals(Set.of("stack-push", "queue-enqueue").contains(lesson) ? "easy" : "medium",
+          config.path("difficulty").asText());
     }
     configs.put("graph-basics", Map.of("input", List.of(1, 2), "difficulty", "medium"));
     mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf())

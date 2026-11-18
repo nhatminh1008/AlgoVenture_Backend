@@ -26,6 +26,12 @@ public class AdaptiveGateway {
         private String questionId;
         private String kcId;
         private int response;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private Map<String, Object> before;
+
+        public Observation(String questionId, String kcId, int response) {
+            this(questionId, kcId, response, null);
+        }
     }
 
     @Getter
@@ -88,6 +94,25 @@ public class AdaptiveGateway {
         private String lessonId;
         private String modelId;
         private Boolean testOnly;
+        private String modelArchitecture;
+        private List<CandidatePrediction> candidatePredictions;
+        private Boolean experimental;
+        private Boolean qualityValidated;
+        private String deploymentPurpose;
+
+        public Result(String status, String exerciseId, Double predictedCorrectness, String modelVersion, String policyVersion, String reasonCode,
+                      Integer historyUsed, Integer historySkipped, String predictionTarget, String encodingVersion,
+                      String lessonId, String modelId, Boolean testOnly, String modelArchitecture) {
+            this(status, exerciseId, predictedCorrectness, modelVersion, policyVersion, reasonCode, historyUsed, historySkipped,
+                    predictionTarget, encodingVersion, lessonId, modelId, testOnly, modelArchitecture, null, null, null, null);
+        }
+
+        public Result(String status, String exerciseId, Double predictedCorrectness, String modelVersion, String policyVersion, String reasonCode,
+                      Integer historyUsed, Integer historySkipped, String predictionTarget, String encodingVersion,
+                      String lessonId, String modelId, Boolean testOnly) {
+            this(status, exerciseId, predictedCorrectness, modelVersion, policyVersion, reasonCode, historyUsed, historySkipped,
+                    predictionTarget, encodingVersion, lessonId, modelId, testOnly, null);
+        }
 
         public Result(String status, String exerciseId, Double predictedCorrectness, String modelVersion, String policyVersion, String reasonCode,
                       Integer historyUsed, Integer historySkipped, String predictionTarget, String encodingVersion) {
@@ -105,10 +130,13 @@ public class AdaptiveGateway {
         }
     }
 
+    public record CandidatePrediction(String exerciseId, String questionId, String kcId, Double predictedCorrectness) {}
+
     public final String url;
 
     public final ObjectMapper json;
     private final boolean allowTestArtifacts;
+    private final String expectedArchitecture;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
 
     public record BubblePassProbabilities(String modelVersion, Map<String, Double> probabilities) {}
@@ -152,12 +180,18 @@ public class AdaptiveGateway {
         this(url, json, false);
     }
 
+    public AdaptiveGateway(String url, ObjectMapper json, boolean allowTestArtifacts) {
+        this(url, json, allowTestArtifacts, "");
+    }
+
     @Autowired
     public AdaptiveGateway(@Value("${app.ai.url:}") String url, ObjectMapper json,
-                           @Value("${app.ai.allow-test-artifacts:false}") boolean allowTestArtifacts) {
+                           @Value("${app.ai.allow-test-artifacts:false}") boolean allowTestArtifacts,
+                           @Value("${app.ai.expected-model-architecture:}") String expectedArchitecture) {
         this.url = url;
         this.json = json;
         this.allowTestArtifacts = allowTestArtifacts;
+        this.expectedArchitecture = expectedArchitecture.trim();
     }
 
     public Result recommend(Request input) {
@@ -182,15 +216,18 @@ public class AdaptiveGateway {
                 return unavailable("temporarily_unavailable", "service_unavailable");
             byte[] body;
             try (var stream = connection.getInputStream()) {
-                body = stream.readNBytes(16385);
+                body = stream.readNBytes(65537);
             }
-            if (body.length > 16384) return unavailable("temporarily_unavailable", "invalid_model_response");
+            if (body.length > 65536) return unavailable("temporarily_unavailable", "invalid_model_response");
             var result = json.readValue(new String(body, StandardCharsets.UTF_8), Result.class);
             if (!allowTestArtifacts && (Boolean.TRUE.equals(result.getTestOnly())
                     || "synthetic_transport_test".equals(result.getReasonCode())))
                 return unavailable("model_not_ready", "test_artifact_not_allowed");
             if (!Set.of("ready", "model_not_ready", "insufficient_history", "temporarily_unavailable").contains(Objects.toString(result.getStatus(), "")))
                 return unavailable("temporarily_unavailable", "invalid_model_response");
+            if ("ready".equals(result.getStatus()) && !expectedArchitecture.isBlank()
+                    && !expectedArchitecture.equals(result.getModelArchitecture()))
+                return unavailable("model_not_ready", "unexpected_model_architecture");
             if (result.getStatus().equals("ready") && (result.getPredictedCorrectness() == null
                     || !Double.isFinite(result.getPredictedCorrectness()) || result.getPredictedCorrectness() < 0 || result.getPredictedCorrectness() > 1
                     || result.getModelVersion() == null || result.getModelVersion().isBlank()
@@ -203,7 +240,8 @@ public class AdaptiveGateway {
                     (result.getHistoryUsed() == null || result.getHistoryUsed() < 1 || result.getHistoryUsed() > input.getHistory().size()
                             || result.getHistorySkipped() == null || result.getHistorySkipped() < 0 || result.getHistorySkipped() > input.getHistory().size()
                             || result.getHistoryUsed() + result.getHistorySkipped() > input.getHistory().size()))
-                    || input.getCandidates().stream().noneMatch(c -> c.getId().equals(result.getExerciseId()))))
+                    || input.getCandidates().stream().noneMatch(c -> c.getId().equals(result.getExerciseId()))
+                    || !validCandidatePredictions(input, result)))
                 return unavailable("temporarily_unavailable", "invalid_model_response");
             return result;
         } catch (Exception e) {
@@ -211,6 +249,27 @@ public class AdaptiveGateway {
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    private static boolean validCandidatePredictions(Request input, Result result) {
+        var predictions = result.getCandidatePredictions();
+        // Older services may omit scores; the knowledge-state endpoint will report them unavailable.
+        if (predictions == null) return true;
+        if (predictions.size() != input.getCandidates().size()) return false;
+        var byId = new HashMap<String, Candidate>();
+        input.getCandidates().forEach(candidate -> byId.put(candidate.getId(), candidate));
+        var seen = new HashSet<String>();
+        CandidatePrediction selected = null;
+        for (var prediction : predictions) {
+            if (prediction == null || !seen.add(prediction.exerciseId())) return false;
+            var candidate = byId.get(prediction.exerciseId());
+            if (candidate == null || !Objects.equals(candidate.getQuestionId(), prediction.questionId())
+                    || !Objects.equals(candidate.getKcId(), prediction.kcId())
+                    || prediction.predictedCorrectness() == null || !Double.isFinite(prediction.predictedCorrectness())
+                    || prediction.predictedCorrectness() < 0 || prediction.predictedCorrectness() > 1) return false;
+            if (prediction.exerciseId().equals(result.getExerciseId())) selected = prediction;
+        }
+        return selected != null && Math.abs(selected.predictedCorrectness() - result.getPredictedCorrectness()) <= 1e-8;
     }
 
     public static Result unavailable(String status, String reason) {

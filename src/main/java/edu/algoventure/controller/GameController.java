@@ -100,9 +100,10 @@ public class GameController {
     @PostMapping("/me/bubble-challenges")
     public ResponseEntity<BubbleChallengeResponse> issueBubbleChallenge(Authentication authentication,
                                                                         @RequestParam(required = false) String assignmentId,
-                                                                        @RequestParam(required = false) String difficulty) {
+                                                                        @RequestParam(required = false) String difficulty,
+                                                                        @RequestParam(defaultValue = "false") boolean adaptiveWarmup) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(gameService.issueBubbleChallenge(authentication, assignmentId, difficulty));
+                .body(gameService.issueBubbleChallenge(authentication, assignmentId, difficulty, adaptiveWarmup));
     }
 
     // Gửi kết quả hoàn thành bài học và lấy tiến độ mới.
@@ -136,9 +137,10 @@ public class GameController {
     // Cấp đề thử thách về cấu trúc dữ liệu tuyến tính.
     @PostMapping("/me/collection-challenges")
     public ResponseEntity<CollectionChallengeResponse> issueCollectionChallenge(Authentication authentication,
-                                                                                @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
+            @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
+            @RequestParam(required = false) String difficulty) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(collectionChallenges.issue(authentication, lessonId, assignmentId));
+                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty));
     }
 
     // Cấp đề thử thách đồ thị cho người chơi.

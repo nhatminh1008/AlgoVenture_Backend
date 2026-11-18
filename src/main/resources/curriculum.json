@@ -38,7 +38,8 @@
     "lessons": [
       ["stack-push", "Stack · Push"],
       ["stack-pop", "Stack · Pop"],
-      ["stack-peek", "Stack · Peek"]
+      ["stack-peek", "Stack · Peek"],
+      ["stack-mixed", "Stack · Tổng hợp"]
     ]
   },
   {
@@ -48,7 +49,8 @@
     "lessons": [
       ["queue-enqueue", "Queue · Enqueue"],
       ["queue-dequeue", "Queue · Dequeue"],
-      ["queue-peek", "Queue · Peek"]
+      ["queue-peek", "Queue · Peek"],
+      ["queue-mixed", "Queue · Tổng hợp"]
     ]
   },
   {

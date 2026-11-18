@@ -3,6 +3,7 @@ param(
     [switch]$PrepareOnly,
     [switch]$AutoSelectDatabasePort,
     [switch]$ExperimentalAi,
+    [switch]$Background,
     [ValidateRange(1024,65535)][int]$DatabasePort = 55433,
     [string]$DatabaseRuntimeDirectory
 )
@@ -14,6 +15,30 @@ $backendJar = Join-Path $runtime.ProjectRoot 'target\algoventure-api-0.1.0.jar'
 $socketDirectory = Join-Path $runtime.Directory 'tcp-loopback-only\unavailable'
 $envFile = Join-Path $runtime.ProjectRoot '.env'
 $sharedSettings = @(if (Test-Path -LiteralPath $envFile -PathType Leaf) { Get-Content -LiteralPath $envFile })
+$sharedPort = $sharedSettings -match '^\s*PORT\s*=\s*\d+\s*$' | Select-Object -Last 1
+$backendPort = if ($env:SERVER_PORT) { [int]$env:SERVER_PORT } elseif ($env:PORT) { [int]$env:PORT }
+    elseif ($sharedPort) { [int]($sharedPort -split '=', 2)[1] } else { 8081 }
+$backendUrl = "http://127.0.0.1:$backendPort"
+
+function Test-BackendHealth {
+    try { (Invoke-RestMethod "$backendUrl/api/health" -TimeoutSec 2).status -eq 'UP' }
+    catch { $false }
+}
+
+if (-not $PrepareOnly -and (Test-DevPortOpen $backendPort)) {
+    if ($Background) {
+        $listener = Get-NetTCPConnection -State Listen -LocalPort $backendPort -ErrorAction SilentlyContinue |
+            Where-Object { $_.LocalAddress -in '127.0.0.1', '0.0.0.0' } | Select-Object -First 1
+        if ($listener) {
+            $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)"
+            if ($owner.Name -eq 'java.exe' -and $owner.CommandLine -like "*$backendJar*" -and (Test-BackendHealth)) {
+                Write-Host "Backend already healthy at $backendUrl (PID $($owner.ProcessId)). The existing process was kept."
+                return
+            }
+        }
+    }
+    throw "Backend port $backendPort is occupied. Check the existing listener or set SERVER_PORT to a free port."
+}
 
 function Build-BackendJar {
     if ($SkipBuild) { return }
@@ -26,9 +51,41 @@ function Build-BackendJar {
 
 function Start-BackendJar {
     param([string[]]$ConfigArguments)
+    $java = Join-Path $jdk 'bin\java.exe'
+    if ($Background) {
+        New-Item -ItemType Directory -Force -Path $runtime.Directory | Out-Null
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+        $stdout = Join-Path $runtime.Directory "backend-$stamp.out.log"
+        $stderr = Join-Path $runtime.Directory "backend-$stamp.err.log"
+        $arguments = @('"-Djdk.net.unixdomain.tmpdir={0}"' -f $socketDirectory) + @('-jar', ('"{0}"' -f $backendJar))
+        $arguments += @($ConfigArguments | ForEach-Object { '"{0}"' -f $_ })
+        $process = Start-Process -FilePath $java -ArgumentList $arguments -WorkingDirectory $runtime.ProjectRoot `
+            -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+        $metadata = [ordered]@{
+            servicePid = $process.Id; url = $backendUrl; stdout = $stdout; stderr = $stderr
+            startedAt = (Get-Date).ToString('o')
+        }
+        $metadataFile = Join-Path $runtime.Directory 'backend-background.json'
+        $metadata | ConvertTo-Json | Set-Content -LiteralPath $metadataFile -Encoding UTF8
+        $deadline = (Get-Date).AddSeconds(90)
+        while ((Get-Date) -lt $deadline) {
+            if ($process.HasExited) { throw "Backend exited with code $($process.ExitCode). See $stdout and $stderr." }
+            if (Test-BackendHealth) {
+                $listener = Get-NetTCPConnection -LocalPort $backendPort -State Listen -OwningProcess $process.Id -ErrorAction SilentlyContinue
+                if ($listener) {
+                    $metadata.verifiedAt = (Get-Date).ToString('o')
+                    $metadata | ConvertTo-Json | Set-Content -LiteralPath $metadataFile -Encoding UTF8
+                    Write-Host "Backend ready at $backendUrl (PID $($process.Id)). Logs: $stdout and $stderr."
+                    return
+                }
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        throw "Backend PID $($process.Id) did not become ready at $backendUrl within 90 seconds. See $stdout and $stderr."
+    }
     Push-Location $runtime.ProjectRoot
     try {
-        & (Join-Path $jdk 'bin\java.exe') "-Djdk.net.unixdomain.tmpdir=$socketDirectory" -jar $backendJar @ConfigArguments
+        & $java "-Djdk.net.unixdomain.tmpdir=$socketDirectory" -jar $backendJar @ConfigArguments
         if ($LASTEXITCODE -ne 0) { throw 'Backend stopped with an error; see the output above.' }
     } finally { Pop-Location }
 }
@@ -64,12 +121,6 @@ if ($AutoSelectDatabasePort -and -not $PSBoundParameters.ContainsKey('DatabasePo
             throw 'No free local database port was found. Prepare a runtime with an explicit -DatabasePort.'
         }
     }
-}
-$sharedPort = $sharedSettings -match '^\s*PORT\s*=\s*\d+\s*$' | Select-Object -Last 1
-$backendPort = if ($env:SERVER_PORT) { [int]$env:SERVER_PORT } elseif ($env:PORT) { [int]$env:PORT }
-    elseif ($sharedPort) { [int]($sharedPort -split '=', 2)[1] } else { 8081 }
-if (-not $PrepareOnly -and (Test-DevPortOpen $backendPort)) {
-    throw "Backend port $backendPort is occupied. Stop that backend or set PORT to a free port."
 }
 if ($PrepareOnly -and -not (Test-Path -LiteralPath (Join-Path $postgresBin 'psql.exe')) -and -not (Test-Path -LiteralPath $backendJar)) {
     throw '-PrepareOnly needs PostgreSQL psql.exe, or an existing backend jar for the JDBC fallback. Install PostgreSQL command-line tools or first run .\mvnw.cmd -DskipTests package.'

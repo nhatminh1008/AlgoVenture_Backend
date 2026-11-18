@@ -18,7 +18,8 @@ public final class OfficialLessonResult {
         int moves = proof.size();
         Integer score = switch (lesson) {
             case "selection" -> moves * 250;
-            case "merge", "stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek" ->
+            case "merge", "stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek",
+                    "stack-mixed", "queue-mixed" ->
                     points(moves * 100, mistakes, 25);
             case "quick" -> points((issued.path("input").size() + count(proof, "pivot")) * 100, mistakes, 25);
             case "linear" -> 100;

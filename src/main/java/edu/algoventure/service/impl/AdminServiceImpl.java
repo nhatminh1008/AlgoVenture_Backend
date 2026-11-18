@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.enums.AlgorithmDifficulty;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.OfficialLessonResult;
@@ -288,7 +290,8 @@ public class AdminServiceImpl implements AdminService {
             if (visited.add(lesson)) pending.addAll(rules.getOrDefault(lesson, Set.of()));
         }
         locked.stream().filter(algorithm -> id.equals(algorithm.getId())).findFirst().orElseThrow(ResourceNotFoundException::new)
-                .configure(v.getName().trim(), v.getDifficulty(), v.getStatus(), store.encode(v.getConfig()));
+                .configure(v.getName().trim(), CollectionTrace.singleOperation(id) ? AlgorithmDifficulty.EASY : v.getDifficulty(),
+                        v.getStatus(), store.encode(v.getConfig()));
         String actorId = actor(a);
         if (insertion) scoring.recordIfChanged(v.getScoring(), stars, actorId);
         auditService.log(actorId, "algorithm.configure");

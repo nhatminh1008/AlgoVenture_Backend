@@ -20,11 +20,26 @@ public interface LearningInteractionRepository extends JpaRepository<LearningInt
 
     List<LearningInteraction> findAllByUserIdInAndKind(List<String> userIds, String kind);
 
-    @Query("""
-            select event.evaluation from LearningInteraction event join event.attempt attempt
-            where event.userId = :userId and event.kind = 'move' and attempt.lessonId = 'bubble'
-            order by attempt.receivedAt desc, attempt.clientAttemptId desc, event.sequenceNo desc
-            """)
+    // The simpleKT checkpoint includes minigame and supplementary first responses.
+    // Apply eligibility before the cap so retries and invalid rows cannot crowd out history.
+    // Older server-generated evaluations predate the serverVerified field.
+    @Query(value = """
+            select event.evaluation from learning_interactions event
+            join learning_attempts attempt on attempt.user_id = event.user_id
+                and attempt.client_attempt_id = event.client_attempt_id
+            where event.user_id = :userId and event.kind = 'move' and attempt.lesson_id = 'bubble'
+                and cast(attempt.metadata as jsonb)->>'engineVersion' = 'bubble-v1'
+                and coalesce(nullif(cast(attempt.metadata as jsonb)->>'activity', ''), 'minigame') in ('minigame', 'supplementary')
+                and cast(attempt.metadata as jsonb)->>'source' in ('map', 'classroom')
+                and cast(event.evaluation as jsonb)->'firstResponse' = cast('true' as jsonb)
+                and jsonb_typeof(cast(event.evaluation as jsonb)->'correct') = 'boolean'
+                and cast(event.evaluation as jsonb)->>'kcId' = 'bubble.next_swap.v1'
+                and coalesce(cast(event.evaluation as jsonb)->>'encodingVersion', 'bubble-board-v1') = 'bubble-board-v1'
+                and (cast(event.evaluation as jsonb)->'serverVerified' is null
+                    or cast(event.evaluation as jsonb)->'serverVerified' = cast('null' as jsonb)
+                    or cast(event.evaluation as jsonb)->'serverVerified' = cast('true' as jsonb))
+            order by attempt.received_at desc, attempt.client_attempt_id desc, event.sequence_no desc
+            """, nativeQuery = true)
     List<String> findRecentBubbleEvaluations(String userId, Pageable page);
 
     // Filter eligible first responses before applying the history cap. Retries and
@@ -48,10 +63,20 @@ public interface LearningInteractionRepository extends JpaRepository<LearningInt
             """, nativeQuery = true)
     List<String> findRecentBubbleMinigameEvaluations(String userId, Pageable page);
 
-    @Query("""
-            select event.evaluation from LearningInteraction event join event.attempt attempt
-            where event.userId = :userId and event.kind in ('move', 'action') and attempt.lessonId = :lessonId
-            order by attempt.receivedAt desc, attempt.clientAttemptId desc, event.sequenceNo desc
-            """)
+    @Query(value = """
+            select event.evaluation from learning_interactions event
+            join learning_attempts attempt on attempt.user_id = event.user_id
+                and attempt.client_attempt_id = event.client_attempt_id
+            where event.user_id = :userId and event.kind in ('move', 'action') and attempt.lesson_id = :lessonId
+                and cast(event.evaluation as jsonb)->'serverVerified' = cast('true' as jsonb)
+                and cast(event.evaluation as jsonb)->'firstResponse' = cast('true' as jsonb)
+                and jsonb_typeof(cast(event.evaluation as jsonb)->'correct') = 'boolean'
+                and cast(event.evaluation as jsonb)->>'lessonId' = :lessonId
+                and cast(event.evaluation as jsonb)->>'kcId' = concat(:lessonId, '.next_action.v1')
+                and cast(event.evaluation as jsonb)->>'encodingVersion' = 'game-state-v1'
+                and cast(event.evaluation as jsonb)->>'predictionTarget' = 'next_action'
+                and cast(event.evaluation as jsonb)->>'questionId' ~ '^game-state-v1:[0-9a-f]{64}$'
+            order by attempt.received_at desc, attempt.client_attempt_id desc, event.sequence_no desc
+            """, nativeQuery = true)
     List<String> findRecentEvaluations(String userId, String lessonId, Pageable page);
 }

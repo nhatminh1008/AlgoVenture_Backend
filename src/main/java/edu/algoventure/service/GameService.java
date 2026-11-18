@@ -26,7 +26,10 @@ public interface GameService {
 
     GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v);
 
-    BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty);
+    default BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty) {
+        return issueBubbleChallenge(auth, assignmentId, difficulty, false);
+    }
+    BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty, boolean adaptiveWarmup);
 
     GameStateResponse complete(Authentication auth, CompleteLessonRequest v);
 

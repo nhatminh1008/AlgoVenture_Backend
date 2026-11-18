@@ -2,6 +2,8 @@ package edu.algoventure.controller;
 
 import edu.algoventure.dto.response.LearnerClassResponse;
 import edu.algoventure.dto.response.LearnerAssignmentResponse;
+import edu.algoventure.dto.response.BubbleNextActionResponse;
+import edu.algoventure.dto.response.ChallengeSetFeedback;
 import edu.algoventure.dto.response.QuizSubmissionResponse;
 
 import java.util.List;
@@ -10,6 +12,7 @@ import edu.algoventure.dto.request.JoinClassRequest;
 import edu.algoventure.dto.request.SubmitQuizRequest;
 
 import edu.algoventure.service.LearnerService;
+import edu.algoventure.service.ChallengeSetFeedbackService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -23,6 +26,7 @@ import org.springframework.web.bind.annotation.*;
 public class LearnerController {
 
     private final LearnerService learnerService;
+    private final ChallengeSetFeedbackService challengeFeedback;
 
     // Lấy danh sách lớp mà sinh viên đã tham gia.
     @GetMapping("/classes")
@@ -58,6 +62,18 @@ public class LearnerController {
     public ResponseEntity<LearnerAssignmentResponse> getAssignment(Authentication authentication,
                                                                    @PathVariable String assignmentId) {
         return ResponseEntity.ok(learnerService.assignment(authentication, assignmentId));
+    }
+
+    @GetMapping("/assignments/{assignmentId}/challenge-feedback")
+    public ChallengeSetFeedback getChallengeFeedback(Authentication authentication, @PathVariable String assignmentId) {
+        return challengeFeedback.feedback(authentication, assignmentId);
+    }
+
+    @PostMapping("/assignments/{assignmentId}/challenge-feedback/bubble-replay")
+    public ResponseEntity<BubbleNextActionResponse.Replay> recommendChallengeReplay(Authentication authentication,
+                                                                                     @PathVariable String assignmentId) {
+        var replay = challengeFeedback.bubbleReplay(authentication, assignmentId);
+        return replay == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(replay);
     }
 
     // Nộp câu trả lời trắc nghiệm và nhận kết quả.

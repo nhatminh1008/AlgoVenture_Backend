@@ -1,5 +1,6 @@
 package edu.algoventure;
 
+import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.enums.ClassroomLevel;
 import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.enums.GameDifficulty;
@@ -696,7 +697,7 @@ class SharedGameIntegrationTest {
       assertEquals(1,fixtures.scalar("SELECT COUNT(*) FROM algorithms WHERE id=? AND status='Published'",Integer.class,id));
       var completion = collectionCompletion(token, id, assignment.getId());
       var invalid = new LinkedHashMap<>(completion);
-      invalid.put("actions", List.of(Map.of("action", "peek", "index", 0)));
+      invalid.put("actions", List.of(Map.of("action", "peek", "index", 125)));
       submitSearch(token, invalid).andExpect(status().isBadRequest());
       for(int retry=0;retry<2;retry++) mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(completion)))
           .andExpect(status().isOk());
@@ -724,8 +725,8 @@ class SharedGameIntegrationTest {
     var fixedInput = List.of(-99, 12, 12);
     var settings = Map.of(
         "stack-push", Map.of("difficulty", "easy", "timeLimitSeconds", 45, "input", fixedInput),
-        "stack-pop", Map.of("difficulty", "medium", "timeLimitSeconds", 75),
-        "stack-peek", Map.of("difficulty", "hard", "timeLimitSeconds", 120, "input", fixedInput));
+        "stack-pop", Map.of("difficulty", "easy", "timeLimitSeconds", 75),
+        "stack-peek", Map.of("difficulty", "easy", "timeLimitSeconds", 120, "input", fixedInput));
     var assigned = json.readTree(mvc.perform(post("/api/instructor/assignments").session(session).with(csrf())
         .contentType("application/json").content(body(Map.of("classId", classId, "title", "Configured Stack",
             "description", "", "status", "Active", "due", LocalDate.now().plusDays(7), "lessonIds", lessons,
@@ -740,9 +741,9 @@ class SharedGameIntegrationTest {
           .andExpect(jsonPath("$.timeLimitSeconds").value(expected.get("timeLimitSeconds")))
           .andReturn().getResponse().getContentAsString());
       if (expected.containsKey("input")) assertEquals(json.valueToTree(fixedInput), issued.path("input"));
-      else assertEquals(6, issued.path("input").size());
+      else assertEquals(4, issued.path("input").size());
       String attemptId = issued.path("clientAttemptId").asText();
-      var snapshot = Map.of("input", issued.path("input"));
+      var snapshot = Map.of("input", issued.path("input"), "collectionRulesVersion", 1);
       var startedAt = Instant.now();
       var started = Map.of("eventId", UUID.randomUUID(), "sequence", 1, "kind", "started", "elapsedMs", 0,
           "occurredAt", startedAt, "inputSnapshot", snapshot);
@@ -1141,7 +1142,7 @@ class SharedGameIntegrationTest {
         if (store.catalog().isCurrent(id) && !id.equals("matrix") && !id.startsWith("matrix-")) current.add(id);
       }
     }
-    assertEquals(29, current.size());
+    assertEquals(31, current.size());
     // Satisfy every prerequisite so the assertion exercises the evidence gate.
     for (String lesson : current) {
       int stages = lesson.startsWith("linked-") ? 3 : 1;
@@ -1461,8 +1462,9 @@ class SharedGameIntegrationTest {
     insertionEvent(events, now, "completed");
     ObjectNode log = json.valueToTree(Map.of(
         "schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", lesson,
-        "difficulty", "hard", "mode", "play", "source", "map", "stage", 1,
-        "startedAt", now, "serverChallengeId", id, "inputSnapshot", Map.of("input", issued.path("input"))));
+        "difficulty", "easy", "mode", "play", "source", "map", "stage", 1,
+        "startedAt", now, "serverChallengeId", id,
+        "inputSnapshot", Map.of("input", issued.path("input"), "collectionRulesVersion", 1)));
     log.set("events", events);
     mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
         .header("Authorization", token).contentType("application/json").content(body(log))).andExpect(status().isOk());
@@ -1473,17 +1475,61 @@ class SharedGameIntegrationTest {
         .andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore.stars").value(2));
   }
 
+  @Test void combinedStackAndQueueAcceptProofAndExposeFirstResponsesToAi() throws Exception {
+    String token = bearer(register("collection-mixed-log@example.test"));
+    for (String lesson : List.of("stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek")) {
+      var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+          .param("lessonId", lesson).param("difficulty", "hard")).andExpect(status().isCreated())
+          .andExpect(jsonPath("$.difficulty").value("easy")).andReturn().getResponse().getContentAsString());
+      submitSearch(token, collectionCompletion(issued, lesson)).andExpect(status().isOk());
+    }
+    for (String lesson : List.of("stack-mixed", "queue-mixed")) {
+      int totalDecisions = 0;
+      for (GameDifficulty difficulty : GameDifficulty.values()) {
+        var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+            .param("lessonId", lesson).param("difficulty", difficulty.value())).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.difficulty").value(difficulty.value())).andReturn().getResponse().getContentAsString());
+        String id = issued.path("clientAttemptId").asText();
+        var input = json.convertValue(issued.path("input"), Integer[].class);
+        var solution = CollectionMixedTrace.solution(lesson, difficulty, List.of(input));
+        totalDecisions += solution.size();
+        var snapshot = Map.of("input", input, "difficulty", difficulty.value());
+        var events = json.createArrayNode();
+        String now = Instant.now().toString();
+        insertionEvent(events, now, "started").set("inputSnapshot", json.valueToTree(snapshot));
+        insertionEvent(events, now, "action").put("action", solution.getFirst().action()).put("index", 125)
+            .put("clientOutcome", "accepted");
+        for (var step : solution)
+          insertionEvent(events, now, "action").put("action", step.action()).put("index", step.index());
+        insertionEvent(events, now, "completed");
+        ObjectNode log = json.valueToTree(Map.of(
+            "schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", lesson,
+            "difficulty", difficulty.value(), "mode", "play", "source", "map", "stage", 1,
+            "startedAt", now, "serverChallengeId", id, "inputSnapshot", snapshot));
+        log.set("events", events);
+        mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
+            .header("Authorization", token).contentType("application/json").content(body(log))).andExpect(status().isOk());
+        var proof = Map.<String, Object>of("clientAttemptId", id, "lessonId", lesson, "stage", 1, "actions", solution);
+        submitSearch(token, proof).andExpect(status().isOk())
+            .andExpect(jsonPath("$.attemptScore.score").value(solution.size() * 100 - 25));
+        assertEquals(difficulty == GameDifficulty.HARD, getState(token).path("completed").path(lesson).asBoolean());
+      }
+      mvc.perform(get("/api/game/me/knowledge-state").header("Authorization", token).param("lessonId", lesson))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.predictionTarget").value("next_action"))
+          .andExpect(jsonPath("$.observationCount").value(totalDecisions))
+          .andExpect(jsonPath("$.knowledgeComponents[0].correctCount").value(totalDecisions - 3));
+    }
+  }
+
   private Map<String, Object> collectionCompletion(JsonNode issued, String lessonId) {
     int size = issued.path("input").size();
     String operation = lessonId.substring(6);
     boolean stack = lessonId.startsWith("stack-");
     var actions = new ArrayList<Map<String, Object>>();
-    for (int card = 0; card < size; card++) {
+    int steps = "peek".equals(operation) ? 1 : size;
+    for (int card = 0; card < steps; card++) {
       int index = stack && !"push".equals(operation) ? size - card - 1 : card;
       actions.add(Map.of("action", operation, "index", index));
-      if ("peek".equals(operation) && card < size - 1) {
-        actions.add(Map.of("action", stack ? "pop" : "dequeue", "index", index));
-      }
     }
     return Map.of("clientAttemptId", issued.path("clientAttemptId").asText(),
         "lessonId", lessonId, "stage", 1, "actions", actions);

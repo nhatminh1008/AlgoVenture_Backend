@@ -15,6 +15,8 @@ public final class LessonPrerequisites {
     }
 
     public static List<String> requiredBefore(String lessonId) {
+        if ("stack-mixed".equals(lessonId)) return List.of("stack-push", "stack-pop", "stack-peek");
+        if ("queue-mixed".equals(lessonId)) return List.of("queue-enqueue", "queue-dequeue", "queue-peek");
         for (var route : ROUTES) {
             int index = route.indexOf(lessonId);
             if (index >= 0) return route.subList(0, index);

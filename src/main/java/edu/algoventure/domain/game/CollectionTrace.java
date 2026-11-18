@@ -13,18 +13,26 @@ public final class CollectionTrace {
     }
 
     public static boolean supports(String lessonId) {
-        return LESSONS.contains(lessonId);
+        return singleOperation(lessonId) || CollectionMixedTrace.supports(lessonId);
     }
 
-    public static boolean supportsAssignmentConfig(String lessonId) {
-        return supports(lessonId) && lessonId.startsWith("stack-");
+    public static boolean singleOperation(String lessonId) {
+        return lessonId != null && LESSONS.contains(lessonId);
+    }
+
+    public static boolean supportsCustomInput(String lessonId) {
+        return singleOperation(lessonId) && lessonId.startsWith("stack-");
     }
 
     public static boolean validatePrefix(String lessonId, int size, List<GameplayActionRequest> actions) {
-        if (!supports(lessonId) || size < 1 || size > 127 || actions == null) return false;
+        return validatePrefix(lessonId, size, actions, false);
+    }
+
+    public static boolean validatePrefix(String lessonId, int size, List<GameplayActionRequest> actions, boolean peekOnce) {
+        if (!singleOperation(lessonId) || size < 1 || size > 127 || actions == null) return false;
         String operation = lessonId.substring(lessonId.indexOf('-') + 1);
         boolean stack = lessonId.startsWith("stack-"), peek = "peek".equals(operation);
-        int steps = peek ? size * 2 - 1 : size;
+        int steps = steps(size, peek, peekOnce);
         if (actions.size() > steps) return false;
         for (int step = 0; step < actions.size(); step++) {
             int card = peek ? step / 2 : step;
@@ -38,19 +46,15 @@ public final class CollectionTrace {
     }
 
     public static boolean verifies(String lessonId, int size, List<GameplayActionRequest> actions) {
-        if (!supports(lessonId)) return false;
-        String operation = lessonId.substring(lessonId.indexOf('-') + 1);
-        boolean stack = lessonId.startsWith("stack-");
-        boolean peek = "peek".equals(operation);
-        int steps = peek ? size * 2 - 1 : size;
-        if (actions.size() != steps) return false;
-        for (int step = 0; step < steps; step++) {
-            int card = peek ? step / 2 : step;
-            int index = stack && !"push".equals(operation) ? size - card - 1 : card;
-            String expected = peek && step % 2 == 1 ? (stack ? "pop" : "dequeue") : operation;
-            var actual = actions.get(step);
-            if (!expected.equals(actual.action()) || actual.index() != index) return false;
-        }
-        return true;
+        return verifies(lessonId, size, actions, false);
+    }
+
+    public static boolean verifies(String lessonId, int size, List<GameplayActionRequest> actions, boolean peekOnce) {
+        return validatePrefix(lessonId, size, actions, peekOnce)
+                && actions.size() == steps(size, lessonId.endsWith("-peek"), peekOnce);
+    }
+
+    private static int steps(int size, boolean peek, boolean peekOnce) {
+        return peek ? (peekOnce ? 1 : size * 2 - 1) : size;
     }
 }

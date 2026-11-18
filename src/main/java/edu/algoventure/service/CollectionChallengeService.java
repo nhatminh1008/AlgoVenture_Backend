@@ -1,6 +1,7 @@
 package edu.algoventure.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.dto.request.CompleteLessonRequest;
@@ -18,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.IntStream;
 
@@ -36,37 +38,47 @@ public class CollectionChallengeService {
     private final GameChallengeRepository challenges;
 
     @Transactional
-    public CollectionChallengeResponse issue(Authentication auth, String lessonId, String assignmentId) {
+    public CollectionChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, String requestedDifficulty) {
         if (!CollectionTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.byEmail(auth.getName()).id();
         var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
-        var config = assignment != null && CollectionTrace.supportsAssignmentConfig(lessonId)
-                ? assignment.getLessonConfigs().get(lessonId) : null;
-        GameDifficulty difficulty = config == null ? GameDifficulty.HARD
-                : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
+        var config = assignment == null ? null : assignment.getLessonConfigs().get(lessonId);
+        GameDifficulty difficulty;
+        if (assignment != null) difficulty = assignedDifficulty(lessonId, config);
+        else if (CollectionTrace.singleOperation(lessonId)) difficulty = GameDifficulty.EASY;
+        else {
+            var minimum = GameDifficulty.valueOf(algorithm.getDifficulty().name());
+            var requested = requestedDifficulty == null ? minimum : GameDifficulty.fromValue(requestedDifficulty);
+            difficulty = requested.compareTo(minimum) < 0 ? minimum : requested;
+        }
         int timeLimit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue()
                 : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
-        List<Integer> input = config != null && config.get("input") instanceof List<?> values
+        List<Integer> input = config != null && CollectionTrace.supportsCustomInput(lessonId) && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(difficulty);
         String id = portal.id();
-        challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(input), timeLimit));
+        Object snapshot = CollectionMixedTrace.supports(lessonId)
+                ? Map.of("input", input, "difficulty", difficulty.value())
+                : Map.of("input", input, "collectionRulesVersion", 1);
+        challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit));
         return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit);
     }
 
+    static GameDifficulty assignedDifficulty(String lessonId, Map<String, Object> config) {
+        if (CollectionTrace.singleOperation(lessonId)) return GameDifficulty.EASY;
+        return config == null ? GameDifficulty.HARD
+                : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
+    }
+
     static List<Integer> createInput(GameDifficulty difficulty) {
-        int size = switch (difficulty) {
-            case EASY -> 4;
-            case MEDIUM -> 6;
-            case HARD -> 8;
-        };
+        int size = CollectionMixedTrace.inputSize(difficulty);
         var pool = new ArrayList<>(IntStream.rangeClosed(1, 19).boxed().toList());
         Collections.shuffle(pool, RANDOM);
         return List.copyOf(pool.subList(0, size));
     }
 
-    public void verify(String userId, CompleteLessonRequest request, Instant submittedAt) {
+    public GameDifficulty verify(String userId, CompleteLessonRequest request, Instant submittedAt) {
         var challenge = challenges.findById(request.getClientAttemptId().toString())
                 .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
                         && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
@@ -74,9 +86,22 @@ public class CollectionChallengeService {
         if (!challenge.acceptsSubmissionAt(submittedAt))
             throw ApplicationException.validationFailed("Lượt Stack/Queue đã hết hạn hoặc thiếu thời hạn đã cấp. Hãy bắt đầu lượt mới.");
         var actions = request.getActions();
-        int size = portal.decode(challenge.getInputJson(), Integer[].class).length;
-        if (actions == null || !CollectionTrace.verifies(challenge.getLessonId(), size, actions)) {
+        var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());
+        var snapshot = portal.decode(challenge.getInputJson(), JsonNode.class);
+        boolean complete;
+        if (CollectionMixedTrace.supports(challenge.getLessonId())) {
+            var values = new ArrayList<Integer>();
+            snapshot.path("input").forEach(value -> values.add(value.intValue()));
+            complete = CollectionMixedTrace.validInput(values, difficulty)
+                    && CollectionMixedTrace.solution(challenge.getLessonId(), difficulty, values).equals(actions);
+        } else {
+            boolean peekOnce = snapshot.path("collectionRulesVersion").asInt() == 1;
+            int size = snapshot.isArray() ? snapshot.size() : snapshot.path("input").size();
+            complete = CollectionTrace.verifies(challenge.getLessonId(), size, actions, peekOnce);
+        }
+        if (!complete) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài Stack/Queue.");
         }
+        return difficulty;
     }
 }

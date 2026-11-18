@@ -1,11 +1,13 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.service.GameDatabaseClock;
 import edu.algoventure.domain.game.SortOrder;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
 import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.domain.game.SortTrace;
@@ -79,6 +81,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final LearningInteractionRepository learningInteractions;
   private final SearchChallengeService searchChallenges;
   private final CollectionChallengeService collectionChallenges;
+  private final GameDatabaseClock gameClock;
   private final GraphChallengeService graphChallenges;
   private final SortChallengeService sortChallenges;
   private final InsertionAttemptScores insertionScores;
@@ -91,7 +94,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
 
   @Override
   public LessonAttemptScore complete(String userId, CompleteLessonRequest request) {
-    Instant submittedAt = Instant.now();
+    Instant submittedAt = gameClock.now();
     String lessonId = request.getLessonId();
     String assignmentId = request.getAssignmentId();
     String attemptId = request.getClientAttemptId().toString();
@@ -107,7 +110,9 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     if (searchChallenges.supports(lessonId)) searchChallenges.verify(userId, request);
-    if (CollectionTrace.supports(lessonId)) collectionChallenges.verify(userId, request, submittedAt);
+    boolean unlocksCollection = !CollectionTrace.supports(lessonId)
+        || collectionChallenges.verify(userId, request, submittedAt) == GameDifficulty.HARD
+        || !CollectionMixedTrace.supports(lessonId);
     if (GraphTrace.supports(lessonId)) graphChallenges.verify(userId, request);
     LessonAttemptScore score = null;
     if (SortTrace.supports(lessonId)) {
@@ -125,7 +130,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
       verifyMatrixCompletion(userId, attemptId, lessonId, stage, assignmentId);
     }
     Instant completedAt = assignment == null
-        ? completeMapLesson(userId, lessonId, attemptId, stage)
+        ? completeMapLesson(userId, lessonId, attemptId, stage, unlocksCollection)
         : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
     if (!"insertion".equals(lessonId)) score = officialScores.calculate(userId, request).orElse(null);
     var receipt = AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
@@ -168,15 +173,15 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     return true;
   }
 
-  private Instant completeMapLesson(String userId, String lessonId, String attemptId, int stage) {
+  private Instant completeMapLesson(String userId, String lessonId, String attemptId, int stage, boolean unlocksCollection) {
     if (CatalogService.currentLessons(lessonId).size() > 1) {
       throw ApplicationException.validationFailed("Hãy hoàn thành đủ ba thao tác của bài học này.");
     }
     var lesson = publishedLesson(lessonId);
     boolean linked = lessonId.startsWith("linked-");
     if (!linked && stage != 1) throw ApplicationException.validationFailed("Chặng học không hợp lệ.");
-    boolean unlocksNext = !"bubble".equals(lessonId)
-        || verifyBubbleCompletion(userId, attemptId, null, false) != GameDifficulty.MEDIUM;
+    boolean unlocksNext = unlocksCollection && (!"bubble".equals(lessonId)
+        || verifyBubbleCompletion(userId, attemptId, null, false) != GameDifficulty.MEDIUM);
 
     var completion = loadCompletion(userId);
     requirePrerequisites(lesson, completion);

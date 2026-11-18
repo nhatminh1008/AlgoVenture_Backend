@@ -86,6 +86,16 @@ class SortOrderIntegrationTest {
         assertEquals(Set.of("ascending", "descending"), orders);
     }
 
+    @Test void adaptiveWarmupIssuesAscendingWithoutChangingTheRegularLessonPolicy() {
+        policy("bubble", "descending");
+        var warmup = game.issueBubbleChallenge(admin(), null, "easy", true);
+        assertEquals("ascending", warmup.getSortOrder());
+        assertEquals(5, new HashSet<>(warmup.getInput()).size());
+        var stored = challenges.findById(warmup.getClientAttemptId()).orElseThrow();
+        assertEquals("ascending", SortOrder.issued(portal.decode(stored.getInputJson(), JsonNode.class)));
+        assertEquals("descending", game.issueBubbleChallenge(admin(), null, "easy").getSortOrder());
+    }
+
     @Test void teacherOverrideIsDeliveredAndUsedByEverySortGame() {
         var lessons=List.of("bubble","selection","insertion","merge","quick");
         for (String lesson:lessons) policy(lesson,"descending");

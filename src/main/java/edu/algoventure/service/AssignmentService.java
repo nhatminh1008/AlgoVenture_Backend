@@ -12,7 +12,7 @@ import java.util.Set;
 
 public interface AssignmentService {
   static boolean supportsCustomGameplay(String lessonId) {
-    return "bubble".equals(lessonId) || SortTrace.supports(lessonId) || CollectionTrace.supportsAssignmentConfig(lessonId);
+    return "bubble".equals(lessonId) || SortTrace.supports(lessonId) || CollectionTrace.supports(lessonId);
   }
 
   AssignmentResponse save(String owner, String assignmentId, SaveAssignmentRequest request);

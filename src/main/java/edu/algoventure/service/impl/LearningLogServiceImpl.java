@@ -1,5 +1,6 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.service.GameDatabaseClock;
 import edu.algoventure.domain.game.SortOrder;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -61,6 +62,7 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final GameplayObservationEvaluator gameplayEvaluator;
     private final LearningAttemptRepository attempts;
     private final LearningInteractionRepository interactions;
+    private final GameDatabaseClock gameClock;
 
     public String owner(Authentication auth) {
         return users.byEmail(auth.getName()).id();
@@ -187,9 +189,10 @@ public class LearningLogServiceImpl implements LearningLogService {
             evaluations.add(evaluation);
         }
         var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, "bubble", metadata, v.getStartedAt())));
+        Instant receivedAt = addsEvents ? gameClock.now() : null;
         for (int i = old.size(); i < v.getEvents().size(); i++) {
             var e = v.getEvents().get(i);
-            interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), Instant.now()));
+            interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), receivedAt));
         }
         if (addsEvents) attempt.acknowledge(status, v.getEvents().size());
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus());
@@ -289,9 +292,10 @@ public class LearningLogServiceImpl implements LearningLogService {
             evaluations.add(s.encode(evaluator.evaluate(event)));
         }
         var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
+        Instant receivedAt = addsEvents ? gameClock.now() : null;
         for (int i = old.size(); i < encoded.size(); i++) {
             var event = upload.getEvents().get(i);
-            interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), Instant.now()));
+            interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), receivedAt));
         }
         if (addsEvents) attempt.acknowledge(status, encoded.size());
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus());
@@ -361,7 +365,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                 observations.add(observation(row, KC));
             }
         }
-        return new LearningObservationsResponse(1, id, metadata, "checkpoint_not_configured", null, new KnowledgeComponentResponse(KC, "Thực hiện phép đổi chỗ kế tiếp hợp lệ trong Bubble Sort"), new ObservationSupportResponse(true, true, true, false), decisions, correct, decisions - observations.size(), observations, List.of("Only first responses per swap opportunity are model observations; retries stay in raw logs.", "Automatic keeps, pass changes and completion are not learner answers.", "This task does not measure an explicit keep/no-swap decision or unassisted mastery.", "Semantic KC IDs require a verified mapping/training pipeline before simpleKT inference."));
+        return new LearningObservationsResponse(1, id, metadata, "not_requested", null, new KnowledgeComponentResponse(KC, "Thực hiện phép đổi chỗ kế tiếp hợp lệ trong Bubble Sort"), new ObservationSupportResponse(true, true, true, false), decisions, correct, decisions - observations.size(), observations, List.of("Only first responses per swap opportunity are model observations; retries stay in raw logs.", "Automatic keeps, pass changes and completion are not learner answers.", "This task does not measure an explicit keep/no-swap decision or unassisted mastery.", "This raw-observation endpoint does not invoke a model. Use /api/game/me/knowledge-state for current evidence and reference-exercise predictions."));
     }
 
     private LearningObservationResponse observation(LearningEventResponse row, String kc) {

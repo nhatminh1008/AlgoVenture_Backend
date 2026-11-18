@@ -1,0 +1,98 @@
+package edu.algoventure.service;
+
+import edu.algoventure.dto.response.BubbleNextActionResponse;
+import edu.algoventure.dto.response.ChallengeSetFeedback;
+import edu.algoventure.dto.response.LearnerAssignmentResponse;
+import edu.algoventure.enums.GameDifficulty;
+import edu.algoventure.exception.ResourceNotFoundException;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class ChallengeSetFeedbackService {
+    private final LearnerService learner;
+    private final AdaptiveService adaptive;
+    private final JdbcTemplate jdbc;
+
+    private record Attempt(String id, String lessonId, String difficulty, boolean timedOut, int correct, int incorrect) {}
+
+    public ChallengeSetFeedback feedback(Authentication auth, String assignmentId) {
+        var assignment = challenge(auth, assignmentId);
+        var attempts = latestAttempts(learner.user(auth), assignmentId);
+        var lessonIds = assignment.getLessonIds();
+        var feedback = lessonIds.stream().map(id -> {
+            var rows = attempts.stream().filter(attempt -> id.equals(attempt.lessonId())).toList();
+            if (rows.isEmpty()) return null;
+            return new ChallengeSetFeedback.Lesson(id, assignedDifficulty(assignment, id, rows.getFirst().difficulty()),
+                    rows.stream().mapToInt(Attempt::correct).sum(), rows.stream().mapToInt(Attempt::incorrect).sum(),
+                    (int) rows.stream().filter(Attempt::timedOut).count());
+        }).filter(Objects::nonNull).toList();
+        var completed = lessonIds.stream().filter(assignment.getCompletedLessonIds()::contains).toList();
+        return new ChallengeSetFeedback(completed.size(), lessonIds.size(), completed, feedback);
+    }
+
+    public BubbleNextActionResponse.Replay bubbleReplay(Authentication auth, String assignmentId) {
+        var assignment = challenge(auth, assignmentId);
+        if (!assignment.getLessonIds().contains("bubble")) return null;
+        String userId = learner.user(auth);
+        var attempt = latestAttempts(userId, assignmentId).stream()
+                .filter(row -> "bubble".equals(row.lessonId())).findFirst().orElse(null);
+        if (attempt == null || attempt.incorrect() == 0) return null;
+        String difficulty = assignedDifficulty(assignment, "bubble", attempt.difficulty());
+        var maximum = switch (difficulty == null ? "" : difficulty) {
+            case "medium" -> GameDifficulty.MEDIUM;
+            case "hard" -> GameDifficulty.HARD;
+            default -> GameDifficulty.EASY;
+        };
+        // Use a personal replay. It keeps the classroom attempt as provenance without an assignment for the new log.
+        return adaptive.recommendBubbleReplay(userId, UUID.fromString(attempt.id()), maximum);
+    }
+
+    private LearnerAssignmentResponse challenge(Authentication auth, String assignmentId) {
+        var assignment = learner.assignment(auth, assignmentId);
+        if (!"challenge".equals(assignment.getKind())) throw new ResourceNotFoundException();
+        return assignment;
+    }
+
+    private static String assignedDifficulty(LearnerAssignmentResponse assignment, String lesson, String fallback) {
+        var configs = assignment.getLessonConfigs();
+        var config = configs == null ? Map.<String, Object>of() : configs.getOrDefault(lesson, Map.of());
+        return Objects.toString(config.get("difficulty"), fallback);
+    }
+
+    private List<Attempt> latestAttempts(String userId, String assignmentId) {
+        return jdbc.query("""
+                with latest as (
+                    select distinct on (a.lesson_id, coalesce(m.stage, 1))
+                           a.user_id, a.client_attempt_id, a.lesson_id, a.status, m.difficulty
+                      from learning_attempts a
+                      cross join lateral jsonb_to_record(a.metadata::jsonb)
+                          as m(source text, "assignmentId" text, activity text, stage int, difficulty text)
+                     where a.user_id = ? and m."assignmentId" = ? and m.source = 'classroom'
+                       and (m.activity is null or m.activity = 'minigame') and a.status in ('completed', 'timed_out')
+                     order by a.lesson_id, coalesce(m.stage, 1), a.received_at desc, a.client_attempt_id desc
+                )
+                select a.client_attempt_id, a.lesson_id, a.status, a.difficulty, graded.correct, graded.incorrect
+                  from latest a
+                  cross join lateral (
+                      select count(*) filter (where e.correct) as correct,
+                             count(*) filter (where not e.correct) as incorrect
+                        from learning_interactions i
+                        cross join lateral jsonb_to_record(i.evaluation::jsonb)
+                           as e(correct boolean, "firstResponse" boolean, "serverVerified" boolean)
+                       where i.user_id = a.user_id and i.client_attempt_id = a.client_attempt_id
+                         and i.kind in ('move', 'action') and e."firstResponse"
+                         and (e."serverVerified" or (a.lesson_id = 'bubble' and e."serverVerified" is null))
+                  ) graded
+                """, (row, n) -> new Attempt(row.getString("client_attempt_id"), row.getString("lesson_id"),
+                row.getString("difficulty"), "timed_out".equals(row.getString("status")),
+                row.getInt("correct"), row.getInt("incorrect")), userId, assignmentId);
+    }
+}

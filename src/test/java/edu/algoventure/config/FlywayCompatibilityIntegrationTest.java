@@ -76,14 +76,18 @@ class FlywayCompatibilityIntegrationTest {
           + " VALUES ('legacy-role','legacy-actor','user.role_change','legacy-target','role','2025-01-01T00:00:00Z'),"
           + " ('legacy-log','legacy-actor','user.create','legacy-target',NULL,'2025-01-01T00:01:00Z')");
       var originalAudit = tableRows(schema, List.of("audit_events")).get("audit_events");
+      db.update("INSERT INTO " + schema + ".algorithms(id,topic_id,name,difficulty,status,config)"
+          + " VALUES ('stack-push','stack','Push','Hard','Published','{}')");
 
       var assignmentMigration = historyRow(schema, "34");
       var upgrade = latestFlyway(schema);
-      assertEquals(8, upgrade.migrate().migrationsExecuted);
+      assertEquals(9, upgrade.migrate().migrationsExecuted);
       upgrade.validate();
       assertEquals(assignmentMigration, historyRow(schema, "34"));
       assertEquals("V39__add_lesson_scoring_versions.sql", historyRow(schema, "39").get("script"));
       assertEquals("V40__add_lesson_attempt_scores.sql", historyRow(schema, "40").get("script"));
+      assertEquals("Easy", db.queryForObject("SELECT difficulty FROM " + schema
+          + ".algorithms WHERE id='stack-push'", String.class));
 
       assertEquals(ROLE_CHANGE_AUDIT, historyRow(schema, "35").get("script"));
       assertEquals("V36__bubble_next_actions.sql", historyRow(schema, "36").get("script"));

@@ -72,10 +72,11 @@ class LearnerIntegrationTest {
     String classId = classroom.path("id").asText();
     var assignment = postJson("/api/instructor/assignments", teacher, Map.of(
         "classId", classId, "title", "Preview sort", "description", "", "status", "Draft",
-        "lessonIds", List.of("bubble", "selection", "merge", "stack-push"), "due", "2099-12-01",
+        "lessonIds", List.of("bubble", "selection", "merge", "stack-push", "queue-mixed"), "due", "2099-12-01",
         "lessonConfigs", Map.of(
             "bubble", Map.of("input", List.of(8, 3, -1, 3, 2), "difficulty", "easy", "timeLimitSeconds", 90),
-            "stack-push", Map.of("input", List.of(4, 2), "difficulty", "medium", "timeLimitSeconds", 60))));
+            "stack-push", Map.of("input", List.of(4, 2), "difficulty", "medium", "timeLimitSeconds", 60),
+            "queue-mixed", Map.of("difficulty", "medium", "timeLimitSeconds", 90))));
     var question = Map.of("id", "q1", "prompt", "Pick A", "options",
         List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
         "correctOptionId", "a", "explanation", "A is correct", "points", 3);
@@ -96,8 +97,11 @@ class LearnerIntegrationTest {
     var preview = getJson(path, teacherToken);
     assertEquals("2099-12-01T17:00:00Z", preview.at("/assignment/dueAt").asText());
     assertEquals(json.valueToTree(List.of(4, 2)), preview.at("/assignment/lessonConfigs/stack-push/input"));
-    assertEquals("medium", preview.at("/assignment/lessonConfigs/stack-push/difficulty").asText());
+    assertEquals("easy", preview.at("/assignment/lessonConfigs/stack-push/difficulty").asText());
     assertEquals(60, preview.at("/assignment/lessonConfigs/stack-push/timeLimitSeconds").asInt());
+    assertEquals("medium", preview.at("/assignment/lessonConfigs/queue-mixed/difficulty").asText());
+    assertEquals(6, preview.at("/assignment/lessonConfigs/queue-mixed/input").size());
+    assertEquals(90, preview.at("/assignment/lessonConfigs/queue-mixed/timeLimitSeconds").asInt());
     assertEquals(json.valueToTree(List.of(8, 3, -1, 3, 2)), preview.at("/assignment/lessonConfigs/bubble/input"));
     assertEquals(90, preview.at("/assignment/lessonConfigs/bubble/timeLimitSeconds").asInt());
     assertEquals("easy", preview.at("/assignment/lessonConfigs/bubble/difficulty").asText());

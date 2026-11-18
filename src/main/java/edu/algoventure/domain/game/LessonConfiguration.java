@@ -17,7 +17,7 @@ public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, b
     private static final List<Integer> DEFAULT_STARS = List.of(100, 200, 300);
     private static final Set<String> DIFFICULTY_PRESETS = Set.of(
             "bubble", "selection", "insertion", "merge", "quick", "linear", "binary",
-            "stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek",
+            "stack-mixed", "queue-mixed",
             "graph-basics", "bfs", "dfs", "dijkstra");
     private static final Set<String> POINTS = Set.of(
             "selection", "insertion", "merge", "quick", "linear", "binary",

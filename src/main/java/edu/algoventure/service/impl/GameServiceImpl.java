@@ -126,10 +126,14 @@ public class GameServiceImpl implements GameService {
     }
 
 
-    public BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String requestedDifficulty) {
+    public BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String requestedDifficulty,
+                                                         boolean adaptiveWarmup) {
         String uid = user(auth);
+        if (adaptiveWarmup && (assignmentId != null || requestedDifficulty == null))
+            throw ApplicationException.validationFailed("Minigame khởi động AI cần độ khó và chỉ dùng cho lượt chơi cá nhân.");
         var algorithm = algorithms.findByIdAndStatus("bubble", AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
+        var configuration = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class));
         var pool = new ArrayList<>(IntStream.rangeClosed(1, 19).boxed().toList());
         Collections.shuffle(pool, challengeRandom);
         GameDifficulty difficulty = GameDifficulty.HARD;
@@ -139,7 +143,7 @@ public class GameServiceImpl implements GameService {
             difficulty = GameDifficulty.fromValue(requestedDifficulty);
         }
         List<Integer> input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
-        int timeLimitSeconds = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
+        int timeLimitSeconds = configuration.timeLimit();
         Map<?, ?> custom = null;
         if (assignmentId != null) {
             var assignment = s.learnerAssignment(uid, assignmentId, "bubble");
@@ -154,7 +158,7 @@ public class GameServiceImpl implements GameService {
                     input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
             }
         }
-        String sortOrder = SortOrder.resolve(LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class)).sortOrder(), custom);
+        String sortOrder = adaptiveWarmup ? "ascending" : SortOrder.resolve(configuration.sortOrder(), custom);
         int inversions = 0;
         for (int i = 0; i < input.size(); i++)
             for (int j = i + 1; j < input.size(); j++)

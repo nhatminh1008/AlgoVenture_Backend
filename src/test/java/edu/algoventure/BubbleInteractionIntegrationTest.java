@@ -242,10 +242,10 @@ class BubbleInteractionIntegrationTest {
         .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(95));
   }
 
-  @Test void easyUnlocksSelectionAndSavesTheDifficultyClosestToSeventyPercent() throws Exception {
+  @Test void easyUnlocksSelectionAndKeepsSimpleKtReplaySeparateFromDifficultyProgression() throws Exception {
     String token = register("bubble.adaptive-unlock");
-    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='adaptive'");
-    var issued = json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("difficulty", "easy")
+    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id IN ('practice','adaptive')");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("difficulty", "easy").param("adaptiveWarmup", "true")
         .header("Authorization", token)).andExpect(status().isCreated())
         .andExpect(jsonPath("$.difficulty").value("easy")).andExpect(jsonPath("$.input.length()").value(5))
         .andReturn().getResponse().getContentAsString());
@@ -263,18 +263,18 @@ class BubbleInteractionIntegrationTest {
         .andExpect(jsonPath("$.bubbleDifficulties.length()").value(1))
         .andExpect(jsonPath("$.bubbleDifficulties[0]").value("easy"));
 
-    org.mockito.Mockito.doReturn(new edu.algoventure.integration.AdaptiveGateway.BubblePassProbabilities(
-        "completion-test", Map.of("medium", .86, "hard", .72)))
-        .when(adaptiveGateway).bubblePassProbabilities(org.mockito.ArgumentMatchers.anyList(),
-            org.mockito.ArgumentMatchers.eq(List.of("medium", "hard")));
+    org.mockito.Mockito.doReturn(new AdaptiveGateway.Result("ready", "bubble-8-v2", .72,
+        "calibrated-fixture", "target-correctness-v1:0.70", "experimental_target_correctness",
+        1, 0, "first_swap_opportunity", "bubble-board-v1", "bubble", "fixture", false, "simplekt"))
+        .when(adaptiveGateway).recommend(org.mockito.ArgumentMatchers.any(AdaptiveGateway.Request.class));
     var nextPath = "/api/game/me/bubble-next-actions/" + attemptId;
     for (int retry = 0; retry < 2; retry++) {
       mvc.perform(post(nextPath).header("Authorization", token)).andExpect(status().isOk())
-          .andExpect(jsonPath("$.targetDifficulty").value("hard")).andExpect(jsonPath("$.source").value("ai"))
-          .andExpect(jsonPath("$.predictedCompletion").value(.72)).andExpect(jsonPath("$.elapsedSeconds").value(12));
+          .andExpect(jsonPath("$.targetDifficulty").value("medium")).andExpect(jsonPath("$.source").value("rules"))
+          .andExpect(jsonPath("$.replay.exerciseId").value("bubble-8-v2"))
+          .andExpect(jsonPath("$.replay.predictedCorrectness").value(.72)).andExpect(jsonPath("$.elapsedSeconds").value(12));
     }
-    org.mockito.Mockito.verify(adaptiveGateway).bubblePassProbabilities(org.mockito.ArgumentMatchers.anyList(),
-        org.mockito.ArgumentMatchers.eq(List.of("medium", "hard")));
+    org.mockito.Mockito.verify(adaptiveGateway).recommend(org.mockito.ArgumentMatchers.any(AdaptiveGateway.Request.class));
     mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
         .andExpect(jsonPath("$.bubbleNextAction.attemptId").value(attemptId.toString()))
         .andExpect(jsonPath("$.selectionStarted").value(false));
@@ -500,7 +500,7 @@ class BubbleInteractionIntegrationTest {
     assertFalse(observations.path("observations").get(0).path("receivedAt").asText().isBlank());
     assertEquals(0,observations.path("observations").get(0).path("response").asInt());
     assertEquals(1,observations.path("observations").get(1).path("response").asInt());
-    assertEquals("checkpoint_not_configured",observations.path("modelStatus").asText());
+    assertEquals("not_requested",observations.path("modelStatus").asText());
     assertTrue(observations.path("mastery").isNull());
     assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL",Integer.class));
   }

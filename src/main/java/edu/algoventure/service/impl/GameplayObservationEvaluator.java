@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.domain.game.MatrixTrace;
@@ -16,6 +17,7 @@ import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.dto.request.GameplayEventRequest;
+import edu.algoventure.enums.GameDifficulty;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -130,13 +132,17 @@ public class GameplayObservationEvaluator {
             }
             if (unavailable != null) return unavailable(result, unavailable);
             if (paused) return unavailable(result, "action_while_paused");
+            if ((CollectionMixedTrace.supports(lesson)
+                    || CollectionTrace.singleOperation(lesson) && input.path("collectionRulesVersion").asInt() == 1)
+                    && completionVerified())
+                return unavailable(result, "collection_already_completed");
             Integer index = integer(event.getIndex(), event.getDetails(), "index");
             Integer target = Set.of("selection", "insertion").contains(lesson) ? null
                     : integer(event.getTarget(), event.getDetails(), "target");
             if (!MatrixTrace.supports(lesson)
                     && ("undone".equals(event.getClientOutcome()) || "undo".equals(event.getAction()))) {
                 int removed = -1;
-                for (int i = accepted.size() - 1; i >= 0; i--) {
+                for (int i = CollectionMixedTrace.supports(lesson) ? -1 : accepted.size() - 1; i >= 0; i--) {
                     var previous = accepted.get(i);
                     if (!"round".equals(previous.action()) && ("undo".equals(event.getAction())
                             || Objects.equals(previous.action(), event.getAction()) && Objects.equals(previous.index(), index))) {
@@ -290,8 +296,26 @@ public class GameplayObservationEvaluator {
         var context = json.createObjectNode();
         context.put("lessonId", lesson);
         context.put("stage", stage);
-        context.set("inputSnapshot", input);
-        context.set("acceptedActions", json.valueToTree(prefix));
+        if (CollectionMixedTrace.supports(lesson)) {
+            // Group equivalent decisions across shuffled decks. Parity becomes visible after Peek.
+            int step = prefix.size();
+            String difficulty = input.path("difficulty").asText();
+            context.put("collectionRulesVersion", 1);
+            context.put("difficulty", difficulty);
+            context.put("step", step);
+            int phase = step % CollectionMixedTrace.HARD_ROUND_STEPS;
+            if ("hard".equals(difficulty) && (phase == 1 || phase == 2)) {
+                int inspected = prefix.get(step - phase).index();
+                context.put("inspectedEven", CollectionMixedTrace.isEven(input.path("input").get(inspected).asInt()));
+            }
+        } else if (CollectionTrace.singleOperation(lesson) && input.path("collectionRulesVersion").asInt() == 1) {
+            context.put("collectionRulesVersion", 1);
+            context.put("inputSize", input.path("input").size());
+            context.put("step", prefix.size());
+        } else {
+            context.set("inputSnapshot", input);
+            context.set("acceptedActions", json.valueToTree(prefix));
+        }
         try {
             String canonical = json.writeValueAsString(canonical(context));
             return ENCODING + ":" + HexFormat.of().formatHex(
@@ -350,6 +374,14 @@ public class GameplayObservationEvaluator {
         } else if (CollectionTrace.supports(lesson)) {
             List<Integer> values = integers(value.isArray() ? value : value.path("input"), 1, 64);
             if (values == null) return null;
+            if (CollectionMixedTrace.supports(lesson)) {
+                if (stage != 1 || !value.path("difficulty").isTextual()) return null;
+                var difficulty = GameDifficulty.fromValue(value.path("difficulty").asText());
+                if (!CollectionMixedTrace.validInput(values, difficulty)) return null;
+                normalized.put("difficulty", difficulty.value());
+            }
+            if (CollectionTrace.singleOperation(lesson) && value.path("collectionRulesVersion").asInt() == 1)
+                normalized.put("collectionRulesVersion", 1);
             normalized.set("input", json.valueToTree(values));
         } else if (GraphTrace.supports(lesson)) {
             var board = json.convertValue(value, GraphTrace.Board.class);
@@ -485,8 +517,13 @@ public class GameplayObservationEvaluator {
                 return SearchTrace.validateLinearPrefix(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
             if ("binary".equals(lesson))
                 return SearchTrace.validateBinaryPrefix(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
-            if (CollectionTrace.supports(lesson))
-                return CollectionTrace.validatePrefix(lesson, input.path("input").size(), actions);
+            if (CollectionMixedTrace.supports(lesson)) {
+                var solution = collectionSolution(lesson, input);
+                return actions.size() <= solution.size() && solution.subList(0, actions.size()).equals(actions);
+            }
+            if (CollectionTrace.singleOperation(lesson))
+                return CollectionTrace.validatePrefix(lesson, input.path("input").size(), actions,
+                        input.path("collectionRulesVersion").asInt() == 1);
             if (GraphTrace.supports(lesson))
                 return GraphTrace.validatePrefix(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
             if ("linked-reversal".equals(lesson))
@@ -513,8 +550,10 @@ public class GameplayObservationEvaluator {
                 return SearchTrace.verifiesLinear(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
             if ("binary".equals(lesson))
                 return SearchTrace.verifiesBinary(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
-            if (CollectionTrace.supports(lesson))
-                return CollectionTrace.verifies(lesson, input.path("input").size(), actions);
+            if (CollectionMixedTrace.supports(lesson)) return collectionSolution(lesson, input).equals(actions);
+            if (CollectionTrace.singleOperation(lesson))
+                return CollectionTrace.verifies(lesson, input.path("input").size(), actions,
+                        input.path("collectionRulesVersion").asInt() == 1);
             if (GraphTrace.supports(lesson))
                 return GraphTrace.verifies(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
             if ("linked-reversal".equals(lesson)) return LinkedStructureTrace.verifiesReversalTelemetry(stage, actions);
@@ -529,6 +568,11 @@ public class GameplayObservationEvaluator {
         } catch (RuntimeException ex) {
             return false;
         }
+    }
+
+    private List<GameplayActionRequest> collectionSolution(String lesson, JsonNode input) {
+        return CollectionMixedTrace.solution(lesson, GameDifficulty.fromValue(input.path("difficulty").asText()),
+                integers(input.path("input"), 4, 8));
     }
 
     private boolean linkedPrefix(JsonNode input, List<GameplayActionRequest> actions, boolean requireComplete) {
