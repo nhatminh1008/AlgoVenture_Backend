@@ -136,6 +136,22 @@ public class AdminServiceImpl implements AdminService {
         auditService.logAccountChange(actor(a), "user.unlock", id, List.of("status"));
     }
 
+    public void deactivateUser(Authentication a, String id) {
+        long activeAdminCount = users.lockAndCountActiveAdmins();
+        var user = users.byIdForUpdate(id);
+        String auditActor = actor(a);
+        if (auditActor.equals(id)) {
+            throw ApplicationException.validationFailed("Bạn không thể tự vô hiệu hóa tài khoản của mình.");
+        }
+        if (UserStatus.DEACTIVATED.value().equals(user.status())) return;
+        if (UserStatus.ACTIVE.value().equals(user.status()) && UserRole.ADMIN.value().equals(user.role())
+                && activeAdminCount <= 1) {
+            throw ApplicationException.validationFailed("Phải giữ ít nhất một Admin đang hoạt động.");
+        }
+        users.updateStatus(id, UserStatus.DEACTIVATED);
+        auditService.logAccountChange(auditActor, "user.deactivate", id, List.of("status"));
+    }
+
     @Transactional(noRollbackFor = RoleChangeRejected.class)
     public AccountResponse changeUserRole(Authentication a, String id, UserRole role) {
         var actor = users.byEmail(a.getName());
