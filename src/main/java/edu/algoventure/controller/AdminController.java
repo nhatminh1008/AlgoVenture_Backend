@@ -73,6 +73,12 @@ public class AdminController {
         return ResponseEntity.noContent().build();
     }
 
+    @PutMapping("/users/{userId}/deactivate")
+    public ResponseEntity<Void> deactivateUser(Authentication authentication, @PathVariable String userId) {
+        adminService.deactivateUser(authentication, userId);
+        return ResponseEntity.noContent().build();
+    }
+
     // Đổi vai trò của tài khoản.
     @PutMapping("/users/{userId}/role")
     public AccountResponse changeUserRole(Authentication authentication, @PathVariable String userId,
