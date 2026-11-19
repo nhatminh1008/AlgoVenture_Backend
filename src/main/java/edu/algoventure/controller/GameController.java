@@ -13,6 +13,7 @@ import edu.algoventure.dto.response.CollectionChallengeResponse;
 
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.UpdateGameProfileRequest;
+import edu.algoventure.enums.GameDifficulty;
 
 import edu.algoventure.service.GameService;
 import edu.algoventure.service.GameFeatures;
@@ -33,6 +34,7 @@ import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
 import edu.algoventure.service.MatrixChallengeService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -134,9 +136,10 @@ public class GameController {
     // Cấp đề thử thách tìm kiếm cho người chơi.
     @PostMapping("/me/search-challenges")
     public ResponseEntity<SearchChallengeResponse> issueSearchChallenge(Authentication authentication,
-                                                                        @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
+            @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
+            @RequestParam(defaultValue = "hard") @Pattern(regexp = "easy|medium|hard") String difficulty) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(searchChallenges.issue(authentication, lessonId, assignmentId));
+                .body(searchChallenges.issue(authentication, lessonId, assignmentId, GameDifficulty.fromValue(difficulty)));
     }
 
     // Cấp đề thử thách về cấu trúc dữ liệu tuyến tính.
@@ -152,17 +155,19 @@ public class GameController {
     @PostMapping("/me/graph-challenges")
     public ResponseEntity<GraphChallengeService.IssuedGraphChallenge> issueGraphChallenge(Authentication authentication,
                                                                                           @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
-                                                                                          @RequestParam String client, @RequestParam int level) {
+                                                                                          @RequestParam String client, @RequestParam int level,
+                                                                                          @RequestParam(defaultValue = "false") boolean randomInput) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level));
+                .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput));
     }
 
     // Cấp đề thử thách sắp xếp cho người chơi.
     @PostMapping("/me/sort-challenges")
     public ResponseEntity<SortChallengeService.IssuedSortChallenge> issueSortChallenge(Authentication authentication,
-                                                                                       @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
+            @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
+            @RequestParam(defaultValue = "hard") @Pattern(regexp = "easy|medium|hard") String difficulty) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(sortChallenges.issue(authentication, lessonId, assignmentId));
+                .body(sortChallenges.issue(authentication, lessonId, assignmentId, GameDifficulty.fromValue(difficulty)));
     }
 
     // Cấp đề thử thách tuyến đường trên danh sách liên kết.
@@ -177,9 +182,10 @@ public class GameController {
     // Cấp đề thử thách duyệt cây cho người chơi.
     @PostMapping("/me/tree-traversal-challenges")
     public ResponseEntity<TreeTraversalChallengeService.IssuedTreeTraversal> issueTreeTraversal(Authentication authentication,
-                                                                                                @RequestParam String lessonId, @RequestParam String client, @RequestParam(required = false) String assignmentId) {
+            @RequestParam String lessonId, @RequestParam String client, @RequestParam(required = false) String assignmentId,
+            @RequestParam(defaultValue = "false") boolean includeNodes) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId));
+                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes));
     }
 
     // Cấp đề thử thách thao tác trên cây.

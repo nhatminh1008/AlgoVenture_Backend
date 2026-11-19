@@ -13,10 +13,34 @@ public final class LinkedStructureTrace {
     private static final List<Integer> ORIGINAL = List.of(8, 1, 3, 6);
     private static final List<Integer> ADDITIONS = List.of(2, 5, 9);
     private static final List<Integer> REVERSAL = List.of(8, 3, 6, 1, 5);
+    private static final List<List<Integer>> CONSTRUCTION = List.of(
+            List.of(8, 3, 6, 1), List.of(5, 9, 2, 7, 4), List.of(5, 9, 2, 7, 4, 8));
     private static final int NULL = 0;
     private static final int HEAD = 0;
 
     private LinkedStructureTrace() {
+    }
+
+    public record Deck(List<Integer> values, List<Integer> supply) {
+    }
+
+    public static Deck preset(String lesson, int stage) {
+        return switch (lesson) {
+            case "linked-list" -> new Deck(CONSTRUCTION.get(stage - 1), List.of());
+            case "linked-reversal" -> new Deck(REVERSAL.subList(0, stage + 2), List.of());
+            case "linked-insertion" -> new Deck(ORIGINAL, ADDITIONS.subList(0, stage));
+            case "linked-deletion" -> new Deck(ORIGINAL, List.of());
+            default -> throw new IllegalArgumentException("Unsupported linked lesson");
+        };
+    }
+
+    public static boolean validDeck(String lesson, int stage, Deck deck) {
+        var shape = preset(lesson, stage);
+        if (deck.values() == null || deck.supply() == null || deck.values().size() != shape.values().size()
+                || deck.supply().size() != shape.supply().size()) return false;
+        var distinct = new HashSet<Integer>();
+        return java.util.stream.Stream.concat(deck.values().stream(), deck.supply().stream())
+                .allMatch(value -> value != null && value >= 1 && value <= 99 && distinct.add(value));
     }
 
     public static boolean supports(String lesson) {
@@ -27,26 +51,32 @@ public final class LinkedStructureTrace {
     }
 
     public static boolean verifies(String lesson, int stage, List<GameplayActionRequest> actions) {
-        if (actions == null) return false;
-        return switch (lesson) {
-            case "linked-list" -> construction(stage, actions);
-            case "linked-insertion" -> edit(stage, false, actions);
-            case "linked-deletion" -> edit(stage, true, actions);
-            case "linked-reversal" -> reversal(stage, actions);
-            default -> false;
-        };
+        return verifies(lesson, stage, null, actions);
+    }
+
+    public static boolean verifies(String lesson, int stage, Deck deck, List<GameplayActionRequest> actions) {
+        return replay(lesson, stage, deck, actions, true);
     }
 
     public static boolean validatePrefix(String lesson, int stage, List<GameplayActionRequest> actions) {
+        return validatePrefix(lesson, stage, null, actions);
+    }
+
+    public static boolean validatePrefix(String lesson, int stage, Deck deck, List<GameplayActionRequest> actions) {
+        return replay(lesson, stage, deck, actions, false);
+    }
+
+    private static boolean replay(String lesson, int stage, Deck deck, List<GameplayActionRequest> actions, boolean requireComplete) {
         if (!supports(lesson) || stage < 1 || stage > 3 || actions == null
                 || actions.stream().anyMatch(a -> a == null || a.index() == null || a.index() < 0
                 || a.target() != null && a.target() < 0)) return false;
         try {
+            Deck input = deck == null ? preset(lesson, stage) : deck;
             return switch (lesson) {
-                case "linked-list" -> construction(stage, actions, false);
-                case "linked-insertion" -> edit(stage, false, actions, false);
-                case "linked-deletion" -> edit(stage, true, actions, false);
-                case "linked-reversal" -> reversal(stage, actions, false);
+                case "linked-list" -> construction(stage, input.values().size(), actions, requireComplete);
+                case "linked-insertion" -> edit(stage, input, false, actions, requireComplete);
+                case "linked-deletion" -> edit(stage, input, true, actions, requireComplete);
+                case "linked-reversal" -> reversal(input.values(), actions, requireComplete);
                 default -> false;
             };
         } catch (IndexOutOfBoundsException | NullPointerException invalid) {
@@ -58,16 +88,15 @@ public final class LinkedStructureTrace {
      * Gesture replay for Unity reversal; the completion endpoint separately verifies its final proof.
      */
     public static boolean validateReversalTelemetryPrefix(int stage, List<GameplayActionRequest> actions) {
-        return reversalTelemetry(stage, actions, false);
+        return reversalTelemetry(preset("linked-reversal", stage).values(), actions, false);
     }
 
     public static boolean verifiesReversalTelemetry(int stage, List<GameplayActionRequest> actions) {
-        return reversalTelemetry(stage, actions, true);
+        return reversalTelemetry(preset("linked-reversal", stage).values(), actions, true);
     }
 
-    private static boolean reversalTelemetry(int stage, List<GameplayActionRequest> actions, boolean requireComplete) {
-        if (stage < 1 || stage > 3 || actions == null) return false;
-        var values = REVERSAL.subList(0, stage + 2);
+    public static boolean reversalTelemetry(List<Integer> values, List<GameplayActionRequest> actions, boolean requireComplete) {
+        if (actions == null) return false;
         var links = new HashMap<Integer, Integer>();
         for (int i = 0; i < values.size(); i++) links.put(values.get(i), successor(values, i));
         int cursor = 0, head = values.getFirst();
@@ -110,11 +139,7 @@ public final class LinkedStructureTrace {
         }
     }
 
-    private static boolean construction(int stage, List<GameplayActionRequest> actions) {
-        return construction(stage, actions, true);
-    }
-
-    private static boolean construction(int stage, List<GameplayActionRequest> actions, boolean requireComplete) {
+    private static boolean construction(int stage, int count, List<GameplayActionRequest> actions, boolean requireComplete) {
         var seen = new HashSet<Integer>();
         if (stage == 1) {
             return actions.size() <= 6 && (!requireComplete || actions.size() == 6) && actions.stream().allMatch(action -> "discover".equals(action.action())
@@ -122,20 +147,17 @@ public final class LinkedStructureTrace {
         }
         return actions.size() <= 5 && (!requireComplete || actions.size() == 5) && actions.stream().allMatch(action -> "label".equals(action.action())
                 && action.index() >= 1 && action.index() <= 5 && seen.add(action.index()) && action.target() != null
-                && action.target() < (action.index() <= 2 ? stage + 3 : 1));
+                && action.target() < (action.index() <= 2 ? count : 1));
     }
 
-    private static boolean edit(int stage, boolean deletion, List<GameplayActionRequest> actions) {
-        return edit(stage, deletion, actions, true);
-    }
-
-    private static boolean edit(int stage, boolean deletion, List<GameplayActionRequest> actions, boolean requireComplete) {
-        var slots = new ArrayList<>(ORIGINAL);
+    private static boolean edit(int stage, Deck deck, boolean deletion, List<GameplayActionRequest> actions, boolean requireComplete) {
+        var original = deck.values();
+        var slots = new ArrayList<>(original);
         var links = new HashMap<Integer, Integer>();
-        links.put(HEAD, ORIGINAL.getFirst());
+        links.put(HEAD, original.getFirst());
         for (int i = 0; i < slots.size(); i++) links.put(slots.get(i), successor(slots, i));
-        var additions = ADDITIONS.subList(0, stage);
-        var removals = ORIGINAL.subList(0, stage);
+        var additions = deck.supply();
+        var removals = original.subList(0, stage);
         for (var action : actions) {
             int source = action.index();
             Integer target = action.target();
@@ -175,17 +197,13 @@ public final class LinkedStructureTrace {
                 }
             }
         }
-        return !requireComplete || (deletion ? slots.equals(ORIGINAL.subList(stage, ORIGINAL.size()))
-                : slots.size() == ORIGINAL.size() + stage && slots.containsAll(additions))
+        return !requireComplete || (deletion ? slots.equals(original.subList(stage, original.size()))
+                : slots.size() == original.size() + stage && slots.containsAll(additions))
                 && chainMatches(slots, links);
     }
 
-    private static boolean reversal(int stage, List<GameplayActionRequest> actions) {
-        return reversal(stage, actions, true);
-    }
-
-    private static boolean reversal(int stage, List<GameplayActionRequest> actions, boolean requireComplete) {
-        var expected = REVERSAL.subList(0, stage + 2).reversed();
+    private static boolean reversal(List<Integer> values, List<GameplayActionRequest> actions, boolean requireComplete) {
+        var expected = values.reversed();
         if (actions.size() > expected.size() + 1 || requireComplete && actions.size() != expected.size() + 1)
             return false;
         var links = new HashMap<Integer, Integer>();

@@ -35,7 +35,7 @@ public final class TreeWorkTrace {
 
     public static List<Round> issue(String lesson) {
         if ("tree-basics".equals(lesson)) {
-            var full = randomized(Set.of(0, 1, 2, 3, 4, 5, 6));
+            var full = randomizedNodes(Set.of(0, 1, 2, 3, 4, 5, 6));
             var small = Map.of(0, full.get(0), 1, full.get(1), 2, full.get(2));
             return List.of(basics(small), basics(full), basics(full));
         }
@@ -66,7 +66,7 @@ public final class TreeWorkTrace {
         }
         var shape = new HashSet<>(original);
         shape.addAll(extra);
-        var nodes = randomized(shape);
+        var nodes = randomizedNodes(shape);
         var tasks = extra.isEmpty() ? List.of(nodes.get(target)) : extra.stream().map(nodes::get).toList();
         var layout = new HashSet<>(original);
         for (int slot : extra) {
@@ -258,7 +258,7 @@ public final class TreeWorkTrace {
                 && (!nodes.containsKey(right(successor)) || trace.take("replace", right(successor), successor));
     }
 
-    private static Map<Integer, Integer> randomized(Set<Integer> shape) {
+    public static Map<Integer, Integer> randomizedNodes(Set<Integer> shape) {
         var values = new ArrayList<>(IntStream.rangeClosed(1, 99).boxed().toList());
         Collections.shuffle(values, RANDOM);
         var sorted = values.subList(0, shape.size()).stream().sorted().iterator();

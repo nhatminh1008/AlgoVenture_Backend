@@ -69,7 +69,7 @@ public class GameplayObservationEvaluator {
 
         private void setInput(JsonNode snapshot) {
             try {
-                this.input = normalizedInput(lesson, stage, snapshot);
+                this.input = normalizedInput(lesson, stage, snapshot, serverInput);
                 unavailable = this.input == null ? "missing_or_invalid_initial_state" : null;
             } catch (RuntimeException ex) {
                 input = null;
@@ -83,7 +83,7 @@ public class GameplayObservationEvaluator {
         public void checkReportedInput(JsonNode snapshot) {
             if (!serverInput || snapshot == null) return;
             try {
-                JsonNode reported = normalizedInput(lesson, stage, snapshot);
+                JsonNode reported = normalizedInput(lesson, stage, snapshot, true);
                 if (!Objects.equals(input, reported) && !sameFullCourse(lesson, input, reported))
                     unavailable = "reported_state_differs_from_server_challenge";
                 else if (!reportedContextSet) {
@@ -211,7 +211,7 @@ public class GameplayObservationEvaluator {
                         && (matrixBoards == null || matrixBoards.isArray() && matrixBoards.size() == 3)
                         && MatrixTrace.matchesCourseStage(lesson, input, matrixStage)
                         && (event.getInputSnapshot() == null || Objects.equals(input,
-                                normalizedInput(lesson, stage, event.getInputSnapshot())));
+                                normalizedInput(lesson, stage, event.getInputSnapshot(), serverInput)));
             } else if ("stage".equals(event.getKind())) {
                 matrixCourseValid = matrixCourseValid && completionVerified()
                         && MatrixTrace.matchesCourseStage(lesson, event.getInputSnapshot(), matrixStage + 1);
@@ -352,7 +352,7 @@ public class GameplayObservationEvaluator {
         return a.equals(b);
     }
 
-    private JsonNode normalizedInput(String lesson, int stage, JsonNode value) {
+    private JsonNode normalizedInput(String lesson, int stage, JsonNode value, boolean serverInput) {
         if (value == null || value.isNull() || stage < 1 || stage > 3) return null;
         ObjectNode normalized = json.createObjectNode();
         if (SortTrace.supports(lesson)) {
@@ -385,58 +385,53 @@ public class GameplayObservationEvaluator {
             normalized.set("input", json.valueToTree(values));
         } else if (GraphTrace.supports(lesson)) {
             var board = json.convertValue(value, GraphTrace.Board.class);
-            if (board.edges() == null || board.edges().size() > 128) return null;
+            if (!GraphTrace.validBoard(lesson, board)) return null;
             var edges = board.edges().stream().sorted(Comparator.comparingInt(GraphTrace.Edge::from).thenComparingInt(GraphTrace.Edge::to)).toList();
-            for (int level = 0; level <= 2; level++) {
+            if (!serverInput && java.util.stream.IntStream.range(0, 3).noneMatch(level -> {
                 var preset = GraphTrace.board(lesson, level);
-                var ordered = preset.edges().stream().sorted(Comparator.comparingInt(GraphTrace.Edge::from).thenComparingInt(GraphTrace.Edge::to)).toList();
-                if (board.budget() == preset.budget() && edges.equals(ordered))
-                    return json.valueToTree(new GraphTrace.Board(ordered, preset.budget()));
-            }
-            return null;
+                return board.budget() == preset.budget() && edges.size() == preset.edges().size()
+                        && edges.containsAll(preset.edges());
+            })) return null;
+            return json.valueToTree(new GraphTrace.Board(edges, board.budget()));
         } else if (LinkedStructureTrace.supports(lesson)) {
             if (value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
-            List<Integer> preset = switch (lesson) {
-                case "linked-list" ->
-                        List.of(List.of(8, 3, 6, 1), List.of(5, 9, 2, 7, 4), List.of(5, 9, 2, 7, 4, 8)).get(stage - 1);
-                case "linked-reversal" -> List.of(8, 3, 6, 1, 5).subList(0, stage + 2);
-                default -> List.of(8, 1, 3, 6);
-            };
-            // Issued linked challenges identify the fixed preset by stage and serialize values=[];
-            // client snapshots with actual values/links must agree with that preset.
-            if (value.has("values") && (!value.path("values").isArray() || !value.path("values").isEmpty()
-                    && !preset.equals(integers(value.path("values"), 1, 64)))) return null;
-            if (value.has("head") && value.path("head").asInt(-1) != preset.getFirst()) return null;
+            var preset = LinkedStructureTrace.preset(lesson, stage);
+            List<Integer> values = !value.has("values") || value.path("values").isArray() && value.path("values").isEmpty()
+                    ? preset.values() : integers(value.path("values"), 1, 6);
+            List<Integer> supply = value.hasNonNull("supply") ? integers(value.path("supply"), 0, 3) : preset.supply();
+            var deck = new LinkedStructureTrace.Deck(values, supply);
+            if (!LinkedStructureTrace.validDeck(lesson, stage, deck) || !serverInput && !preset.equals(deck)) return null;
+            if (value.has("head") && value.path("head").asInt(-1) != values.getFirst()) return null;
             if (value.has("links")) {
                 var links = value.path("links");
-                if (!links.isObject() || links.size() != preset.size()) return null;
-                for (int i = 0; i < preset.size(); i++) {
-                    JsonNode next = links.get(preset.get(i).toString());
-                    int expected = i == preset.size() - 1 ? 0 : preset.get(i + 1);
+                if (!links.isObject() || links.size() != values.size()) return null;
+                for (int i = 0; i < values.size(); i++) {
+                    JsonNode next = links.get(values.get(i).toString());
+                    int expected = i == values.size() - 1 ? 0 : values.get(i + 1);
                     if (next == null || !(next.isNull() && expected == 0)
                             && (!next.isIntegralNumber() || next.asInt() != expected)) return null;
                 }
             }
-            if (value.has("supply")) {
-                var expected = "linked-insertion".equals(lesson) ? List.of(2, 5, 9).subList(0, stage) : List.<Integer>of();
-                if (!expected.equals(integers(value.path("supply"), 0, 3))) return null;
-            }
             if (value.has("removalTargets")) {
-                var expected = "linked-deletion".equals(lesson) ? List.of(8, 1, 3).subList(0, stage) : List.<Integer>of();
+                var expected = "linked-deletion".equals(lesson) ? values.subList(0, stage) : List.<Integer>of();
                 if (!expected.equals(integers(value.path("removalTargets"), 0, 3))) return null;
             }
             normalized.put("stage", stage);
+            if (!preset.equals(deck)) {
+                normalized.set("values", json.valueToTree(values));
+                normalized.set("supply", json.valueToTree(supply));
+            }
         } else if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson)) {
             if (stage < 1 || stage > 3 || value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
             List<Integer> values = integers(value.path("values"), stage + 4, stage + 4);
+            if (values == null || new HashSet<>(values).size() != values.size()
+                    || values.stream().anyMatch(number -> number < 1 || number > 99)) return null;
             if ("linked-search".equals(lesson)) {
                 JsonNode target = value.path("target");
-                if (values == null || new HashSet<>(values).size() != values.size()
-                        || values.stream().anyMatch(number -> number < 1 || number > 99)
-                        || !target.isIntegralNumber() || !target.canConvertToInt() || !values.contains(target.intValue()))
+                if (!target.isIntegralNumber() || !target.canConvertToInt() || !values.contains(target.intValue()))
                     return null;
                 normalized.put("target", target.intValue());
-            } else if (!List.of(8, 3, 6, 1, 2, 5, 9).subList(0, stage + 4).equals(values)) return null;
+            } else if (!serverInput && !List.of(8, 3, 6, 1, 2, 5, 9).subList(0, stage + 4).equals(values)) return null;
             normalized.put("stage", stage);
             normalized.set("values", json.valueToTree(values));
         } else if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) {
@@ -451,6 +446,17 @@ public class GameplayObservationEvaluator {
             normalized.put("flexibleWithinLevel", breadth && value.path("flexibleWithinLevel").asBoolean(false));
             normalized.put("roundIndex", offset);
             normalized.set("sizes", json.valueToTree(sizes));
+            if (value.hasNonNull("rounds")) {
+                var rounds = value.path("rounds");
+                if (!rounds.isArray() || rounds.size() != 3 || sizes.size() != 3) return null;
+                var issuedRounds = normalized.putArray("rounds");
+                for (int i = 0; i < rounds.size(); i++) {
+                    var nodes = rounds.get(i).path("nodes");
+                    if (!validTraversalNodes(nodes, sizes.get(i))) return null;
+                    issuedRounds.addObject().set("nodes", nodes);
+                }
+                if (value.hasNonNull("nodes") && !value.get("nodes").equals(rounds.get(offset).path("nodes"))) return null;
+            }
         } else if (TreeWorkTrace.supports(lesson)) {
             if (!value.path("rounds").isArray() || value.path("rounds").isEmpty() || value.path("rounds").size() > 3)
                 return null;
@@ -473,6 +479,17 @@ public class GameplayObservationEvaluator {
             if (!MatrixTrace.validatePrefix(lesson, normalized, List.of())) return null;
         } else return null;
         return normalized;
+    }
+
+    private boolean validTraversalNodes(JsonNode nodes, int count) {
+        if (!nodes.isObject() || nodes.size() != count) return false;
+        Set<Integer> values = new HashSet<>();
+        for (int slot = 0; slot < count; slot++) {
+            var number = nodes.path(Integer.toString(slot));
+            if (!number.isIntegralNumber() || !number.canConvertToInt() || number.intValue() < 1
+                    || number.intValue() > 99 || !values.add(number.intValue())) return false;
+        }
+        return true;
     }
 
     private List<Integer> integers(JsonNode value, int min, int max) {
@@ -531,9 +548,9 @@ public class GameplayObservationEvaluator {
             if (GraphTrace.supports(lesson))
                 return GraphTrace.validatePrefix(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
             if ("linked-reversal".equals(lesson))
-                return LinkedStructureTrace.validateReversalTelemetryPrefix(stage, actions);
+                return LinkedStructureTrace.reversalTelemetry(linkedDeck(lesson, stage, input).values(), actions, false);
             if (LinkedStructureTrace.supports(lesson))
-                return LinkedStructureTrace.validatePrefix(lesson, stage, actions);
+                return LinkedStructureTrace.validatePrefix(lesson, stage, linkedDeck(lesson, stage, input), actions);
             if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson))
                 return linkedPrefix(input, actions, false);
             if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson))
@@ -560,8 +577,10 @@ public class GameplayObservationEvaluator {
                         input.path("collectionRulesVersion").asInt() == 1);
             if (GraphTrace.supports(lesson))
                 return GraphTrace.verifies(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
-            if ("linked-reversal".equals(lesson)) return LinkedStructureTrace.verifiesReversalTelemetry(stage, actions);
-            if (LinkedStructureTrace.supports(lesson)) return LinkedStructureTrace.verifies(lesson, stage, actions);
+            if ("linked-reversal".equals(lesson))
+                return LinkedStructureTrace.reversalTelemetry(linkedDeck(lesson, stage, input).values(), actions, true);
+            if (LinkedStructureTrace.supports(lesson))
+                return LinkedStructureTrace.verifies(lesson, stage, linkedDeck(lesson, stage, input), actions);
             if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson))
                 return linkedPrefix(input, actions, true);
             if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson))
@@ -577,6 +596,11 @@ public class GameplayObservationEvaluator {
     private List<GameplayActionRequest> collectionSolution(String lesson, JsonNode input) {
         return CollectionMixedTrace.solution(lesson, GameDifficulty.fromValue(input.path("difficulty").asText()),
                 integers(input.path("input"), 4, 8));
+    }
+
+    private LinkedStructureTrace.Deck linkedDeck(String lesson, int stage, JsonNode input) {
+        return input.has("values") ? new LinkedStructureTrace.Deck(integers(input.path("values"), 1, 6),
+                integers(input.path("supply"), 0, 3)) : LinkedStructureTrace.preset(lesson, stage);
     }
 
     private boolean linkedPrefix(JsonNode input, List<GameplayActionRequest> actions, boolean requireComplete) {

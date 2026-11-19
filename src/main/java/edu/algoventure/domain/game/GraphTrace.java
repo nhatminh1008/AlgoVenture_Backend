@@ -2,9 +2,12 @@ package edu.algoventure.domain.game;
 
 import edu.algoventure.dto.request.GameplayActionRequest;
 
+import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -12,6 +15,7 @@ import java.util.Set;
 public final class GraphTrace {
     private static final Set<String> LESSONS = Set.of("graph-basics", "bfs", "dfs", "dijkstra");
     private static final String FULL = "AB AC BD BE CE CF DE EG FG";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     public record Edge(int from, int to, int weight) {
         int other(int vertex) {
@@ -56,6 +60,67 @@ public final class GraphTrace {
         return new Board(edges, budget);
     }
 
+    public static Board generate(String lesson, int level) {
+        Board shape = board(lesson, level);
+        boolean roads = "graph-basics".equals(lesson);
+        boolean weighted = "dijkstra".equals(lesson);
+        boolean avoidDirectGoal = weighted && level < 2;
+        var labels = new ArrayList<>(vertexIds(shape));
+        labels.remove(Integer.valueOf(0));
+        Collections.shuffle(labels, RANDOM);
+        if (avoidDirectGoal) {
+            labels.remove(Integer.valueOf(6));
+            labels.add(6);
+        }
+        labels.addFirst(0);
+        var selected = new ArrayList<Edge>();
+        var used = new HashSet<Integer>();
+        for (int i = 1; i < labels.size(); i++) {
+            int vertex = labels.get(i);
+            int parent = labels.get(RANDOM.nextInt(avoidDirectGoal && vertex == 6 ? 1 : 0, i));
+            int weight = roads ? RANDOM.nextInt(1, 3) : weighted ? RANDOM.nextInt(1, 10) : 1;
+            var edge = new Edge(Math.min(vertex, parent), Math.max(vertex, parent), weight);
+            selected.add(edge);
+            used.add(edge.code());
+        }
+        var extras = new ArrayList<Edge>();
+        for (int from : labels) {
+            for (int to : labels) {
+                if (from >= to || avoidDirectGoal && from == 0 && to == 6) continue;
+                int weight = roads ? RANDOM.nextInt(3, 13) : weighted ? RANDOM.nextInt(1, 10) : 1;
+                var edge = new Edge(from, to, weight);
+                if (!used.contains(edge.code())) extras.add(edge);
+            }
+        }
+        Collections.shuffle(extras, RANDOM);
+        selected.addAll(extras.subList(0, shape.edges().size() - selected.size()));
+        selected.sort(Comparator.comparingInt(Edge::from).thenComparingInt(Edge::to));
+        return new Board(List.copyOf(selected), shape.budget());
+    }
+
+    public static boolean validBoard(String lesson, Board board) {
+        if (board.edges() == null || board.edges().isEmpty() || board.edges().size() > 21) return false;
+        var used = new HashSet<Integer>();
+        boolean roads = "graph-basics".equals(lesson);
+        boolean weighted = roads || "dijkstra".equals(lesson);
+        for (var edge : board.edges()) {
+            if (edge == null || edge.from() < 0 || edge.from() >= edge.to() || edge.to() > 6
+                    || edge.weight() < 1 || edge.weight() > (weighted ? 99 : 1) || !used.add(edge.code())) return false;
+        }
+        var vertices = vertexIds(board);
+        if (!vertices.contains(0) || "dijkstra".equals(lesson) && !vertices.contains(6)
+                || (roads ? board.budget() <= 0 : board.budget() != 0)) return false;
+        var reachable = new HashSet<Integer>();
+        reachable.add(0);
+        for (int pass = 0; pass < vertices.size(); pass++) {
+            for (var edge : board.edges()) {
+                if (reachable.contains(edge.from())) reachable.add(edge.to());
+                if (reachable.contains(edge.to())) reachable.add(edge.from());
+            }
+        }
+        return reachable.size() == vertices.size();
+    }
+
     public static boolean verifies(String lessonId, Board board, List<GameplayActionRequest> actions) {
         if (actions == null || actions.isEmpty()) return false;
         return switch (lessonId) {
@@ -83,12 +148,16 @@ public final class GraphTrace {
     }
 
     private static int vertices(Board board) {
+        return vertexIds(board).size();
+    }
+
+    private static Set<Integer> vertexIds(Board board) {
         var seen = new HashSet<Integer>();
         for (var edge : board.edges()) {
             seen.add(edge.from());
             seen.add(edge.to());
         }
-        return seen.size();
+        return seen;
     }
 
     private static boolean roads(Board board, List<GameplayActionRequest> actions) {

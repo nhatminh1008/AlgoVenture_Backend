@@ -1462,6 +1462,42 @@ class SharedGameIntegrationTest {
     return Map.of("clientAttemptId", id, "lessonId", lesson, "stage", 1, "actions", actions);
   }
 
+  @Test void easyAndMediumMapProofsDoNotUnlockTheNextSortOrSearchLesson() throws Exception {
+    var learner = register("early.sort.search@example.test");
+    var token = bearer(learner);
+    jdbc.update("""
+        INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
+        VALUES (?,?,'bubble',1,CURRENT_TIMESTAMP,true,false)
+        """, store.id(), learner.path("userId").asText());
+    for (var difficulty : List.of("easy", "medium")) {
+      var linear = issueMapChallenge(token, "search", "linear", difficulty);
+      submitSearch(token, searchCompletion(linear, "linear")).andExpect(status().isOk())
+          .andExpect(jsonPath("$.completed.linear").doesNotExist());
+
+      var selection = issueMapChallenge(token, "sort", "selection", difficulty);
+      var actions = new ArrayList<Map<String, Object>>();
+      var values = new ArrayList<Integer>();
+      selection.path("input").forEach(value -> values.add(value.intValue()));
+      var indices = new ArrayList<>(java.util.stream.IntStream.range(0, values.size()).boxed().toList());
+      for (int index = 0; index < indices.size() - 1; index++) {
+        var suffix = indices.subList(index, indices.size());
+        int chosen = Collections.min(suffix, Comparator.comparingInt(values::get));
+        if (chosen == indices.get(index)) continue;
+        actions.add(Map.of("action", "select", "index", chosen));
+        Collections.swap(indices, index, indices.indexOf(chosen));
+      }
+      submitSearch(token, Map.of("clientAttemptId", selection.path("clientAttemptId").asText(),
+          "lessonId", "selection", "stage", 1, "actions", actions)).andExpect(status().isOk())
+          .andExpect(jsonPath("$.completed.selection").doesNotExist());
+    }
+  }
+
+  private JsonNode issueMapChallenge(String token, String family, String lesson, String difficulty) throws Exception {
+    return json.readTree(mvc.perform(post("/api/game/me/" + family + "-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("difficulty", difficulty)).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+  }
+
   private JsonNode searchChallenge(String token, String lessonId) throws Exception {
     return json.readTree(mvc.perform(post("/api/game/me/search-challenges")
         .header("Authorization", token).param("lessonId", lessonId)).andExpect(status().isCreated())

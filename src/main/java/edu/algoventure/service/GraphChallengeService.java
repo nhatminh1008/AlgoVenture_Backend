@@ -1,10 +1,12 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.enums.AlgorithmStatus;
+import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
@@ -26,18 +28,21 @@ public class GraphChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedGraphChallenge(String clientAttemptId, int timeLimitSeconds) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record IssuedGraphChallenge(String clientAttemptId, int timeLimitSeconds, GraphTrace.Board graph) {
     }
 
     @Transactional
-    public IssuedGraphChallenge issue(Authentication auth, String lessonId, String assignmentId, String client, int level) {
+    public IssuedGraphChallenge issue(Authentication auth, String lessonId, String assignmentId, String client, int level,
+                                      boolean randomInput) {
         if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         boolean web = "web".equals(client);
+        boolean generated = randomInput && "unity".equals(client);
         boolean webBasics = web && "graph-basics".equals(lessonId);
         if ((!web && !"unity".equals(client)) || level < 0 || level > 2 || (webBasics && level != 0)
-                || (!webBasics && assignmentId == null && level != 2)) {
+                || (!webBasics && !generated && assignmentId == null && level != 2)) {
             throw ApplicationException.validationFailed("Cấp độ đồ thị không hợp lệ.");
         }
         String userId = accounts.byEmail(auth.getName()).id();
@@ -52,12 +57,12 @@ public class GraphChallengeService {
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
                 ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty,
-                portal.encode(GraphTrace.board(lessonId, level)), limit));
-        return new IssuedGraphChallenge(id, limit);
+        var board = generated ? GraphTrace.generate(lessonId, level) : GraphTrace.board(lessonId, level);
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit));
+        return new IssuedGraphChallenge(id, limit, generated ? board : null);
     }
 
-    public void verify(String userId, CompleteLessonRequest request) {
+    public GameDifficulty verify(String userId, CompleteLessonRequest request) {
         var challenge = challenges.findById(request.getClientAttemptId().toString())
                 .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
                         && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
@@ -66,5 +71,10 @@ public class GraphChallengeService {
         if (!GraphTrace.verifies(challenge.getLessonId(), board, request.getActions())) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài đồ thị.");
         }
+        // The legacy web Basics course has one published level.
+        if (request.getAssignmentId() == null && "graph-basics".equals(challenge.getLessonId())
+                && challenge.getDifficulty().equals("easy") && board.equals(GraphTrace.board("graph-basics", 0)))
+            return GameDifficulty.HARD;
+        return GameDifficulty.fromValue(challenge.getDifficulty());
     }
 }

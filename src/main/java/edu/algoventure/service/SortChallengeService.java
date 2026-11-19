@@ -49,7 +49,7 @@ public class SortChallengeService {
     }
 
     @Transactional
-    public IssuedSortChallenge issue(Authentication auth, String lessonId, String assignmentId) {
+    public IssuedSortChallenge issue(Authentication auth, String lessonId, String assignmentId, GameDifficulty requestedDifficulty) {
         if (!SortTrace.supports(lessonId)) throw new ResourceNotFoundException();
         boolean insertion = InsertionScoringConfigurations.LESSON.equals(lessonId);
         // Share the algorithm lock with admin updates so time and scoring represent one committed configuration.
@@ -60,14 +60,14 @@ public class SortChallengeService {
         String userId = accounts.byEmail(auth.getName()).id();
         var config = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
-        GameDifficulty difficulty = config == null ? GameDifficulty.HARD
-                : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
+        GameDifficulty difficulty = assignmentId == null ? requestedDifficulty
+                : config == null ? GameDifficulty.HARD : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue()
                 : lessonConfig.timeLimitFor(difficulty.value());
         List<Integer> input = config != null && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
-        String sortOrder = SortOrder.resolve(LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).sortOrder(), config);
+        String sortOrder = SortOrder.resolve(lessonConfig.sortOrder(), config);
         String id = portal.id();
         var version = insertion ? scoring.forIssue(List.of(100, 200, 300)) : null;
         challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
@@ -103,7 +103,8 @@ public class SortChallengeService {
         var pool = new ArrayList<>(IntStream.rangeClosed(1, 19).boxed().toList());
         Collections.shuffle(pool, RANDOM);
         var input = pool.subList(0, count);
-        if (input.stream().sorted().toList().equals(input)) Collections.swap(input, 0, 1);
+        var ascending = input.stream().sorted().toList();
+        if (input.equals(ascending) || input.equals(ascending.reversed())) Collections.swap(input, 0, 1);
         return List.copyOf(input);
     }
 }

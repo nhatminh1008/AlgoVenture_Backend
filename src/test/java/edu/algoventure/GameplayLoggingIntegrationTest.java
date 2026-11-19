@@ -6,14 +6,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.model.GameChallenge;
+import edu.algoventure.domain.game.GraphTrace;
+import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.AccountService;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -35,6 +40,146 @@ class GameplayLoggingIntegrationTest {
   @Autowired PersistenceFixture fixtures;
   @Autowired AccountService accounts;
   @Autowired GameChallengeRepository challenges;
+
+  @Test void generatedLinkedBoardsRetainTheExactNodesAndSupplyAtEveryStage() throws Exception {
+    String token = register("generated.linked.boards@example.test");
+    for (String lesson : List.of("linked-list", "linked-traversal", "linked-insertion", "linked-deletion", "linked-reversal")) {
+      for (int stage = 1; stage <= 3; stage++) {
+        var issued = json.readTree(mvc.perform(post("/api/game/me/linked-route-challenges")
+            .header("Authorization", token).param("lessonId", lesson).param("stage", Integer.toString(stage))
+            .param("randomInput", "true")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        var row = challenges.findById(issued.path("clientAttemptId").asText()).orElseThrow();
+        var deck = json.readTree(row.getInputJson());
+        assertEquals(stage, deck.path("stage").asInt());
+        assertEquals(deck.path("values"), issued.path("input"));
+        assertEquals(deck.path("supply"), issued.path("supply"));
+        var values = new ArrayList<Integer>();
+        issued.path("input").forEach(value -> values.add(value.intValue()));
+        var supply = new ArrayList<Integer>();
+        issued.path("supply").forEach(value -> supply.add(value.intValue()));
+        if (LinkedStructureTrace.supports(lesson))
+          assertTrue(LinkedStructureTrace.validDeck(lesson, stage, new LinkedStructureTrace.Deck(values, supply)), lesson);
+        else assertEquals(stage + 4, new HashSet<>(values).size());
+      }
+    }
+  }
+
+  @Test void unityGraphIssuesConnectedBoardsAtEveryDifficultyAndKeepsTheLayoutForReplay() throws Exception {
+    String token = register("generated.graph.boards@example.test");
+    for (String lesson : List.of("graph-basics", "bfs", "dfs", "dijkstra")) {
+      for (int level = 0; level < 3; level++) {
+        var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges")
+            .header("Authorization", token).param("lessonId", lesson).param("level", Integer.toString(level))
+            .param("client", "unity").param("randomInput", "true"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        var row = challenges.findById(issued.path("clientAttemptId").asText()).orElseThrow();
+        assertEquals(List.of("easy", "medium", "hard").get(level), row.getDifficulty());
+        var board = json.readTree(row.getInputJson());
+        assertEquals(board, issued.path("graph"));
+        var parsed = json.treeToValue(board, GraphTrace.Board.class);
+        assertTrue(GraphTrace.validBoard(lesson, parsed));
+        assertEquals(GraphTrace.board(lesson, level).edges().size(), parsed.edges().size());
+        if ("graph-basics".equals(lesson)) {
+          var reachable = new HashSet<Integer>();
+          reachable.add(0);
+          var actions = new ArrayList<edu.algoventure.dto.request.GameplayActionRequest>();
+          int count = level + 5;
+          while (reachable.size() < count) {
+            var cheapest = parsed.edges().stream().filter(edge -> reachable.contains(edge.from()) != reachable.contains(edge.to()))
+                .min(java.util.Comparator.comparingInt(GraphTrace.Edge::weight)).orElseThrow();
+            actions.add(new edu.algoventure.dto.request.GameplayActionRequest("build",
+                cheapest.to() * (cheapest.to() - 1) / 2 + cheapest.from()));
+            reachable.add(cheapest.from());
+            reachable.add(cheapest.to());
+          }
+          assertTrue(GraphTrace.verifies(lesson, parsed, actions), "The board can be completed within budget");
+        }
+      }
+    }
+  }
+
+  @Test void sortAndSearchIssueAndStoreBoardsForEveryDifficulty() throws Exception {
+    String token = register("issued.sort.search@example.test");
+    var counts = Map.of("selection", List.of(5, 7, 8), "insertion", List.of(5, 6, 8),
+        "merge", List.of(7, 8, 10), "quick", List.of(5, 7, 8), "linear", List.of(5, 8, 10), "binary", List.of(7, 9, 11));
+    var difficulties = List.of("easy", "medium", "hard");
+    for (var lesson : counts.keySet()) {
+      boolean search = "linear".equals(lesson) || "binary".equals(lesson);
+      var path = "/api/game/me/" + (search ? "search" : "sort") + "-challenges";
+      for (int level = 0; level < difficulties.size(); level++) {
+        String difficulty = difficulties.get(level);
+        var request = post(path).header("Authorization", token).param("lessonId", lesson).param("difficulty", difficulty);
+        var first = json.readTree(mvc.perform(request).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString());
+        var board = first.path("input");
+        assertEquals(difficulty, first.path("difficulty").asText());
+        assertEquals(counts.get(lesson).get(level).intValue(), board.size(), lesson);
+        assertTrue(first.path("timeLimitSeconds").asInt() > 0);
+        var id = first.path("clientAttemptId").asText();
+        var stored = challenges.findById(id).orElseThrow();
+        var deck = json.readTree(stored.getInputJson());
+        assertEquals(difficulty, stored.getDifficulty());
+        assertEquals(board, deck.path(search ? "values" : "input"));
+        if (search) {
+          assertEquals(first.path("target"), deck.path("target"));
+          assertEquals(1, StreamSupport.stream(board.spliterator(), false)
+              .filter(first.path("target")::equals).count());
+        } else {
+          assertTrue(List.of("ascending", "descending").contains(first.path("sortOrder").asText()));
+          assertEquals(first.path("sortOrder"), deck.path("sortOrder"));
+        }
+      }
+      mvc.perform(post(path).header("Authorization", token).param("lessonId", lesson).param("difficulty", "unknown"))
+          .andExpect(status().isBadRequest());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"tree-dfs", "tree-bfs"})
+  void unityTreeTraversalIssuesValuesForAllRoundsAndChecksReportedBoards(String lesson) throws Exception {
+    String token = register("issued." + lesson + "@example.test");
+    var request = post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("client", "unity").param("includeNodes", "true");
+    var issued = json.readTree(mvc.perform(request).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var board = json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var rounds = issued.path("rounds");
+    var sizes = board.path("sizes");
+    assertEquals(3, rounds.size());
+    assertEquals(rounds, board.path("rounds"));
+    boolean bfs = "tree-bfs".equals(lesson);
+    var visits = bfs ? List.of(List.of(0, 2, 1), List.of(0, 2, 1, 4, 3), List.of(0, 2, 1, 6, 5, 4, 3))
+        : List.of(List.of(0, 1, 3, 4, 2, 5, 6), List.of(3, 1, 4, 0, 5, 2, 6), List.of(3, 4, 1, 5, 6, 2, 0));
+    var events = new ArrayList<Map<String, Object>>();
+    JsonNode initial = null;
+    for (int round = 0; round < 3; round++) {
+      var nodes = rounds.get(round).path("nodes");
+      assertEquals(sizes.get(round).asInt(), nodes.size());
+      var snapshot = json.valueToTree(Map.of("roundIndex", round, "nodes", nodes, "rounds", rounds,
+          "sizes", sizes, "breadthFirst", bfs, "flexibleWithinLevel", bfs));
+      if (round == 0) initial = snapshot;
+      var stage = lifecycle(events.size() + 1, round == 0 ? "started" : "stage");
+      stage.put("inputSnapshot", snapshot);
+      events.add(stage);
+      for (int slot : visits.get(round)) events.add(action(events.size() + 1, "visit", slot, round, "accepted"));
+    }
+    events.add(lifecycle(events.size() + 1, "completed"));
+    var body = payload(lesson, initial, events);
+    body.put("difficulty", "hard");
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isOk());
+    var rows = read(token, id, "").path("events");
+    assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+
+    ObjectNode wrong = initial.deepCopy();
+    ((ObjectNode) wrong.get("nodes")).put("0", 0);
+    body.put("inputSnapshot", wrong);
+    var otherLog = UUID.randomUUID();
+    upload(token, otherLog, body).andExpect(status().isOk());
+    var mismatch = read(token, otherLog, "").path("events");
+    assertFalse(mismatch.get(mismatch.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+  }
 
   @ParameterizedTest(name = "{0}: persist raw logs and derived observations")
   @MethodSource("edu.algoventure.GameplayObservationCases#all")

@@ -111,18 +111,20 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
 
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
-    if (searchChallenges.supports(lessonId)) searchChallenges.verify(userId, request);
+    boolean unlocksMap = !searchChallenges.supports(lessonId)
+        || searchChallenges.verify(userId, request) == GameDifficulty.HARD;
     boolean timedOut = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
         .filter(attempt -> lessonId.equals(attempt.getLessonId()) && attempt.getStatus() == AttemptStatus.TIMED_OUT)
         .isPresent();
     if (timedOut) throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian.");
     LessonAttemptScore score = "insertion".equals(lessonId) ? null : officialScores.calculate(userId, request, submittedAt).orElse(null);
-    boolean unlocksCollection = !CollectionTrace.supports(lessonId)
+    unlocksMap &= !CollectionTrace.supports(lessonId)
         || collectionChallenges.verify(userId, request, submittedAt, score != null && score.stars() > 0) == GameDifficulty.HARD
         || !CollectionMixedTrace.supports(lessonId);
-    if (GraphTrace.supports(lessonId)) graphChallenges.verify(userId, request);
+    if (GraphTrace.supports(lessonId)) unlocksMap = graphChallenges.verify(userId, request) == GameDifficulty.HARD;
     if (SortTrace.supports(lessonId)) {
       var verified = sortChallenges.verify(userId, request, submittedAt);
+      unlocksMap = GameDifficulty.HARD.value().equals(verified.challenge().getDifficulty());
       if ("insertion".equals(lessonId)) {
         score = insertionScores.calculate(userId, request, verified).orElse(null);
       }
@@ -139,7 +141,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (score != null && score.stars() == 0)
         throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian sau khi tính lỗi.");
     Instant completedAt = assignment == null
-        ? completeMapLesson(userId, lessonId, attemptId, stage, unlocksCollection)
+        ? completeMapLesson(userId, lessonId, attemptId, stage, unlocksMap)
         : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
     var receipt = AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
         assignment == null ? portal.id() : null, completedAt);
@@ -181,14 +183,14 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     return true;
   }
 
-  private Instant completeMapLesson(String userId, String lessonId, String attemptId, int stage, boolean unlocksCollection) {
+  private Instant completeMapLesson(String userId, String lessonId, String attemptId, int stage, boolean unlocksMap) {
     if (CatalogService.currentLessons(lessonId).size() > 1) {
       throw ApplicationException.validationFailed("Hãy hoàn thành đủ ba thao tác của bài học này.");
     }
     var lesson = publishedLesson(lessonId);
     boolean linked = lessonId.startsWith("linked-");
     if (!linked && stage != 1) throw ApplicationException.validationFailed("Chặng học không hợp lệ.");
-    boolean unlocksNext = unlocksCollection && (!"bubble".equals(lessonId)
+    boolean unlocksNext = unlocksMap && (!"bubble".equals(lessonId)
         || verifyBubbleCompletion(userId, attemptId, null, false) != GameDifficulty.MEDIUM);
 
     var completion = loadCompletion(userId);

@@ -1,5 +1,6 @@
 package edu.algoventure;
 
+import edu.algoventure.enums.GameDifficulty;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.SortOrder;
 import edu.algoventure.dto.request.*;
@@ -116,10 +117,10 @@ class SortOrderIntegrationTest {
         assertEquals("ascending",delivered.getLessonConfigs().get("selection").get("sortOrder"));
         assertEquals("ascending",game.issueBubbleChallenge(auth,delivered.getId(),null).getSortOrder());
         for(String lesson:lessons.subList(1,lessons.size())) {
-            assertEquals("descending",sorts.issue(auth,lesson,null).sortOrder());
-            assertEquals("ascending",sorts.issue(auth,lesson,delivered.getId()).sortOrder());
+            assertEquals("descending",sorts.issue(auth,lesson,null,GameDifficulty.HARD).sortOrder());
+            assertEquals("ascending",sorts.issue(auth,lesson,delivered.getId(),GameDifficulty.HARD).sortOrder());
         }
-        var issued=sorts.issue(auth,"selection",delivered.getId());
+        var issued=sorts.issue(auth,"selection",delivered.getId(),GameDifficulty.HARD);
         var request=new CompleteLessonRequest();
         request.setLessonId("selection"); request.setAssignmentId(delivered.getId());
         request.setClientAttemptId(UUID.fromString(issued.clientAttemptId()));

@@ -39,10 +39,12 @@ public class LinkedRouteChallengeService {
     private final GameChallengeRepository challenges;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record IssuedLinkedRoute(String clientAttemptId, int timeLimitSeconds, List<Integer> input, Integer target) {
+    public record IssuedLinkedRoute(String clientAttemptId, int timeLimitSeconds, List<Integer> input, Integer target,
+                                    List<Integer> supply) {
     }
 
-    public record Route(int stage, List<Integer> values, Integer target) {
+    public record Route(int stage, List<Integer> values, Integer target,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> supply) {
     }
 
     public boolean supports(String lessonId) {
@@ -59,13 +61,10 @@ public class LinkedRouteChallengeService {
         String userId = accounts.byEmail(auth.getName()).id();
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
-        // Clients that request the board can use generated input. Earlier clients build the preset locally.
-        boolean randomizedSearch = randomInput && "linked-search".equals(lessonId);
-        Route route = switch (lessonId) {
-            case "linked-search" -> randomizedSearch ? randomSearch(stage)
-                    : new Route(stage, LEGACY_SEARCH.get(stage - 1), LEGACY_TARGET);
-            case "linked-traversal" -> new Route(stage, VALUES.subList(0, stage + 4), null);
-            default -> new Route(stage, List.of(), null);
+        Route route = randomInput ? randomRoute(lessonId, stage) : switch (lessonId) {
+            case "linked-search" -> new Route(stage, LEGACY_SEARCH.get(stage - 1), LEGACY_TARGET, null);
+            case "linked-traversal" -> new Route(stage, VALUES.subList(0, stage + 4), null, null);
+            default -> new Route(stage, List.of(), null, null);
         };
         String id = portal.id();
         String difficulty = switch (stage) {
@@ -77,15 +76,19 @@ public class LinkedRouteChallengeService {
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
                 ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route), limit));
-        return new IssuedLinkedRoute(id, limit, randomizedSearch ? route.values() : null,
-                randomizedSearch ? route.target() : null);
+        return new IssuedLinkedRoute(id, limit, randomInput ? route.values() : null,
+                randomInput ? route.target() : null, randomInput ? route.supply() : null);
     }
 
-    private Route randomSearch(int stage) {
+    private Route randomRoute(String lessonId, int stage) {
+        var shape = LinkedStructureTrace.supports(lessonId) ? LinkedStructureTrace.preset(lessonId, stage) : null;
+        int count = shape == null ? stage + 4 : shape.values().size();
+        int supplyCount = shape == null ? 0 : shape.supply().size();
         var pool = new ArrayList<>(IntStream.rangeClosed(1, 99).boxed().toList());
         Collections.shuffle(pool, RANDOM);
-        var values = List.copyOf(pool.subList(0, stage + 4));
-        return new Route(stage, values, values.get(RANDOM.nextInt(values.size())));
+        var values = List.copyOf(pool.subList(0, count));
+        var supply = supplyCount == 0 ? null : List.copyOf(pool.subList(count, count + supplyCount));
+        return new Route(stage, values, "linked-search".equals(lessonId) ? values.get(RANDOM.nextInt(count)) : null, supply);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
@@ -95,7 +98,9 @@ public class LinkedRouteChallengeService {
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt chơi không khớp đề danh sách liên kết."));
         Route route = portal.decode(row.getInputJson(), Route.class);
         boolean won = LinkedStructureTrace.supports(row.getLessonId())
-                ? LinkedStructureTrace.verifies(row.getLessonId(), route.stage(), request.getActions())
+                ? LinkedStructureTrace.verifies(row.getLessonId(), route.stage(),
+                    route.values().isEmpty() ? null : new LinkedStructureTrace.Deck(route.values(), Objects.requireNonNullElse(route.supply(), List.of())),
+                    request.getActions())
                 : verifies(route, request.getActions());
         if (route.stage() != request.getStage() || !won) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành chặng danh sách liên kết.");

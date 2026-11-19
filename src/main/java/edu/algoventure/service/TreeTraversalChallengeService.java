@@ -1,7 +1,9 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
+import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -14,7 +16,9 @@ import edu.algoventure.repository.GameChallengeRepository;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
@@ -30,10 +34,15 @@ public class TreeTraversalChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedTreeTraversal(String clientAttemptId, int timeLimitSeconds) {
+    public record IssuedTreeTraversal(String clientAttemptId, int timeLimitSeconds,
+                                      @JsonInclude(JsonInclude.Include.NON_NULL) List<TraversalRound> rounds) {
     }
 
-    public record TraversalBoard(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes) {
+    public record TraversalRound(Map<Integer, Integer> nodes) {
+    }
+
+    public record TraversalBoard(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) List<TraversalRound> rounds) {
     }
 
     public boolean supports(String lessonId) {
@@ -41,7 +50,7 @@ public class TreeTraversalChallengeService {
     }
 
     @Transactional
-    public IssuedTreeTraversal issue(Authentication auth, String lessonId, String client, String assignmentId) {
+    public IssuedTreeTraversal issue(Authentication auth, String lessonId, String client, String assignmentId, boolean includeNodes) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -52,13 +61,18 @@ public class TreeTraversalChallengeService {
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
         boolean bfs = "tree-bfs".equals(lessonId);
-        var board = new TraversalBoard(bfs, bfs && "unity".equals(client), bfs ? List.of(3, 5, 7) : List.of(7, 7, 7));
+        boolean unity = "unity".equals(client);
+        var sizes = bfs ? List.of(3, 5, 7) : List.of(7, 7, 7);
+        var rounds = unity && includeNodes ? sizes.stream()
+                .map(size -> new TraversalRound(TreeWorkTrace.randomizedNodes(
+                        IntStream.range(0, size).boxed().collect(Collectors.toSet())))).toList() : null;
+        var board = new TraversalBoard(bfs, bfs && unity, sizes, rounds);
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
                 ? time.intValue() : lessonConfig.timeLimitFor("hard");
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard", portal.encode(board), limit));
-        return new IssuedTreeTraversal(id, limit);
+        return new IssuedTreeTraversal(id, limit, rounds);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
