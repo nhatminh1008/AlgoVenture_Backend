@@ -82,6 +82,33 @@ class BubbleInteractionIntegrationTest {
     return json.readTree(mvc.perform(get("/api/game/me/learning-attempts/"+id+suffix).header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
   }
 
+  @Test void completedBubblePersistsClientTimeScoreAtEveryDifficulty() throws Exception {
+    String email = "bubble.time.score", token = register(email);
+    String uid = accounts.byEmail(email + "@example.test").id();
+    for (String difficulty : List.of("easy", "medium", "hard")) {
+      var input = List.of(3, 1, 2);
+      var trace = new BubbleTrace(input);
+      var events = new ArrayList<Map<String, Object>>();
+      while (!trace.done())
+        events.add(move(trace, events.size() + 1, trace.items().get(trace.pair()).getId(), trace.pair() + 1));
+      var body = header(input, events);
+      body.put("difficulty", difficulty);
+      UUID id = UUID.randomUUID();
+      upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").doesNotExist());
+      var completed = event(events.size() + 1, "completed", 150_000);
+      completed.put("clientTimeScore", 500);
+      events.add(completed);
+      for (int retry = 0; retry < 2; retry++)
+        upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").value(500));
+      var saved = read(token, id, "");
+      assertEquals(difficulty, saved.path("metadata").path("difficulty").asText());
+      assertEquals(500, saved.path("clientTimeScore").asInt());
+      assertEquals(500, saved.path("events").get(events.size() - 1).path("event").path("clientTimeScore").asInt());
+      assertEquals(500, fixtures.scalar("SELECT client_time_score FROM learning_attempts WHERE user_id=? AND client_attempt_id=?",
+          Integer.class, uid, id.toString()));
+    }
+  }
+
   @Test void gameplayTraceAppendsAcrossRetriesWithoutBecomingBubbleEvidence() throws Exception {
     String token = register("gameplay.log"), stranger = register("gameplay.stranger");
     UUID id = UUID.randomUUID();

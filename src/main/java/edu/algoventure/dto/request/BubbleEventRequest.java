@@ -1,5 +1,6 @@
 package edu.algoventure.dto.request;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.domain.game.LessonConfiguration;
 import jakarta.validation.constraints.Max;
@@ -39,4 +40,8 @@ public class BubbleEventRequest {
     @Pattern(regexp = "settings|hidden|leave|restart|harder|timeout")
     private String reason;
     private BubbleTrace.Snapshot before;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Min(0)
+    @Max(1000)
+    private Integer clientTimeScore;
 }

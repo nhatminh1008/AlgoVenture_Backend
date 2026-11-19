@@ -2,6 +2,7 @@ package edu.algoventure.dto.request;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -48,4 +49,8 @@ public class GameplayEventRequest {
     private String reason;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private JsonNode inputSnapshot;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Min(0)
+    @Max(1000)
+    private Integer clientTimeScore;
 }

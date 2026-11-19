@@ -139,11 +139,13 @@ public class LearningLogServiceImpl implements LearningLogService {
         var evaluations = new ArrayList<Map<String, Object>>();
         Set<UUID> seen = new HashSet<>();
         AttemptStatus status = AttemptStatus.IN_PROGRESS;
+        Integer clientTimeScore = null;
         int lastElapsed = 0, opportunity = 1, mistakes = 0;
         boolean chargedTiming = v.getTimingRulesVersion() != null;
         boolean first = true, paused = false;
         for (int i = 0; i < v.getEvents().size(); i++) {
             var e = v.getEvents().get(i);
+            validateClientTimeScore(e.getKind(), e.getClientTimeScore());
             if (e.getSequence() != i + 1 || !seen.add(e.getEventId()) || e.getElapsedMs() < lastElapsed || e.getElapsedMs() > timeLimitMs || status != AttemptStatus.IN_PROGRESS)
                 throw ApplicationException.validationFailed("Chuỗi sự kiện không liên tục, bị trùng hoặc đã kết thúc.");
             lastElapsed = e.getElapsedMs();
@@ -185,6 +187,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                         if (!trace.done() || expired || e.getReason() != null)
                             throw ApplicationException.validationFailed("Chưa hoàn thành Bubble Sort.");
                         status = AttemptStatus.COMPLETED;
+                        clientTimeScore = e.getClientTimeScore();
                     }
                     case "timed_out" -> {
                         if (trace.done() || (chargedTiming ? !expired : e.getElapsedMs() != timeLimitMs) || !"timeout".equals(e.getReason()))
@@ -207,8 +210,8 @@ public class LearningLogServiceImpl implements LearningLogService {
             var e = v.getEvents().get(i);
             interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), receivedAt));
         }
-        if (addsEvents) attempt.acknowledge(status, v.getEvents().size());
-        return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus());
+        if (addsEvents) attempt.acknowledge(status, v.getEvents().size(), clientTimeScore);
+        return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore());
     }
 
     public LearningUploadResponse uploadGameplay(Authentication auth, UUID id, UploadGameplayAttemptRequest upload) {
@@ -274,9 +277,11 @@ public class LearningLogServiceImpl implements LearningLogService {
         var evaluations = new ArrayList<String>();
         var ids = new HashSet<UUID>();
         AttemptStatus status = AttemptStatus.IN_PROGRESS;
+        Integer clientTimeScore = null;
         int elapsed = 0;
         boolean paused = false;
         for (var event : upload.getEvents()) {
+            validateClientTimeScore(event.getKind(), event.getClientTimeScore());
             int index = encoded.size();
             if (event.getSequence() != index + 1 || !ids.add(event.getEventId()) || event.getElapsedMs() < elapsed || status != AttemptStatus.IN_PROGRESS)
                 throw ApplicationException.validationFailed("Chuỗi sự kiện không liên tục, bị trùng hoặc đã kết thúc.");
@@ -294,7 +299,10 @@ public class LearningLogServiceImpl implements LearningLogService {
                         throw ApplicationException.validationFailed("Trạng thái tạm dừng không hợp lệ.");
                     paused = nextPaused;
                 }
-                case "completed", "abandoned", "timed_out" -> status = AttemptStatus.fromValue(event.getKind());
+                case "completed", "abandoned", "timed_out" -> {
+                    status = AttemptStatus.fromValue(event.getKind());
+                    clientTimeScore = event.getClientTimeScore();
+                }
                 default -> {
                 }
             }
@@ -310,8 +318,13 @@ public class LearningLogServiceImpl implements LearningLogService {
             var event = upload.getEvents().get(i);
             interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), receivedAt));
         }
-        if (addsEvents) attempt.acknowledge(status, encoded.size());
-        return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus());
+        if (addsEvents) attempt.acknowledge(status, encoded.size(), clientTimeScore);
+        return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore());
+    }
+
+    private void validateClientTimeScore(String kind, Integer score) {
+        if (score != null && !"completed".equals(kind))
+            throw ApplicationException.validationFailed("Điểm thời gian chỉ được gửi khi hoàn thành lượt chơi.");
     }
 
     private void validateSnapshot(JsonNode snapshot) {
@@ -323,7 +336,8 @@ public class LearningLogServiceImpl implements LearningLogService {
     public LearningAttemptResponse read(String uid, UUID id) {
         var attempt = attempts.findById(new LearningAttemptId(uid, id.toString())).orElseThrow(ResourceNotFoundException::new);
         var events = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, id.toString()).stream().map(event -> new LearningEventResponse(s.decode(event.getRawEvent(), JsonNode.class), s.decode(event.getEvaluation(), JsonNode.class), event.getReceivedAt().toString())).toList();
-        return new LearningAttemptResponse(id, s.decode(attempt.getMetadata(), JsonNode.class), attempt.getStatus(), attempt.getEventCount(), attempt.getReceivedAt().toString(), attempt.getUpdatedAt().toString(), events);
+        return new LearningAttemptResponse(id, s.decode(attempt.getMetadata(), JsonNode.class), attempt.getStatus(),
+                attempt.getClientTimeScore(), attempt.getEventCount(), attempt.getReceivedAt().toString(), attempt.getUpdatedAt().toString(), events);
     }
 
     @Transactional(readOnly = true)

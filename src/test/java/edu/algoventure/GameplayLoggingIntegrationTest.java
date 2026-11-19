@@ -80,6 +80,35 @@ class GameplayLoggingIntegrationTest {
     upload(token, id, payload).andExpect(status().isConflict());
   }
 
+  @Test
+  void allNonBubbleLessonsPersistTimeScoreAtEveryDifficulty() throws Exception {
+    String email = "time.score.gameplay@example.test", token = register(email);
+    String uid = accounts.byEmail(email).id();
+    var lessons = GameplayObservationCases.all().map(GameplayObservationCases.Case::lesson).toList();
+    var lessonIds = new ArrayList<>(lessons);
+    lessonIds.addAll(List.of("stack-mixed", "queue-mixed"));
+    assertEquals(35, lessonIds.size());
+
+    for (String lesson : lessonIds) {
+      var difficulties = List.of("easy", "medium", "hard");
+      int[] scores = { 1000, 713, 0 };
+      for (int level = 0; level < difficulties.size(); level++) {
+        var completed = lifecycle(1, "completed");
+        completed.put("clientTimeScore", scores[level]);
+        var body = payload(lesson, null, List.of(completed));
+        body.put("difficulty", difficulties.get(level));
+        body.remove("inputSnapshot");
+        UUID id = UUID.randomUUID();
+        upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").value(scores[level]));
+        var saved = read(token, id, "");
+        assertEquals(scores[level], saved.path("clientTimeScore").intValue(), lesson);
+        assertEquals(difficulties.get(level), saved.path("metadata").path("difficulty").asText(), lesson);
+        assertEquals(scores[level], saved.path("events").get(0).path("event").path("clientTimeScore").intValue(), lesson);
+      }
+    }
+    assertEquals(105, fixtures.scalar("SELECT count(*) FROM learning_attempts WHERE user_id=? AND client_time_score IS NOT NULL", Integer.class, uid));
+  }
+
   @Test void challengeProvenanceRequiresMatchingOwnerAndMetadata() throws Exception {
     String email = "generic.issued@example.test", token = register(email), stranger = register("generic.other@example.test");
     String uid = accounts.byEmail(email).id();
@@ -129,19 +158,41 @@ class GameplayLoggingIntegrationTest {
     events.add(lifecycle(1, "started"));
     for (int i = 0; i <= endpoint; i++) events.add(action(events.size() + 1, "visit", i, null, "accepted"));
     events.add(action(events.size() + 1, "claim", endpoint, null, "accepted"));
-    events.add(lifecycle(events.size() + 1, "completed"));
+    var completed = lifecycle(events.size() + 1, "completed");
+    completed.put("clientTimeScore", 500);
     var body = payload("linked-search", input, events);
     body.put("serverChallengeId", first.path("clientAttemptId").asText());
     body.put("stage", stage);
     body.put("difficulty", List.of("easy", "medium", "hard").get(stage - 1));
     UUID id = UUID.randomUUID();
-    upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("completed"));
+    upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").doesNotExist());
+    var prefix = json.readTree(json.writeValueAsString(body));
+    events.add(completed);
+    upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("completed"))
+        .andExpect(jsonPath("$.clientTimeScore").value(500));
+    upload(token, id, prefix).andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").value(500));
+    completed.put("clientTimeScore", 501);
+    upload(token, id, body).andExpect(status().isConflict());
     var rows = read(token, id, "").path("events");
     var claim = rows.get(rows.size() - 2).path("evaluation");
     assertTrue(claim.path("correct").asBoolean());
     assertTrue(claim.path("serverVerified").asBoolean());
     assertTrue(claim.path("inputVerified").asBoolean());
     assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEquals(500, rows.get(rows.size() - 1).path("event").path("clientTimeScore").asInt());
+  }
+
+  @Test void rejectsOutOfRangeScoreAndScoreBeforeCompletion() throws Exception {
+    String token = register("invalid.time.score@example.test");
+    var event = lifecycle(1, "started");
+    event.put("clientTimeScore", 500);
+    var body = payload("queue-mixed", null, List.of(event));
+    upload(token, UUID.randomUUID(), body).andExpect(status().isBadRequest());
+    event.put("kind", "completed");
+    for (int invalid : new int[] { -1, 1001 }) {
+      event.put("clientTimeScore", invalid);
+      upload(token, UUID.randomUUID(), body).andExpect(status().isBadRequest());
+    }
   }
 
   private JsonNode linkedSearchChallenge(String token, int stage) throws Exception {

@@ -49,6 +49,9 @@ public class LearningAttempt {
     @Column(name = "event_count", nullable = false)
     private int eventCount;
 
+    @Column(name = "client_time_score")
+    private Integer clientTimeScore;
+
     public LearningAttempt(String userId, String clientAttemptId, String lessonId, String metadata, Instant startedAt) {
         this.userId = userId;
         this.clientAttemptId = clientAttemptId;
@@ -60,9 +63,10 @@ public class LearningAttempt {
         this.status = AttemptStatus.IN_PROGRESS;
     }
 
-    public void acknowledge(AttemptStatus status, int eventCount) {
+    public void acknowledge(AttemptStatus status, int eventCount, Integer clientTimeScore) {
         this.status = status;
         this.eventCount = eventCount;
+        this.clientTimeScore = clientTimeScore;
         this.updatedAt = Instant.now();
     }
 }
