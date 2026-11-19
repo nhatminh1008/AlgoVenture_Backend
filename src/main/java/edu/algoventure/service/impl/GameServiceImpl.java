@@ -180,13 +180,14 @@ public class GameServiceImpl implements GameService {
     public GameStateResponse complete(Authentication auth, CompleteLessonRequest request) {
         String userId = user(auth);
         var score = lessonCompletion.complete(userId, request);
-        return stateWithAchievements(userId).withAttemptScore(score)
+        return gameState.state(userId).withAchievements(achievements.forPlayer(userId)).withAttemptScore(score)
                 .withNewAchievements(achievements.forAttempt(userId, request.getClientAttemptId().toString()));
     }
 
     private GameStateResponse stateWithAchievements(String userId) {
         var state = gameState.state(userId);
-        return state.withAchievements(achievements.synchronize(userId, state.getCompleted(), state.getProfile().getPracticeDays()));
+        achievements.award(userId, state, null);
+        return state.withAchievements(achievements.forPlayer(userId));
     }
 
     @Override

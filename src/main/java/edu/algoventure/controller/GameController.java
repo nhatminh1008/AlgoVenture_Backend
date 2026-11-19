@@ -17,7 +17,8 @@ import edu.algoventure.dto.request.UpdateGameProfileRequest;
 import edu.algoventure.service.GameService;
 import edu.algoventure.service.GameFeatures;
 import edu.algoventure.service.AdminService;
-import edu.algoventure.dto.response.SystemSettingsResponse;
+import edu.algoventure.dto.response.GameSettingsResponse;
+import edu.algoventure.service.AchievementService;
 import edu.algoventure.dto.response.FeatureFlagResponse;
 
 import java.util.List;
@@ -48,6 +49,7 @@ public class GameController {
     private final BubbleNextActionService bubbleNextActions;
     private final GameFeatures gameFeatures;
     private final AdminService adminService;
+    private final AchievementService achievements;
     private final SearchChallengeService searchChallenges;
     private final CollectionChallengeService collectionChallenges;
     private final GraphChallengeService graphChallenges;
@@ -65,8 +67,11 @@ public class GameController {
 
     // Lấy cấu hình hệ thống mà game sử dụng.
     @GetMapping("/settings")
-    public ResponseEntity<SystemSettingsResponse> getGameSettings() {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(adminService.settings());
+    public ResponseEntity<GameSettingsResponse> getGameSettings() {
+        var settings = adminService.settings();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
+                new GameSettingsResponse(settings.getPlatformName(), settings.isMaintenance(), settings.getTopicNames(),
+                        achievements.availability()));
     }
 
     // Lấy quy tắc áp dụng cho các bài học trong game.

@@ -47,6 +47,7 @@ import edu.algoventure.service.SortChallengeService;
 import edu.algoventure.service.InsertionAttemptScores;
 import edu.algoventure.service.OfficialLessonScores;
 import edu.algoventure.service.AchievementService;
+import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
@@ -87,6 +88,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final InsertionAttemptScores insertionScores;
   private final OfficialLessonScores officialScores;
   private final AchievementService achievements;
+  private final GameStateService gameState;
   private final LinkedRouteChallengeService linkedRoutes;
   private final TreeTraversalChallengeService treeTraversals;
   private final TreeWorkChallengeService treeWork;
@@ -143,7 +145,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
         assignment == null ? portal.id() : null, completedAt);
     acceptedAttempts.saveAndFlush(receipt);
     if (score != null) officialScores.persist(userId, score);
-    achievements.award(userId, attemptId, lessonId, stage, assignmentId, score);
+    achievements.award(userId, gameState.state(userId), attemptId);
     return score;
   }
 

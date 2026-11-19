@@ -407,6 +407,7 @@ class SharedGameIntegrationTest {
     } finally {
       transaction.executeWithoutResult(status -> {
         jdbc.update("DELETE FROM lesson_attempt_scores WHERE user_id=?", uid);
+        jdbc.update("DELETE FROM player_achievements WHERE user_id=?", uid);
         jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", uid);
         jdbc.update("DELETE FROM completion_records WHERE user_id=?", uid);
         jdbc.update("DELETE FROM learning_interactions WHERE user_id=?", uid);
@@ -418,89 +419,85 @@ class SharedGameIntegrationTest {
     }
   }
 
-  @Test void rewardsUseIssuedRuleVersionAndSavedEvidence() throws Exception {
+  @Test void adminCanOnlyToggleTheFixedAchievementCatalog() throws Exception {
     var admin = loginAdmin();
-    var thresholds = List.of(100, 300, 450);
-    seedLegacyInsertionScoring(admin, thresholds, 100);
-    var rule = saveAchievementRule(admin, null, "insertion", null, 450, true);
-    String email = "achievement-score@example.test";
-    var learner = register(email);
+    mvc.perform(get("/api/admin/achievements").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", Matchers.hasSize(32)))
+        .andExpect(jsonPath("$[*].id").value(Matchers.hasItems("first", "account", "topic-tree", "streak-30", "class-join", "sandbox-perfect")))
+        .andExpect(jsonPath("$[0].name").value("Bước đầu tiên"));
+    var learner = bearer(register("achievement-permissions@example.test"));
+    mvc.perform(get("/api/admin/achievements").header("Authorization", learner))
+        .andExpect(status().isUnauthorized());
+    mvc.perform(post("/api/admin/achievements").session(admin).with(csrf()).contentType("application/json")
+        .content(body(Map.of("enabled", true)))).andExpect(status().isMethodNotAllowed());
+    mvc.perform(put("/api/admin/achievements/other").session(admin).with(csrf()).contentType("application/json")
+        .content(body(Map.of("enabled", true)))).andExpect(status().isNotFound());
+    mvc.perform(put("/api/admin/achievements/first").session(admin).with(csrf()).contentType("application/json")
+        .content(body(Map.of("enabled", false, "name", "Replacement")))).andExpect(status().isBadRequest());
+    toggleAchievement(admin, "topic-tree", false);
+    mvc.perform(get("/api/game/settings")).andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievementAvailability.topic-tree").value(false))
+        .andExpect(jsonPath("$.achievementAvailability.region").value(true));
+  }
+
+  @Test void disabledAchievementSkipsPendingChallengeAndCanBeEarnedAfterEnabling() throws Exception {
+    var admin = loginAdmin();
+    seedLegacyInsertionScoring(admin, List.of(100, 300, 450), 100);
+    var learner = register("achievement-disabled@example.test");
     String token = bearer(learner);
     String uid = learner.path("userId").asText();
     seedInsertionPrerequisites(uid);
-    String beforeUpdate = fiveMoveInsertionDeck(token);
-
-    String id = rule.path("id").asText();
-    var disabled = saveAchievementRule(admin, id, "insertion", null, 450, false);
-    assertTrue(disabled.path("version").asLong() > rule.path("version").asLong());
-    String afterUpdate = fiveMoveInsertionDeck(token);
-
-    String other = bearer(register("achievement-other@example.test"));
-    mvc.perform(get("/api/admin/achievements").header("Authorization", other)).andExpect(status().isUnauthorized());
-    mvc.perform(get("/api/game/me/completions/{id}", beforeUpdate).header("Authorization", other))
-        .andExpect(status().isNotFound());
-
-    uploadInsertionLog(token, beforeUpdate, beforeUpdate, "completed");
-    entityManager.flush();
-    // Place the authoritative receipt times within the earlier issue window. Only completion arrives late.
-    jdbc.update("""
-        UPDATE game_challenges SET issued_at=clock_timestamp()-INTERVAL '20 seconds', time_limit_seconds=10 WHERE id=?
-        """, beforeUpdate);
-    jdbc.update("""
-        UPDATE learning_interactions SET received_at=clock_timestamp()-INTERVAL '15 seconds' WHERE client_attempt_id=?
-        """, beforeUpdate);
-    entityManager.clear();
-    var awarded = submitInsertion(token, beforeUpdate).andExpect(status().isOk())
+    String attempt = fiveMoveInsertionDeck(token);
+    toggleAchievement(admin, "first", false);
+    uploadInsertionLog(token, attempt, attempt, "completed");
+    submitInsertion(token, attempt).andExpect(status().isOk())
         .andExpect(jsonPath("$.attemptScore.score").value(450))
-        .andExpect(jsonPath("$.newAchievements[0].id").value(id))
-        .andReturn().getResponse().getContentAsString();
-    var repeated = submitInsertion(token, beforeUpdate).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-    assertEquals(json.readTree(awarded).path("newAchievements"), json.readTree(repeated).path("newAchievements"));
-    uploadInsertionLog(token, afterUpdate, afterUpdate, "completed");
-    submitInsertion(token, afterUpdate).andExpect(status().isOk())
-        .andExpect(jsonPath("$.attemptScore.score").value(450))
-        .andExpect(jsonPath("$.newAchievements").isEmpty());
+        .andExpect(jsonPath("$.newAchievements[?(@.id == 'first')]").isEmpty())
+        .andExpect(jsonPath("$.achievements[?(@.id == 'first')]").isEmpty());
 
-    saveAchievementRule(admin, id, "insertion", null, 450, true);
-    seedLegacyInsertionScoring(admin, thresholds, 101, 28);
-    var belowLearner = register("achievement-below-threshold@example.test");
-    String belowToken = bearer(belowLearner);
-    seedInsertionPrerequisites(belowLearner.path("userId").asText());
-    String below = fiveMoveInsertionDeck(belowToken);
-    uploadInsertionLog(belowToken, below, below, "completed");
-    submitInsertion(belowToken, below).andExpect(status().isOk())
-        .andExpect(jsonPath("$.attemptScore.score").value(449))
-        .andExpect(jsonPath("$.newAchievements").isEmpty());
-
-    var newToken = bearer(json.readTree(mvc.perform(post("/api/game/auth/login").contentType("application/json")
-        .content(body(Map.of("email", email, "password", "Learner@12345")))).andExpect(status().isOk())
-        .andReturn().getResponse().getContentAsString()));
-    mvc.perform(get("/api/game/me/completions/{id}", beforeUpdate).header("Authorization", newToken))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore.stars").value(3))
-        .andExpect(jsonPath("$.newAchievements[0].id").value(id));
-    mvc.perform(get("/api/game/me/state").header("Authorization", newToken)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.achievements[*].id").value(Matchers.hasItems(id, "first")));
+    toggleAchievement(admin, "first", true);
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievements[*].id").value(Matchers.hasItem("first")));
+    toggleAchievement(admin, "first", false);
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievements[*].id").value(Matchers.hasItem("first")));
     assertEquals(1, jdbc.queryForObject(
-        "SELECT count(*) FROM player_achievements WHERE user_id=? AND achievement_id=?", Integer.class, uid, id));
+        "select count(*) from player_achievements where user_id = ? and achievement_id = 'first'", Integer.class, uid));
   }
 
-  @Test void awardForOneLinkedRoundUsesVerifiedStage() throws Exception {
+  @Test void fixedAwardsUseAcceptedReceiptAndHideRetiredCustomRules() throws Exception {
     var admin = loginAdmin();
-    String id = saveAchievementRule(admin, null, "linked-list", 2, null, true).path("id").asText();
-    String token = bearer(register("achievement-round@example.test"));
-    var roundTwo = linkedRoute(token, "linked-list", 2);
-    submitLinked(token, roundTwo).andExpect(status().isBadRequest());
-    submitLinked(token, linkedRoute(token, "linked-list", 1)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.newAchievements").isEmpty());
-    var wrongStage = new LinkedHashMap<>(roundTwo);
-    wrongStage.put("stage", 1);
-    submitLinked(token, wrongStage).andExpect(status().isBadRequest());
-    submitLinked(token, roundTwo).andExpect(status().isOk()).andExpect(jsonPath("$.newAchievements[0].id").value(id));
-    submitLinked(token, linkedRoute(token, "linked-list", 3)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.newAchievements").isEmpty());
+    seedLegacyInsertionScoring(admin, List.of(100, 300, 450), 100);
+    var learner = register("achievement-receipt@example.test");
+    String token = bearer(learner);
+    String uid = learner.path("userId").asText();
+    seedInsertionPrerequisites(uid);
+    String attempt = fiveMoveInsertionDeck(token);
+    uploadInsertionLog(token, attempt, attempt, "completed");
+    submitInsertion(token, attempt).andExpect(status().isOk())
+        .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")));
+
+    long revision = jdbc.queryForObject("update achievement_rule_clock set revision = revision + 1 returning revision", Long.class);
+    jdbc.update("""
+        insert into achievement_rule_versions(revision, rule_id, name, description, icon, lesson_id, enabled)
+        values (?, 'historical-rule', 'Old custom rule', 'History', 'first', 'insertion', true)
+        """, revision);
+    jdbc.update("""
+        insert into player_achievements(user_id, achievement_id, revision, client_attempt_id)
+        values (?, 'historical-rule', ?, ?)
+        """, uid, revision, attempt);
+    toggleAchievement(admin, "first", false);
+    mvc.perform(get("/api/game/me/completions/{id}", attempt).header("Authorization", token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")))
+        .andExpect(jsonPath("$.newAchievements[?(@.id == 'historical-rule')]").isEmpty());
+    submitInsertion(token, attempt).andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievements[?(@.id == 'historical-rule')]").isEmpty())
+        .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")));
   }
 
-  @Test void legacyBadgesAreReconciledFromServerProgressAndActivityDays() throws Exception {
+  @Test void fixedBadgesAreReconciledFromServerProgressAndActivityDays() throws Exception {
     var learner = register("legacy-achievement-fixture@example.test");
     String uid = learner.path("userId").asText();
     String token = bearer(learner);
@@ -515,29 +512,46 @@ class SharedGameIntegrationTest {
         }
       }
     }
-    for (int day = 1; day <= 3; day++) {
+    for (int day = 1; day <= 30; day++) {
       jdbc.update("""
           INSERT INTO learner_activity_days(user_id,activity_date,first_activity_at,last_activity_at) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
           """, uid, LocalDate.of(2026, 1, day));
     }
     var first = getState(token).path("achievements");
-    assertEquals(4, first.size());
     var ids = new HashSet<String>();
     first.forEach(item -> ids.add(item.path("id").asText()));
-    assertEquals(Set.of("first", "region", "streak", "all"), ids);
+    assertEquals(Set.of("first", "region", "streak", "all", "account",
+        "lessons-5", "lessons-10", "lessons-20", "lessons-30", "topics-3",
+        "topic-array", "topic-linked", "topic-stack", "topic-queue", "topic-tree", "topic-graph",
+        "sorting-master", "search-master", "matrix-master", "streak-2", "streak-7", "streak-14", "streak-30"), ids);
     assertEquals(first, getState(token).path("achievements"));
-    assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM player_achievements WHERE user_id=?", Integer.class, uid));
+    assertEquals(ids.size(), jdbc.queryForObject("SELECT count(*) FROM player_achievements WHERE user_id=?", Integer.class, uid));
   }
 
-  private JsonNode saveAchievementRule(MockHttpSession admin, String id, String lesson, Integer round,
-                                       Integer minimumScore, boolean enabled) throws Exception {
-    var form = json.createObjectNode().put("name", "Achievement fixture").put("description", "Verified result")
-        .put("icon", "first").put("lessonId", lesson).put("enabled", enabled);
-    if (round != null) form.put("round", round);
-    if (minimumScore != null) form.put("minimumScore", minimumScore);
-    var request = id == null ? post("/api/admin/achievements") : put("/api/admin/achievements/{id}", id);
-    return json.readTree(mvc.perform(request.session(admin).with(csrf()).contentType("application/json").content(body(form)))
-        .andExpect(id == null ? status().isCreated() : status().isOk()).andReturn().getResponse().getContentAsString());
+  @Test void streakMilestonesIgnoreGapsAndHonorAvailability() throws Exception {
+    var tokenData = register("achievement-streak-gaps@example.test");
+    String token = bearer(tokenData);
+    String uid = tokenData.path("userId").asText();
+    for (int day : List.of(1, 2, 3, 4, 5, 6, 8)) {
+      jdbc.update("""
+          insert into learner_activity_days(user_id, activity_date, first_activity_at, last_activity_at)
+          values (?, ?, current_timestamp, current_timestamp)
+          """, uid, LocalDate.of(2026, 1, day));
+    }
+    var admin = loginAdmin();
+    toggleAchievement(admin, "streak-2", false);
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievements[*].id").value(Matchers.hasItems("account", "streak")))
+        .andExpect(jsonPath("$.achievements[?(@.id == 'streak-2' || @.id == 'streak-7')]").isEmpty());
+    toggleAchievement(admin, "streak-2", true);
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievements[*].id").value(Matchers.hasItem("streak-2")));
+  }
+
+  private void toggleAchievement(MockHttpSession admin, String id, boolean enabled) throws Exception {
+    mvc.perform(put("/api/admin/achievements/{id}", id).session(admin).with(csrf()).contentType("application/json")
+        .content(body(Map.of("enabled", enabled))))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id)).andExpect(jsonPath("$.enabled").value(enabled));
   }
 
   private static final List<Integer> INSERTION_INPUT = List.of(2, 3, 4, 1, 5, 6, 7, 8);
@@ -740,7 +754,11 @@ class SharedGameIntegrationTest {
       submitSearch(token, invalid).andExpect(status().isBadRequest());
       for(int retry=0;retry<2;retry++) mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(completion)))
           .andExpect(status().isOk());
-      assertFalse(getState(token).path("completed").path(id).asBoolean(),id);
+      var state = getState(token);
+      assertFalse(state.path("completed").path(id).asBoolean(),id);
+      boolean assignmentEarned = java.util.stream.StreamSupport.stream(state.path("achievements").spliterator(), false)
+          .anyMatch(badge -> "assignment-first".equals(badge.path("id").asText()));
+      assertEquals(id.equals(ids.getLast()), assignmentEarned, "Award only after the full set is complete");
     }
     assertEquals(6,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
     assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?",Integer.class,uid));
@@ -1125,6 +1143,7 @@ class SharedGameIntegrationTest {
           .andExpect(jsonPath("$.player.score").value(100));
     } finally {
       transaction.executeWithoutResult(status -> {
+        jdbc.update("DELETE FROM player_achievements WHERE user_id=?", uid);
         jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", uid);
         jdbc.update("DELETE FROM completion_records WHERE user_id=?", uid);
         jdbc.update("DELETE FROM audit_events WHERE actor_id=?", uid);

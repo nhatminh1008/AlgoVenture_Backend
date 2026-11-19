@@ -359,6 +359,7 @@ class BubbleInteractionIntegrationTest {
     } finally {
       transaction.executeWithoutResult(status -> {
         jdbc.update("DELETE FROM lesson_attempt_scores WHERE user_id=?", learner);
+        jdbc.update("DELETE FROM player_achievements WHERE user_id=?", learner);
         jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", learner);
         jdbc.update("DELETE FROM completion_records WHERE user_id=?", learner);
         jdbc.update("DELETE FROM learning_attempts WHERE user_id=?", learner);
@@ -378,7 +379,7 @@ class BubbleInteractionIntegrationTest {
     String token = register(name);
     String learner = accounts.byEmail(name + "@example.test").id();
     String fault = "receipt_fault_" + suffix;
-    var tables = List.of("lesson_attempt_scores", "accepted_attempts", "completion_records",
+    var tables = List.of("player_achievements", "lesson_attempt_scores", "accepted_attempts", "completion_records",
         "lesson_progress", "learner_activity_days");
     try {
       UUID attempt = verifiedHardAttempt(token, null);
@@ -403,9 +404,13 @@ class BubbleInteractionIntegrationTest {
         submitBubble(token, attempt, null).andExpect(status().isOk()).andExpect(jsonPath("$.completed.bubble").value(true));
       }
       for (String table : tables) {
+        if ("player_achievements".equals(table)) continue;
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE user_id=?",
             Integer.class, learner), table);
       }
+      assertEquals(1, jdbc.queryForObject("""
+          select count(*) from player_achievements where user_id = ? and achievement_id = 'first'
+          """, Integer.class, learner));
       assertEquals(1, lessonCompletions.findLeaderboardCompletions(List.of(learner)).size());
     } finally {
       transaction.executeWithoutResult(status -> {

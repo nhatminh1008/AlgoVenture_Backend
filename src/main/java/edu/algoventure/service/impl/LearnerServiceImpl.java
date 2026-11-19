@@ -31,6 +31,7 @@ import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.repository.QuizAttemptRepository;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.AccountService;
+import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.LearnerService;
 import edu.algoventure.service.PortalService;
 
@@ -61,6 +62,7 @@ public class LearnerServiceImpl implements LearnerService {
   private final AcceptedAttemptRepository acceptedAttempts;
   private final QuizRepository quizzes;
   private final QuizAttemptRepository attempts;
+  private final AchievementService achievements;
 
   public String user(Authentication a) {
     return users.byEmail(a.getName()).id();
@@ -91,6 +93,7 @@ public class LearnerServiceImpl implements LearnerService {
         if (enrollments.existsByUserIdAndClassId(uid, cid))
             throw ApplicationException.validationFailed("Bạn đã tham gia lớp này.");
         enrollments.saveAndFlush(new Enrollment(s.id(), cid, uid));
+        achievements.joinedClassroom(uid);
         return classroom(uid, cid);
   }
 
@@ -276,6 +279,7 @@ public class LearnerServiceImpl implements LearnerService {
     var result = new QuizSubmissionResponse(attempt, id, submittedAt.toInstant().toString(),
         answers, correct, questions.size(), score);
     attempts.save(new QuizAttempt(attempt, uid, id, v.getClientAttemptId().toString(), submittedAt, s.encode(result), score));
+    achievements.submittedQuiz(uid, correct == questions.size());
     return result;
   }
 

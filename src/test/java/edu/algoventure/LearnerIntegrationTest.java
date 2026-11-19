@@ -613,6 +613,16 @@ class LearnerIntegrationTest {
     postJson("/api/learner/classes/join",student,Map.of("code",classroom.path("inviteCode").asText()));
     assertEquals(1,getJson("/api/learner/assignments/"+qid+"/attempts",student).size());
     assertNoGameProfiles(studentEmail, outsiderEmail);
+    assertEquals(3, fixtures.scalar("""
+        select count(*) from player_achievements achievement
+        join app_users account on account.id = achievement.user_id
+        where account.email = ? and achievement.achievement_id in ('class-join', 'quiz-first', 'quiz-perfect')
+        """, Integer.class, studentEmail));
+    assertEquals(0, fixtures.scalar("""
+        select count(*) from player_achievements achievement
+        join app_users account on account.id = achievement.user_id
+        where account.email = ?
+        """, Integer.class, outsiderEmail));
     assertEquals(0, fixtures.scalar("""
         SELECT COUNT(*) FROM completion_records completion
         JOIN app_users account ON account.id = completion.user_id

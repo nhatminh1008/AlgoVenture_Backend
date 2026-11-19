@@ -15,7 +15,6 @@ import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
 
 import java.util.List;
-import java.util.UUID;
 
 import edu.algoventure.dto.request.CreateUserRequest;
 import edu.algoventure.dto.request.SetClassroomLockRequest;
@@ -120,17 +119,10 @@ public class AdminController {
         return achievements.rules();
     }
 
-    @PostMapping("/achievements")
-    @ResponseStatus(HttpStatus.CREATED)
-    public AchievementRuleResponse createAchievement(Authentication authentication,
-                                                     @Valid @RequestBody AchievementRuleRequest request) {
-        return achievements.save(null, adminService.actor(authentication), request);
-    }
-
     @PutMapping("/achievements/{id}")
-    public AchievementRuleResponse updateAchievement(Authentication authentication, @PathVariable UUID id,
+    public AchievementRuleResponse updateAchievement(Authentication authentication, @PathVariable String id,
                                                      @Valid @RequestBody AchievementRuleRequest request) {
-        return achievements.save(id.toString(), adminService.actor(authentication), request);
+        return achievements.setEnabled(id, adminService.actor(authentication), request.enabled());
     }
 
     // Lấy trạng thái các tính năng.
