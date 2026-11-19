@@ -146,9 +146,10 @@ public class GameController {
     @PostMapping("/me/collection-challenges")
     public ResponseEntity<CollectionChallengeResponse> issueCollectionChallenge(Authentication authentication,
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
-            @RequestParam(required = false) String difficulty) {
+            @RequestParam(required = false) String difficulty, @RequestParam(defaultValue = "false") boolean positioning,
+            @RequestParam(defaultValue = "false") boolean ordering) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty));
+                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty, positioning, ordering));
     }
 
     // Cấp đề thử thách đồ thị cho người chơi.

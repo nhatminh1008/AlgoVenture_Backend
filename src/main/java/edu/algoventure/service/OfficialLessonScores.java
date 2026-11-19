@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.domain.game.OfficialLessonResult;
+import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.dto.response.LessonAttemptScore;
@@ -53,18 +54,22 @@ public class OfficialLessonScores {
         int limit = issued.getTimeLimitSeconds() == null ? config.timeLimitFor(issued.getDifficulty()) : issued.getTimeLimitSeconds();
         var proof = request.getActions() == null ? List.<GameplayActionRequest>of() : request.getActions();
         boolean deterministic = OfficialLessonResult.deterministic(lesson);
-        var evidence = evidence(user, id, request, issued);
+        var input = portal.decode(issued.getInputJson(), JsonNode.class);
+        var evidence = evidence(user, id, request, issued, input.hasNonNull("goal") || input.hasNonNull("sortOrder")
+                && (lesson.equals("stack-mixed") || lesson.equals("queue-mixed")));
         if (!deterministic && evidence.isEmpty()) return Optional.empty();
 
         long serverElapsed = Math.max(0, Duration.between(issued.getIssuedAt(), submittedAt).toMillis());
-        var metrics = evidence.orElse(new Evidence(proof.size(), 0, 0, serverElapsed));
+        var metrics = evidence.orElse(new Evidence(proof.size(), 0, 0, serverElapsed, false));
         var value = OfficialLessonResult.grade(lesson, GameDifficulty.fromValue(issued.getDifficulty()),
-                portal.decode(issued.getInputJson(), JsonNode.class), proof, metrics.mistakes(), metrics.finalRoundMistakes(),
+                input, proof, metrics.stageTiming() ? metrics.finalRoundMistakes() : metrics.mistakes(),
+                metrics.finalRoundMistakes(),
                 metrics.elapsedMs(), limit);
         return Optional.of(new LessonAttemptScore(id, null, metrics.moves(), metrics.mistakes(), value.score(), value.stars()));
     }
 
-    private Optional<Evidence> evidence(String user, String id, CompleteLessonRequest request, GameChallenge issued) {
+    private Optional<Evidence> evidence(String user, String id, CompleteLessonRequest request, GameChallenge issued,
+                                        boolean replayedCollection) {
         String lesson = issued.getLessonId();
         var attempt = attempts.findById(new LearningAttemptId(user, id)).filter(row -> lesson.equals(row.getLessonId())
                 && row.getStatus() == AttemptStatus.COMPLETED).orElse(null);
@@ -83,6 +88,9 @@ public class OfficialLessonScores {
 
         Instant pause = null;
         long pausedMs = 0;
+        Long stageStartMs = null;
+        boolean stagedTiming = MatrixTrace.supports(lesson) || TreeWorkTrace.supports(lesson)
+                || "tree-dfs".equals(lesson) || "tree-bfs".equals(lesson);
         int mistakes = 0, finalRoundMistakes = 0, moves = 0;
         for (var row : rows) {
             switch (row.getKind()) {
@@ -92,7 +100,19 @@ public class OfficialLessonScores {
                     pausedMs += Duration.between(pause, row.getReceivedAt()).toMillis();
                     pause = null;
                 }
-                case "stage" -> finalRoundMistakes = 0;
+                case "stage" -> {
+                    finalRoundMistakes = 0;
+                    if (stagedTiming) {
+                        var event = portal.decode(row.getRawEvent(), JsonNode.class);
+                        var boundary = event.path("details").path("activePlayMs");
+                        if (!boundary.isMissingNode()) {
+                            long elapsed = boundary.asLong(-1);
+                            if (!boundary.isIntegralNumber() || elapsed < (stageStartMs == null ? 0 : stageStartMs)
+                                    || elapsed > event.path("elapsedMs").asLong() + 1000) return Optional.empty();
+                            stageStartMs = elapsed;
+                        } else if (stageStartMs != null) return Optional.empty();
+                    }
+                }
                 case "action", "move" -> {
                     var item = portal.decode(row.getEvaluation(), JsonNode.class);
                     if (!item.path("serverVerified").asBoolean() || !item.path("inputVerified").asBoolean()) {
@@ -100,7 +120,7 @@ public class OfficialLessonScores {
                         if ("undo_control".equals(item.path("reason").asText())
                                 && !hasUndoGesture(lesson, portal.decode(row.getRawEvent(), JsonNode.class))) return Optional.empty();
                     } else if (item.path("correct").asBoolean()) {
-                        moves++;
+                        if (!replayedCollection || !"check".equals(portal.decode(row.getRawEvent(), JsonNode.class).path("action").asText())) moves++;
                     } else {
                         mistakes++;
                         finalRoundMistakes++;
@@ -117,8 +137,10 @@ public class OfficialLessonScores {
         long activeMs = reported.isIntegralNumber() ? reported.longValue() : totalMs - pausedMs;
         if (activeMs < 0 || activeMs > totalMs + 1000 || (reported.isIntegralNumber() && !bubble
                 && activeMs > end.path("elapsedMs").asLong() + 1000)) return Optional.empty();
-        if (!bubble && !MatrixTrace.supports(lesson)) moves = request.getActions() == null ? moves : request.getActions().size();
-        return Optional.of(new Evidence(Math.min(128, moves), mistakes, finalRoundMistakes, activeMs));
+        if (stageStartMs != null && (!reported.isIntegralNumber() || activeMs < stageStartMs)) return Optional.empty();
+        if (!bubble && !MatrixTrace.supports(lesson) && !replayedCollection) moves = request.getActions() == null ? moves : request.getActions().size();
+        return Optional.of(new Evidence(Math.min(128, moves), mistakes, finalRoundMistakes,
+                stageStartMs == null ? activeMs : activeMs - stageStartMs, stageStartMs != null));
     }
 
     private boolean validMetadata(JsonNode metadata, CompleteLessonRequest request, GameChallenge issued) {
@@ -144,7 +166,7 @@ public class OfficialLessonScores {
         };
     }
 
-    private record Evidence(int moves, int mistakes, int finalRoundMistakes, long elapsedMs) {}
+    private record Evidence(int moves, int mistakes, int finalRoundMistakes, long elapsedMs, boolean stageTiming) {}
 
     public void persist(String userId, LessonAttemptScore result) {
         jdbc.update("""

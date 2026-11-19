@@ -4,21 +4,28 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.LessonConfiguration;
+import edu.algoventure.domain.game.SortOrder;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.CollectionChallengeResponse;
 import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.GameDifficulty;
+import edu.algoventure.enums.AttemptStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
+import edu.algoventure.model.LearningAttemptId;
+import edu.algoventure.model.LearningInteractionId;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
+import edu.algoventure.repository.LearningAttemptRepository;
+import edu.algoventure.repository.LearningInteractionRepository;
 
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.IntStream;
@@ -36,9 +43,12 @@ public class CollectionChallengeService {
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final LearningAttemptRepository attempts;
+    private final LearningInteractionRepository interactions;
 
     @Transactional
-    public CollectionChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, String requestedDifficulty) {
+    public CollectionChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, String requestedDifficulty,
+                                             boolean positioning, boolean ordering) {
         if (!CollectionTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -57,12 +67,32 @@ public class CollectionChallengeService {
                 : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimitFor(difficulty.value());
         List<Integer> input = config != null && CollectionTrace.supportsCustomInput(lessonId) && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(difficulty);
+        boolean mixed = CollectionMixedTrace.supports(lessonId);
+        String sortOrder = ordering && mixed ? SortOrder.resolve("random") : null;
+        if (sortOrder != null) {
+            boolean queue = "queue-mixed".equals(lessonId);
+            while (CollectionMixedTrace.inOrder(queue, input, sortOrder)) input = createInput(difficulty);
+        }
         String id = portal.id();
-        Object snapshot = CollectionMixedTrace.supports(lessonId)
-                ? Map.of("input", input, "difficulty", difficulty.value())
-                : Map.of("input", input, "collectionRulesVersion", 1);
+        var goal = positioning && mixed && sortOrder == null && difficulty != GameDifficulty.HARD
+                ? newGoal(lessonId, difficulty) : null;
+        var snapshot = new LinkedHashMap<String, Object>();
+        snapshot.put("input", input);
+        if (mixed) snapshot.put("difficulty", difficulty.value());
+        else snapshot.put("collectionRulesVersion", 1);
+        if (goal != null) snapshot.put("goal", goal);
+        if (sortOrder != null) snapshot.put("sortOrder", sortOrder);
         challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit));
-        return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit);
+        return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit, goal, sortOrder);
+    }
+
+    private CollectionMixedTrace.Goal newGoal(String lesson, GameDifficulty difficulty) {
+        int size = CollectionMixedTrace.inputSize(difficulty);
+        int card = RANDOM.nextInt(size);
+        int positions = card == size - 1 ? size : size - 1;
+        var valid = IntStream.range(0, positions).mapToObj(position -> new CollectionMixedTrace.Goal(card, position))
+                .filter(goal -> CollectionMixedTrace.validGoal("queue-mixed".equals(lesson), difficulty, goal)).toList();
+        return valid.get(RANDOM.nextInt(valid.size()));
     }
 
     static GameDifficulty assignedDifficulty(String lessonId, Map<String, Object> config) {
@@ -89,7 +119,9 @@ public class CollectionChallengeService {
         var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());
         var snapshot = portal.decode(challenge.getInputJson(), JsonNode.class);
         boolean complete;
-        if (CollectionMixedTrace.supports(challenge.getLessonId())) {
+        if (CollectionMixedTrace.supports(challenge.getLessonId()) && (snapshot.hasNonNull("goal") || snapshot.hasNonNull("sortOrder"))) {
+            complete = verifiedGameplayLog(userId, request, challenge);
+        } else if (CollectionMixedTrace.supports(challenge.getLessonId())) {
             var values = new ArrayList<Integer>();
             snapshot.path("input").forEach(value -> values.add(value.intValue()));
             complete = CollectionMixedTrace.validInput(values, difficulty)
@@ -103,5 +135,23 @@ public class CollectionChallengeService {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài Stack/Queue.");
         }
         return difficulty;
+    }
+
+    private boolean verifiedGameplayLog(String userId, CompleteLessonRequest request, GameChallenge challenge) {
+        String id = challenge.getId();
+        var attempt = attempts.findById(new LearningAttemptId(userId, id))
+                .filter(row -> row.getStatus() == AttemptStatus.COMPLETED && challenge.getLessonId().equals(row.getLessonId()))
+                .orElse(null);
+        if (attempt == null) return false;
+        var metadata = portal.decode(attempt.getMetadata(), JsonNode.class);
+        if (request.getStage() != 1 || metadata.path("stage").asInt() != 1
+                || !id.equals(metadata.path("serverChallengeId").asText())
+                || !"gameplay-v1".equals(metadata.path("engineVersion").asText())
+                || !challenge.getDifficulty().equals(metadata.path("difficulty").asText())
+                || !Objects.equals(challenge.getAssignmentId(), metadata.path("assignmentId").asText(null))) return false;
+        return interactions.findById(new LearningInteractionId(userId, id, attempt.getEventCount()))
+                .filter(event -> "completed".equals(event.getKind()))
+                .map(event -> portal.decode(event.getEvaluation(), JsonNode.class).path("completionVerified").asBoolean())
+                .orElse(false);
     }
 }

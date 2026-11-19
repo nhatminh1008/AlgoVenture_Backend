@@ -55,6 +55,7 @@ public class GameplayObservationEvaluator {
         private final JsonNode matrixBoards;
         private int matrixStage;
         private boolean matrixCourseValid;
+        private CollectionMixedTrace.Placement placement;
         private final List<GameplayActionRequest> accepted = new ArrayList<>();
         private final Set<String> answered = new HashSet<>();
         private final Map<String, Integer> opportunities = new LinkedHashMap<>();
@@ -74,6 +75,15 @@ public class GameplayObservationEvaluator {
             } catch (RuntimeException ex) {
                 input = null;
                 unavailable = "missing_or_invalid_initial_state";
+            }
+            placement = null;
+            if (input != null && CollectionMixedTrace.supports(lesson)) {
+                boolean queue = "queue-mixed".equals(lesson);
+                if (input.has("sortOrder"))
+                    placement = new CollectionMixedTrace.Placement(queue, SortOrder.values(input), SortOrder.issued(input));
+                else if (input.has("goal"))
+                    placement = new CollectionMixedTrace.Placement(queue,
+                        GameDifficulty.fromValue(input.path("difficulty").asText()), placementGoal(input));
             }
         }
 
@@ -169,9 +179,20 @@ public class GameplayObservationEvaluator {
                 return unavailable(result, "repeated_read_control");
 
             var action = new GameplayActionRequest(event.getAction(), index, target);
-            var next = new ArrayList<>(accepted);
-            next.add(action);
-            boolean correct = validPrefix(lesson, stage, input, next) && validGesture(lesson, input, accepted, event);
+            var state = input;
+            int prefixLength = accepted.size();
+            boolean correct;
+            if (placement != null) {
+                ObjectNode positionState = input.deepCopy();
+                positionState.set("cards", json.valueToTree(placement.cards()));
+                state = positionState;
+                prefixLength = placement.moves();
+                correct = placement.apply(action);
+            } else {
+                var next = new ArrayList<>(accepted);
+                next.add(action);
+                correct = validPrefix(lesson, stage, input, next) && validGesture(lesson, input, accepted, event);
+            }
             if ("round".equals(action.action())) {
                 if (correct) accepted.add(action);
                 result.put("stateChanged", correct);
@@ -182,26 +203,27 @@ public class GameplayObservationEvaluator {
                 result.put("stateChanged", correct);
                 return unavailable(result, correct ? "remove_control" : "invalid_remove_control");
             }
-            String question = questionId(lesson, stage, input, accepted);
+            String question = questionId(lesson, stage, state, accepted);
             int opportunity = opportunities.computeIfAbsent(question, ignored -> opportunities.size() + 1);
             result.put("questionId", question);
             result.put("stage", stage);
-            result.put("inputSnapshot", input.deepCopy());
+            result.put("inputSnapshot", state.deepCopy());
             result.put("acceptedActions", List.copyOf(accepted));
             result.put("serverVerified", true);
             result.put("correct", correct);
             result.put("firstResponse", answered.add(question));
             result.put("opportunity", opportunity);
             result.put("reason", "server_replayed_action");
-            result.put("acceptedPrefixLength", accepted.size());
+            result.put("acceptedPrefixLength", prefixLength);
             if (event.getClientOutcome() != null)
                 result.put("clientOutcomeMatches", correct == "accepted".equals(event.getClientOutcome()));
-            if (correct) accepted.add(action);
+            if (correct && placement == null) accepted.add(action);
             return result;
         }
 
         private boolean completionVerified() {
-            return unavailable == null && input != null && complete(lesson, stage, input, accepted);
+            return unavailable == null && input != null
+                    && (placement == null ? complete(lesson, stage, input, accepted) : placement.finished());
         }
 
         private void checkMatrixStage(GameplayEventRequest event) {
@@ -296,7 +318,7 @@ public class GameplayObservationEvaluator {
         var context = json.createObjectNode();
         context.put("lessonId", lesson);
         context.put("stage", stage);
-        if (CollectionMixedTrace.supports(lesson)) {
+        if (CollectionMixedTrace.supports(lesson) && !input.has("goal") && !input.has("sortOrder")) {
             // Group equivalent decisions across shuffled decks. Parity becomes visible after Peek.
             int step = prefix.size();
             String difficulty = input.path("difficulty").asText();
@@ -379,6 +401,16 @@ public class GameplayObservationEvaluator {
                 var difficulty = GameDifficulty.fromValue(value.path("difficulty").asText());
                 if (!CollectionMixedTrace.validInput(values, difficulty)) return null;
                 normalized.put("difficulty", difficulty.value());
+                if (value.hasNonNull("sortOrder")) {
+                    String order = value.path("sortOrder").asText();
+                    if (value.hasNonNull("goal") || !Set.of("ascending", "descending").contains(order)
+                            || CollectionMixedTrace.inOrder("queue-mixed".equals(lesson), values, order)) return null;
+                    normalized.put("sortOrder", order);
+                } else if (value.hasNonNull("goal")) {
+                    var goal = placementGoal(value);
+                    if (!CollectionMixedTrace.validGoal("queue-mixed".equals(lesson), difficulty, goal)) return null;
+                    normalized.set("goal", json.valueToTree(goal));
+                }
             }
             if (CollectionTrace.singleOperation(lesson) && value.path("collectionRulesVersion").asInt() == 1)
                 normalized.put("collectionRulesVersion", 1);
@@ -596,6 +628,15 @@ public class GameplayObservationEvaluator {
     private List<GameplayActionRequest> collectionSolution(String lesson, JsonNode input) {
         return CollectionMixedTrace.solution(lesson, GameDifficulty.fromValue(input.path("difficulty").asText()),
                 integers(input.path("input"), 4, 8));
+    }
+
+    private CollectionMixedTrace.Goal placementGoal(JsonNode input) {
+        var goal = input.path("goal");
+        var card = goal.path("cardIndex");
+        var position = goal.path("position");
+        if (!card.isIntegralNumber() || !card.canConvertToInt() || !position.isIntegralNumber() || !position.canConvertToInt())
+            return null;
+        return new CollectionMixedTrace.Goal(card.intValue(), position.intValue());
     }
 
     private LinkedStructureTrace.Deck linkedDeck(String lesson, int stage, JsonNode input) {

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.domain.game.*;
 import edu.algoventure.dto.request.GameplayActionRequest;
+import edu.algoventure.enums.GameDifficulty;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,68 @@ import org.junit.jupiter.api.Test;
 class GameplayPrefixTraceTest {
   private static GameplayActionRequest a(String kind, int index) { return new GameplayActionRequest(kind, index); }
   private static GameplayActionRequest a(String kind, int index, int target) { return new GameplayActionRequest(kind, index, target); }
+
+  @Test void everyAvailablePositioningGoalCanBeReachedAndChecked() {
+    for (boolean queue : new boolean[] {false, true}) {
+      String add = queue ? "enqueue" : "push";
+      String remove = queue ? "dequeue" : "pop";
+      for (var difficulty : List.of(GameDifficulty.EASY, GameDifficulty.MEDIUM)) {
+        int size = CollectionMixedTrace.inputSize(difficulty);
+        int initial = size - 1;
+        var outsidePositions = new ArrayList<Integer>();
+        for (int card = 0; card < size; card++) {
+          for (int position = 0; position < size; position++) {
+            var goal = new CollectionMixedTrace.Goal(card, position);
+            if (!CollectionMixedTrace.validGoal(queue, difficulty, goal)) continue;
+            if (card == initial) outsidePositions.add(position);
+            var state = new CollectionMixedTrace.Placement(queue, difficulty, goal);
+            assertFalse(state.apply(a("check", card)));
+            assertFalse(state.apply(a(add, 0)));
+            for (int i = 0; i < initial; i++)
+              assertTrue(state.apply(a(remove, queue ? i : initial - 1 - i)));
+            assertFalse(state.apply(a(remove, 0)));
+            int count = card == initial ? size : initial;
+            var order = new ArrayList<Integer>();
+            for (int i = 0; i < count; i++) if (i != card) order.add(i);
+            order.add(queue ? position : count - 1 - position, card);
+            for (int id : order) assertTrue(state.apply(a(add, id)));
+            assertTrue(state.apply(a("check", card)));
+            assertTrue(state.finished());
+            assertFalse(state.apply(a("peek", card)));
+          }
+        }
+        assertEquals(difficulty == GameDifficulty.EASY ? List.of(0, size - 1)
+            : java.util.stream.IntStream.range(0, size).boxed().toList(), outsidePositions);
+      }
+    }
+  }
+
+  @Test void orderingRoundsFinishAutomaticallyOnlyWhenTheFullDeckIsSorted() {
+    for (boolean queue : new boolean[] {false, true}) {
+      String add = queue ? "enqueue" : "push", remove = queue ? "dequeue" : "pop";
+      for (String order : List.of("ascending", "descending")) {
+        boolean increasing = queue != "descending".equals(order);
+        for (var values : List.of(List.of(12, 1, 17, 10), List.of(8, 4, 13, 6, 2, 15), List.of(12, 1, 17, 10, 9, 7, 5, 14))) {
+          var state = new CollectionMixedTrace.Placement(queue, values, order);
+          int size = values.size();
+          int end = queue ? 0 : size - 1;
+          assertFalse(state.apply(a("check", end)));
+          assertFalse(state.apply(a(add, end)));
+          assertFalse(state.apply(a(remove, queue ? 1 : 0)));
+          for (int i = 0; i < size; i++) assertTrue(state.apply(a(remove, queue ? i : size - 1 - i)));
+          var sorted = java.util.stream.IntStream.range(0, size).boxed()
+              .sorted(java.util.Comparator.comparingInt(id -> increasing ? values.get(id) : -values.get(id))).toList();
+          for (int id : sorted) {
+            assertFalse(state.finished());
+            assertTrue(state.apply(a(add, id)));
+          }
+          assertEquals(sorted, state.cards());
+          assertTrue(state.finished());
+          assertFalse(state.apply(a("peek", sorted.get(end))));
+        }
+      }
+    }
+  }
 
   @Test void matrixGraphRequiresRealBacktracksAndFinishesAtTheGoal() {
     var input = new ObjectMapper().valueToTree(Map.of("rows", 3, "columns", 3, "phase", "traverse",

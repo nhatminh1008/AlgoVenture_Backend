@@ -1,6 +1,7 @@
 package edu.algoventure;
 
 import edu.algoventure.domain.game.CollectionMixedTrace;
+import edu.algoventure.domain.game.SortOrder;
 import edu.algoventure.enums.ClassroomLevel;
 import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.enums.GameDifficulty;
@@ -1619,6 +1620,121 @@ class SharedGameIntegrationTest {
           .andExpect(status().isOk()).andExpect(jsonPath("$.predictionTarget").value("next_action"))
           .andExpect(jsonPath("$.observationCount").value(totalDecisions))
           .andExpect(jsonPath("$.knowledgeComponents[0].correctCount").value(totalDecisions - 3));
+    }
+  }
+
+  @Test void positioningRoundsReplayAReusableTrayAndAcceptMoreThan128Moves() throws Exception {
+    String token = bearer(register("collection-placement@example.test"));
+    for (String lesson : List.of("stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek")) {
+      var set = issueMapChallenge(token, "collection", lesson, "easy");
+      submitSearch(token, collectionCompletion(set, lesson)).andExpect(status().isOk());
+    }
+    for (String lesson : List.of("stack-mixed", "queue-mixed")) {
+      boolean queue = lesson.startsWith("queue-");
+      String add = queue ? "enqueue" : "push";
+      String remove = queue ? "dequeue" : "pop";
+      for (var difficulty : List.of(GameDifficulty.EASY, GameDifficulty.MEDIUM)) {
+        var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+            .param("lessonId", lesson).param("difficulty", difficulty.value()).param("positioning", "true"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String id = issued.path("clientAttemptId").asText();
+        var goal = json.treeToValue(issued.get("goal"), CollectionMixedTrace.Goal.class);
+        assertTrue(CollectionMixedTrace.validGoal(queue, difficulty, goal));
+        var proof = Map.<String, Object>of("clientAttemptId", id, "lessonId", lesson, "stage", 1);
+        submitSearch(token, proof).andExpect(status().isBadRequest());
+
+        int initial = CollectionMixedTrace.initialGoalCards(difficulty);
+        int end = queue ? 0 : initial - 1;
+        var snapshot = Map.of("input", issued.path("input"), "difficulty", difficulty.value(), "goal", goal);
+        var events = json.createArrayNode();
+        String now = Instant.now().toString();
+        insertionEvent(events, now, "started").set("inputSnapshot", json.valueToTree(snapshot));
+        insertionEvent(events, now, "action").put("action", "check").put("index", goal.cardIndex()).put("clientOutcome", "rejected");
+        for (int i = 0; i < 130; i++)
+          insertionEvent(events, now, "action").put("action", "peek").put("index", end);
+        for (int i = 0; i < initial; i++)
+          insertionEvent(events, now, "action").put("action", remove).put("index", queue ? i : initial - 1 - i);
+        int required = goal.cardIndex() == initial ? initial + 1 : initial;
+        var order = new ArrayList<Integer>();
+        for (int i = 0; i < required; i++) if (i != goal.cardIndex()) order.add(i);
+        order.add(queue ? goal.position() : required - 1 - goal.position(), goal.cardIndex());
+        for (int card : order)
+          insertionEvent(events, now, "action").put("action", add).put("index", card);
+        insertionEvent(events, now, "action").put("action", "check").put("index", goal.cardIndex());
+        insertionEvent(events, now, "completed").put("clientTimeScore", 950)
+            .putObject("details").put("activePlayMs", 10);
+        ObjectNode log = json.valueToTree(Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", lesson,
+            "difficulty", difficulty.value(), "mode", "play", "source", "map", "stage", 1,
+            "startedAt", now, "serverChallengeId", id, "inputSnapshot", snapshot));
+        log.set("events", events);
+        mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
+            .header("Authorization", token).contentType("application/json").content(body(log)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").value(950));
+        submitSearch(token, proof).andExpect(status().isOk())
+            .andExpect(jsonPath("$.attemptScore.score").value(difficulty == GameDifficulty.EASY ? 275 : 475))
+            .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(1));
+        assertFalse(getState(token).path("completed").path(lesson).asBoolean());
+      }
+      mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+          .param("lessonId", lesson).param("difficulty", "hard").param("positioning", "true"))
+          .andExpect(status().isCreated()).andExpect(jsonPath("$.goal").doesNotExist());
+    }
+  }
+
+  @Test void mixedCollectionOrderingIsIssuedReplayedAndSavedFromOperations() throws Exception {
+    String token = bearer(register("collection-ordering@example.test"));
+    for (String lesson : List.of("stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek")) {
+      var set = issueMapChallenge(token, "collection", lesson, "easy");
+      submitSearch(token, collectionCompletion(set, lesson)).andExpect(status().isOk());
+    }
+    for (String lesson : List.of("stack-mixed", "queue-mixed")) {
+      boolean queue = lesson.startsWith("queue-");
+      for (var difficulty : GameDifficulty.values()) {
+        var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+            .param("lessonId", lesson).param("difficulty", difficulty.value()).param("ordering", "true"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.goal").doesNotExist())
+            .andReturn().getResponse().getContentAsString());
+        String id = issued.path("clientAttemptId").asText();
+        String order = issued.path("sortOrder").asText();
+        assertTrue(List.of("ascending", "descending").contains(order));
+        var values = SortOrder.values(issued);
+        assertTrue(CollectionMixedTrace.validInput(values, difficulty));
+        assertFalse(CollectionMixedTrace.inOrder(queue, values, order));
+        int size = values.size();
+        var proof = Map.<String, Object>of("clientAttemptId", id, "lessonId", lesson, "stage", 1);
+        submitSearch(token, proof).andExpect(status().isBadRequest());
+
+        var snapshot = Map.of("input", values, "difficulty", difficulty.value(), "sortOrder", order);
+        var events = json.createArrayNode();
+        String now = Instant.now().toString();
+        insertionEvent(events, now, "started").set("inputSnapshot", json.valueToTree(snapshot));
+        String add = queue ? "enqueue" : "push", remove = queue ? "dequeue" : "pop";
+        insertionEvent(events, now, "action").put("action", add).put("index", 0).put("clientOutcome", "rejected");
+        for (int i = 0; i < size; i++)
+          insertionEvent(events, now, "action").put("action", remove).put("index", queue ? i : size - 1 - i);
+        boolean increasing = queue != "descending".equals(order);
+        var sorted = java.util.stream.IntStream.range(0, size).boxed()
+            .sorted(java.util.Comparator.comparingInt(card -> increasing ? values.get(card) : -values.get(card))).toList();
+        for (int card : sorted)
+          insertionEvent(events, now, "action").put("action", add).put("index", card);
+        insertionEvent(events, now, "completed").put("clientTimeScore", 950)
+            .putObject("details").put("activePlayMs", 10);
+        ObjectNode log = json.valueToTree(Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", lesson,
+            "difficulty", difficulty.value(), "mode", "play", "source", "map", "stage", 1,
+            "startedAt", now, "serverChallengeId", id, "inputSnapshot", snapshot));
+        log.set("events", events);
+        mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
+            .header("Authorization", token).contentType("application/json").content(body(log)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").value(950));
+        submitSearch(token, proof).andExpect(status().isOk())
+            .andExpect(jsonPath("$.attemptScore.score").value(switch (difficulty) {
+              case EASY -> 275;
+              case MEDIUM -> 475;
+              case HARD -> 1175;
+            }))
+            .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(1))
+            .andExpect(jsonPath("$.attemptScore.validMoves").value(2 * size));
+      }
     }
   }
 
