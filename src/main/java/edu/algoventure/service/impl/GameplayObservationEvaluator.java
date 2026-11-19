@@ -14,6 +14,7 @@ import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.domain.game.SearchTrace;
 import edu.algoventure.domain.game.SortTrace;
+import edu.algoventure.domain.game.TreeTraversalTrace;
 import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.dto.request.GameplayEventRequest;
@@ -68,7 +69,7 @@ public class GameplayObservationEvaluator {
             this.stage = stage;
             this.serverInput = serverInput;
             treeRounds = TreeWorkTrace.supports(lesson) ? "rounds"
-                    : Set.of("tree-dfs", "tree-bfs").contains(lesson) ? "sizes" : null;
+                    : TreeTraversalTrace.supports(lesson) ? "sizes" : null;
             matrixBoards = serverInput && MatrixTrace.supports(lesson) && input != null ? input.path("boards") : null;
             setInput(matrixBoards == null ? input : matrixBoards.path(0));
         }
@@ -202,6 +203,9 @@ public class GameplayObservationEvaluator {
                 return unavailable(result, "repeated_read_control");
 
             var action = new GameplayActionRequest(event.getAction(), index, target);
+            int traversalRound = input.path("roundIndex").asInt() + treeStage;
+            var traversalPlan = TreeTraversalTrace.supports(lesson) ? input.path("rounds").path(traversalRound - 1) : null;
+            String traversalOrder = traversalPlan == null ? null : traversalPlan.path("order").asText(null);
             var state = input;
             int prefixLength = accepted.size();
             boolean correct;
@@ -214,7 +218,8 @@ public class GameplayObservationEvaluator {
             } else {
                 var next = new ArrayList<>(accepted);
                 next.add(action);
-                correct = validPrefix(lesson, stage, input, next) && validGesture(lesson, input, accepted, event);
+                correct = (traversalOrder == null || Objects.equals(target, traversalRound - 1))
+                        && validPrefix(lesson, stage, input, next) && validGesture(lesson, input, accepted, event);
             }
             if ("round".equals(action.action())) {
                 if (correct) accepted.add(action);
@@ -230,6 +235,10 @@ public class GameplayObservationEvaluator {
             int opportunity = opportunities.computeIfAbsent(question, ignored -> opportunities.size() + 1);
             result.put("questionId", question);
             result.put("stage", stage);
+            if (traversalOrder != null) {
+                result.put("treeTraversal", Map.of("stage", traversalRound, "order", traversalOrder,
+                        "nodeCount", traversalPlan.path("nodes").size()));
+            }
             result.put("inputSnapshot", state.deepCopy());
             result.put("acceptedActions", List.copyOf(accepted));
             result.put("serverVerified", true);
@@ -249,6 +258,11 @@ public class GameplayObservationEvaluator {
                 return matrixCourseValid && completionVerified() ? matrixStage : 0;
             if (treeRounds == null || !treeCourseValid || unavailable != null || input == null
                     || input.path(treeRounds).size() != 3 || input.path("roundIndex").asInt() != 0) return 0;
+            if (TreeTraversalTrace.supports(lesson)) {
+                int required = 0;
+                for (int i = 0; i < treeStage; i++) required += input.path("sizes").get(i).intValue();
+                return accepted.size() == required ? treeStage : 0;
+            }
             ObjectNode throughStage = input.deepCopy();
             var rounds = throughStage.putArray(treeRounds);
             for (int i = 0; i < treeStage; i++) rounds.add(input.path(treeRounds).get(i));
@@ -400,7 +414,7 @@ public class GameplayObservationEvaluator {
 
     private boolean sameFullCourse(String lesson, JsonNode first, JsonNode second) {
         if (first == null || second == null || !first.isObject() || !second.isObject()) return false;
-        String field = TreeWorkTrace.supports(lesson) ? "rounds" : Set.of("tree-dfs", "tree-bfs").contains(lesson) ? "sizes" : null;
+        String field = TreeWorkTrace.supports(lesson) ? "rounds" : TreeTraversalTrace.supports(lesson) ? "sizes" : null;
         if (field == null || first.path(field).size() != 3 || second.path(field).size() != 3) return false;
         ObjectNode a = first.deepCopy(), b = second.deepCopy();
         a.remove("roundIndex");
@@ -500,26 +514,42 @@ public class GameplayObservationEvaluator {
             } else if (!serverInput && !List.of(8, 3, 6, 1, 2, 5, 9).subList(0, stage + 4).equals(values)) return null;
             normalized.put("stage", stage);
             normalized.set("values", json.valueToTree(values));
-        } else if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) {
+        } else if (TreeTraversalTrace.supports(lesson)) {
             boolean breadth = "tree-bfs".equals(lesson);
             List<Integer> sizes = integers(value.path("sizes"), 1, 3);
             int offset = value.path("roundIndex").asInt(0);
+            boolean flexible = breadth && value.path("flexibleWithinLevel").asBoolean(false);
             if (sizes == null || offset < 0 || offset > 2 || sizes.size() < 3 && offset + sizes.size() > 3
                     || value.path("breadthFirst").asBoolean(!breadth) != breadth) return null;
-            for (int i = 0; i < sizes.size(); i++)
-                if (sizes.get(i) != (breadth ? 3 + 2 * (sizes.size() == 3 ? i : offset + i) : 7)) return null;
+
+            var rounds = value.path("rounds");
+            boolean hasRounds = !rounds.isMissingNode() && !rounds.isNull();
+            if (hasRounds && (!rounds.isArray() || rounds.size() != 3 || sizes.size() != 3)) return null;
+            boolean randomRules = hasRounds && rounds.get(0).hasNonNull("order");
+            if (randomRules && flexible) return null;
+            for (int i = 0; i < sizes.size(); i++) {
+                int size = sizes.get(i);
+                if (randomRules ? !TreeTraversalTrace.validSize(size, i)
+                        : size != TreeTraversalTrace.legacySize(breadth, sizes.size() == 3 ? i : offset + i)) return null;
+            }
+
             normalized.put("breadthFirst", breadth);
-            normalized.put("flexibleWithinLevel", breadth && value.path("flexibleWithinLevel").asBoolean(false));
+            normalized.put("flexibleWithinLevel", flexible);
             normalized.put("roundIndex", offset);
             normalized.set("sizes", json.valueToTree(sizes));
-            if (value.hasNonNull("rounds")) {
-                var rounds = value.path("rounds");
-                if (!rounds.isArray() || rounds.size() != 3 || sizes.size() != 3) return null;
+            if (hasRounds) {
                 var issuedRounds = normalized.putArray("rounds");
                 for (int i = 0; i < rounds.size(); i++) {
-                    var nodes = rounds.get(i).path("nodes");
-                    if (!validTraversalNodes(nodes, sizes.get(i))) return null;
-                    issuedRounds.addObject().set("nodes", nodes);
+                    var plan = rounds.get(i);
+                    var nodes = plan.path("nodes");
+                    if (!validTraversalNodes(nodes, sizes.get(i), randomRules)) return null;
+                    var verified = issuedRounds.addObject();
+                    verified.set("nodes", nodes);
+                    if (randomRules) {
+                        var order = plan.path("order");
+                        if (!order.isTextual() || !TreeTraversalTrace.validOrder(breadth, order.textValue())) return null;
+                        verified.put("order", order.textValue());
+                    } else if (plan.hasNonNull("order")) return null;
                 }
                 if (value.hasNonNull("nodes") && !value.get("nodes").equals(rounds.get(offset).path("nodes"))) return null;
             }
@@ -547,12 +577,17 @@ public class GameplayObservationEvaluator {
         return normalized;
     }
 
-    private boolean validTraversalNodes(JsonNode nodes, int count) {
-        if (!nodes.isObject() || nodes.size() != count) return false;
+    private boolean validTraversalNodes(JsonNode nodes, int count, boolean randomRules) {
+        if (!nodes.isObject() || nodes.size() != count || !nodes.has("0")) return false;
         Set<Integer> values = new HashSet<>();
-        for (int slot = 0; slot < count; slot++) {
-            var number = nodes.path(Integer.toString(slot));
-            if (!number.isIntegralNumber() || !number.canConvertToInt() || number.intValue() < 1
+        for (var entry : nodes.properties()) {
+            String key = entry.getKey();
+            if (!key.matches("0|[1-9][0-9]?")) return false;
+            int slot = Integer.parseInt(key);
+            var number = entry.getValue();
+            if (!TreeTraversalTrace.validSlot(slot) || !randomRules && slot >= count
+                    || slot != 0 && !nodes.has(Integer.toString((slot - 1) / 2))
+                    || !number.isIntegralNumber() || !number.canConvertToInt() || number.intValue() < 1
                     || number.intValue() > 99 || !values.add(number.intValue())) return false;
         }
         return true;
@@ -619,7 +654,7 @@ public class GameplayObservationEvaluator {
                 return LinkedStructureTrace.validatePrefix(lesson, stage, linkedDeck(lesson, stage, input), actions);
             if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson))
                 return linkedPrefix(input, actions, false);
-            if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson))
+            if (TreeTraversalTrace.supports(lesson))
                 return treeTraversalPrefix(input, actions, false);
             if (TreeWorkTrace.supports(lesson)) return treeWorkPrefix(lesson, input, actions, false);
             if (lesson.startsWith("matrix")) return MatrixTrace.validatePrefix(lesson, input, actions);
@@ -649,7 +684,7 @@ public class GameplayObservationEvaluator {
                 return LinkedStructureTrace.verifies(lesson, stage, linkedDeck(lesson, stage, input), actions);
             if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson))
                 return linkedPrefix(input, actions, true);
-            if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson))
+            if (TreeTraversalTrace.supports(lesson))
                 return treeTraversalPrefix(input, actions, true);
             if (TreeWorkTrace.supports(lesson)) return treeWorkPrefix(lesson, input, actions, true);
             if (lesson.startsWith("matrix")) return MatrixTrace.verifies(lesson, input, actions);
@@ -715,41 +750,7 @@ public class GameplayObservationEvaluator {
     }
 
     private boolean treeTraversalPrefix(JsonNode input, List<GameplayActionRequest> actions, boolean requireComplete) {
-        List<Integer> sizes = integers(input.path("sizes"), 1, 3);
-        int roundOffset = input.path("roundIndex").asInt(0);
-        if (sizes.size() == 3) sizes = sizes.subList(roundOffset, sizes.size());
-        int required = sizes.stream().mapToInt(Integer::intValue).sum();
-        if (actions.size() > required || requireComplete && actions.size() != required) return false;
-        int cursor = 0;
-        for (int round = 0; round < sizes.size(); round++) {
-            int count = sizes.get(round), actualRound = round + roundOffset;
-            List<Integer> expected = new ArrayList<>();
-            if (input.path("breadthFirst").asBoolean()) for (int i = 0; i < count; i++) expected.add(i);
-            else visit(0, count, actualRound, expected);
-            Set<Integer> seen = new HashSet<>();
-            for (int step = 0; step < count && cursor < actions.size(); step++) {
-                var action = actions.get(cursor++);
-                int slot = action.index();
-                if (!"visit".equals(action.action()) || !Objects.equals(action.target(), actualRound)
-                        || slot >= count || !seen.add(slot)) return false;
-                if (input.path("flexibleWithinLevel").asBoolean()
-                        ? depth(slot) != depth(expected.get(step)) : slot != expected.get(step)) return false;
-            }
-            if (cursor == actions.size()) return true;
-        }
-        return true;
-    }
-
-    private int depth(int slot) {
-        return 31 - Integer.numberOfLeadingZeros(slot + 1);
-    }
-
-    private void visit(int slot, int count, int order, List<Integer> result) {
-        if (slot >= count) return;
-        if (order == 0) result.add(slot);
-        visit(2 * slot + 1, count, order, result);
-        if (order == 1) result.add(slot);
-        visit(2 * slot + 2, count, order, result);
-        if (order == 2) result.add(slot);
+        var board = json.convertValue(input, TreeTraversalTrace.Board.class);
+        return TreeTraversalTrace.matches(board, actions, input.path("roundIndex").asInt(), requireComplete);
     }
 }

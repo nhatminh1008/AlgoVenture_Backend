@@ -184,9 +184,10 @@ public class GameController {
     @PostMapping("/me/tree-traversal-challenges")
     public ResponseEntity<TreeTraversalChallengeService.IssuedTreeTraversal> issueTreeTraversal(Authentication authentication,
             @RequestParam String lessonId, @RequestParam String client, @RequestParam(required = false) String assignmentId,
-            @RequestParam(defaultValue = "false") boolean includeNodes) {
+            @RequestParam(defaultValue = "false") boolean includeNodes,
+            @RequestParam(defaultValue = "false") boolean randomRules) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes));
+                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes, randomRules));
     }
 
     // Cấp đề thử thách thao tác trên cây.

@@ -405,6 +405,83 @@ class GameplayLoggingIntegrationTest {
   }
 
 
+
+  @ParameterizedTest
+  @ValueSource(strings = {"tree-dfs", "tree-bfs"})
+  void randomizedTraversalUsesTheIssuedRuleAndScoresAllThreeStages(String lesson) throws Exception {
+    String token = register("randomized." + lesson + "@example.test");
+    boolean bfs = lesson.equals("tree-bfs");
+    var response = mvc.perform(post("/api/game/me/tree-traversal-challenges")
+        .header("Authorization", token).param("lessonId", lesson).param("client", "unity")
+        .param("includeNodes", "true").param("randomRules", "true"))
+        .andExpect(status().isCreated()).andReturn().getResponse();
+    var issued = json.readTree(response.getContentAsString());
+    UUID id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var board = (ObjectNode) json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var rounds = issued.path("rounds");
+    assertEquals(rounds, board.path("rounds"));
+    assertFalse(issued.path("flexibleWithinLevel").asBoolean(true));
+
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    for (int round = 0; round < 3; round++) {
+      var plan = rounds.get(round);
+      String rule = plan.path("order").asText();
+      assertTrue((bfs ? List.of("left-first", "right-first") : List.of("preorder", "inorder", "postorder")).contains(rule));
+      var nodes = plan.path("nodes");
+      int size = nodes.size();
+      assertTrue(size >= 5 + round * 3 && size <= 7 + round * 3);
+      var visited = new ArrayList<Integer>();
+      traversedSlots(nodes, 0, bfs ? "preorder" : rule, visited);
+      assertEquals(size, visited.size());
+      if (bfs) {
+        // Numeric slot ordering within a level follows the issued left/right rule.
+        visited.sort(java.util.Comparator.<Integer>comparingInt(slot -> 31 - Integer.numberOfLeadingZeros(slot + 1))
+            .thenComparingInt(slot -> "right-first".equals(rule) ? -slot : slot));
+      }
+      assertEquals(size, board.path("sizes").get(round).asInt());
+      if (round > 0) {
+        var advance = timedLifecycle(events.size() + 1, "stage", 0);
+        advance.put("inputSnapshot", board.deepCopy().put("roundIndex", round));
+        events.add(advance);
+      }
+      // A wrong node must stay in the raw log and not advance the verified prefix.
+      events.add(action(events.size() + 1, "visit", visited.get(1), round, "rejected"));
+      for (int slot : visited) events.add(action(events.size() + 1, "visit", slot, round, "accepted"));
+      var finish = timedLifecycle(events.size() + 1, round == 2 ? "completed" : "stage_completed", 0);
+      finish.put("clientTimeScore", 950);
+      events.add(finish);
+    }
+    var log = payload(lesson, board, events);
+    log.put("difficulty", "hard");
+    log.put("serverChallengeId", id);
+    upload(token, id, log).andExpect(status().isOk());
+    for (int stage = 1; stage <= 3; stage++) assertEarned(id, stage, 950);
+    var all = read(token, id, "").path("events");
+    var decisions = StreamSupport.stream(all.spliterator(), false)
+        .filter(item -> "action".equals(item.path("event").path("kind").asText())).toList();
+    assertEquals(board.path("sizes").get(0).asInt() + board.path("sizes").get(1).asInt()
+        + board.path("sizes").get(2).asInt() + 3, decisions.size());
+    for (var item : decisions) {
+      var evaluation = item.path("evaluation");
+      var context = evaluation.path("treeTraversal");
+      int stage = context.path("stage").asInt();
+      assertTrue(stage >= 1 && stage <= 3);
+      assertEquals(rounds.get(stage - 1).path("order"), context.path("order"));
+      assertEquals(board.path("sizes").get(stage - 1), context.path("nodeCount"));
+      assertTrue(evaluation.path("clientOutcomeMatches").asBoolean());
+    }
+  }
+
+  private void traversedSlots(JsonNode nodes, int slot, String order, List<Integer> result) {
+    if (!nodes.has(Integer.toString(slot))) return;
+    if ("preorder".equals(order)) result.add(slot);
+    traversedSlots(nodes, 2 * slot + 1, order, result);
+    if ("inorder".equals(order)) result.add(slot);
+    traversedSlots(nodes, 2 * slot + 2, order, result);
+    if ("postorder".equals(order)) result.add(slot);
+  }
+
   @Test void leaderboardSumsOnlyTheBestVerifiedClockScorePerDifficulty() throws Exception {
     var token = register("ranked.stage.clocks@example.test");
     fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");

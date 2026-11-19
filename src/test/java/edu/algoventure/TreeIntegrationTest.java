@@ -13,6 +13,7 @@ import edu.algoventure.model.*;
 import edu.algoventure.exception.*;
 import edu.algoventure.security.*;
 import edu.algoventure.integration.*;
+import edu.algoventure.domain.game.SortOrder;
 import edu.algoventure.domain.game.TreeWorkTrace;
 
 
@@ -275,13 +276,13 @@ class TreeIntegrationTest {
     if (assignmentId != null) issue.param("assignmentId", assignmentId);
     var challenge = json.readTree(mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
     var cards = new ArrayList<Integer>();
-    var input = challenge.path("input");
+    var input = SortOrder.normalize(SortOrder.values(challenge), SortOrder.issued(challenge));
     for (int id = 0; id < input.size(); id++) cards.add(id);
     var actions = new ArrayList<Map<String, Object>>();
     for (int i = 0; i < cards.size() - 1; i++) {
       int minimum = i;
       for (int j = i + 1; j < cards.size(); j++)
-        if (input.get(cards.get(j)).asInt() < input.get(cards.get(minimum)).asInt()) minimum = j;
+        if (input.get(cards.get(j)) < input.get(cards.get(minimum))) minimum = j;
       if (minimum != i) {
         actions.add(Map.of("action", "select", "index", cards.get(minimum)));
         Collections.swap(cards, i, minimum);
