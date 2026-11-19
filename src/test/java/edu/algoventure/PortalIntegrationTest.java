@@ -1204,6 +1204,7 @@ class PortalIntegrationTest {
     String token = "Bearer " + registration.path("token").asText();
     String uid = registration.path("userId").asText();
     fixtures.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) VALUES (?,?,?,1,CURRENT_TIMESTAMP,true,false)", store.id(), uid, "linear");
+    fixtures.stageScore(uid, "linear", 1, 900, java.time.OffsetDateTime.now());
     String toggle = "/api/admin/features/leaderboard";
     String board = "/api/game/leaderboard";
     mvc.perform(put(toggle).session(admin).with(csrf()).contentType("application/json").content("{\"enabled\":false}"))
@@ -1220,7 +1221,7 @@ class PortalIntegrationTest {
     mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
         .andExpect(jsonPath("$.leaderboardEnabled").value(true));
     mvc.perform(get(board).param("period", "all-time").header("Authorization", token)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.player.score").value(100));
+        .andExpect(jsonPath("$.player.score").value(900));
   }
 
   @Test

@@ -163,13 +163,14 @@ class LegacyFlywayIntegrationTest {
       var beforeScoring = inSchema(schema, () -> db.queryForList(
           "SELECT * FROM flyway_schema_history ORDER BY installed_rank"));
       var current = flyway(schema, null);
-      assertEquals(3, current.migrate().migrationsExecuted);
-      assertEquals("44", current.info().current().getVersion().getVersion());
+      current.migrate();
+      assertEquals("48", current.info().current().getVersion().getVersion());
       current.validate();
       inSchema(schema, () -> {
         assertEquals(beforeScoring, db.queryForList(
-            "SELECT * FROM flyway_schema_history WHERE version IS NULL OR version NOT IN ('42', '43', '44') ORDER BY installed_rank"));
+            "SELECT * FROM flyway_schema_history WHERE version IS NULL OR CAST(version AS NUMERIC) <= 41 ORDER BY installed_rank"));
         assertEquals(0, db.queryForObject("SELECT count(*) FROM lesson_attempt_scores", Integer.class));
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM game_stage_scores", Integer.class));
         assertEquals(before, consolidatedHistory());
         assertEquals(CURRENT_LESSONS, db.queryForList("""
             SELECT algorithm.algorithm_id FROM assignments assignment
@@ -192,7 +193,9 @@ class LegacyFlywayIntegrationTest {
             new PracticeHistoryEntryResponse("linked-list", "2025-01-05T17:01:00Z"),
             new PracticeHistoryEntryResponse("tree-traversal", "2025-01-05T17:00:00Z"),
             new PracticeHistoryEntryResponse("linked-list", "2025-01-05T16:05:00Z")), state.getProfile().getHistory());
-        oldScore.forEach((period, score) -> assertEquals(score.longValue(), game.leaderboard(learner, period).getPlayer().getScore()));
+        for (String period : oldScore.keySet()) {
+          assertEquals(0L, game.leaderboard(learner, period).getPlayer().getScore());
+        }
         return null;
       });
     } finally {
@@ -268,7 +271,10 @@ class LegacyFlywayIntegrationTest {
         db.queryForList("SELECT practice_event_id AS id,user_id,client_attempt_id AS client_id,lesson_id,stage,completed_at FROM accepted_attempts WHERE practice_event_id IS NOT NULL ORDER BY user_id,client_attempt_id"),
         db.queryForList("SELECT * FROM quiz_attempts ORDER BY id"),
         db.queryForList("SELECT * FROM enrollments ORDER BY id"),
-        db.queryForList("SELECT * FROM learning_attempts ORDER BY user_id,client_attempt_id"),
+        db.queryForList("""
+            SELECT user_id,client_attempt_id,lesson_id,metadata,started_at,received_at,updated_at,status,event_count
+            FROM learning_attempts ORDER BY user_id,client_attempt_id
+            """),
         db.queryForList("SELECT * FROM learning_interactions ORDER BY user_id,client_attempt_id,sequence_no"),
         db.queryForList("SELECT id,user_id,input_json,assignment_id,difficulty FROM game_challenges WHERE lesson_id='bubble' ORDER BY id"),
         db.queryForList("""

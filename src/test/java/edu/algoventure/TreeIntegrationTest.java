@@ -69,7 +69,7 @@ class TreeIntegrationTest {
   }
 
   private ResultActions complete(String token, String lesson, String assignmentId) throws Exception {
-    if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) return traversal(token, lesson, "web", false, assignmentId);
+    if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) return traversal(token, lesson, "web", -1, assignmentId);
     if (TreeWorkTrace.supports(lesson)) return treeWork(token, lesson, false, assignmentId);
     return mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
         .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "lessonId", lesson, "stage", 1))));
@@ -146,19 +146,20 @@ class TreeIntegrationTest {
         .content(json.writeValueAsString(completion)));
   }
 
-  private ResultActions traversal(String token, String lesson, String client, boolean rightFirst, String assignmentId) throws Exception {
+  private ResultActions traversal(String token, String lesson, String client, int wrongRound, String assignmentId) throws Exception {
     var issue = post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
         .param("lessonId", lesson).param("client", client);
     if (assignmentId != null) issue.param("assignmentId", assignmentId);
     var response = mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse();
     var id = json.readTree(response.getContentAsString()).path("clientAttemptId").asText();
     var rounds = "tree-dfs".equals(lesson) ? List.of(List.of(0, 1, 3, 4, 2, 5, 6),
-        List.of(3, 1, 4, 0, 5, 2, 6), List.of(3, 4, 1, 5, 6, 2, 0)) : rightFirst
-        ? List.of(List.of(0, 2, 1), List.of(0, 2, 1, 4, 3), List.of(0, 2, 1, 6, 5, 4, 3))
+        List.of(3, 1, 4, 0, 5, 2, 6), List.of(3, 4, 1, 5, 6, 2, 0))
         : List.of(List.of(0, 1, 2), List.of(0, 1, 2, 3, 4), List.of(0, 1, 2, 3, 4, 5, 6));
     var actions = new ArrayList<Map<String, Object>>();
     for (int round = 0; round < rounds.size(); round++) {
-      for (int slot : rounds.get(round)) actions.add(Map.of("action", "visit", "index", slot, "target", round));
+      var order = new ArrayList<>(rounds.get(round));
+      if (round == wrongRound) java.util.Collections.swap(order, 1, 2);
+      for (int slot : order) actions.add(Map.of("action", "visit", "index", slot, "target", round));
     }
     var completion = new java.util.HashMap<String, Object>(Map.of("clientAttemptId", id,
         "lessonId", lesson, "stage", 1, "actions", actions));
@@ -178,8 +179,10 @@ class TreeIntegrationTest {
     complete(token, "tree-basics", assignment.getId()).andExpect(status().isOk());
     complete(token, "tree-bfs").andExpect(status().isBadRequest());
     complete(token, "tree-dfs", assignment.getId()).andExpect(status().isOk());
-    traversal(token, "tree-bfs", "web", true, assignment.getId()).andExpect(status().isBadRequest());
-    traversal(token, "tree-bfs", "unity", true, assignment.getId()).andExpect(status().isOk());
+    traversal(token, "tree-bfs", "web", 0, assignment.getId()).andExpect(status().isBadRequest());
+    for (int round = 0; round < 3; round++)
+      traversal(token, "tree-bfs", "unity", round, assignment.getId()).andExpect(status().isBadRequest());
+    traversal(token, "tree-bfs", "unity", -1, assignment.getId()).andExpect(status().isOk());
     for (String id : ids.subList(3, ids.size())) {
       treeWork(token, id, true, assignment.getId()).andExpect(status().isBadRequest());
       complete(token, id, assignment.getId()).andExpect(status().isOk());
@@ -229,7 +232,7 @@ class TreeIntegrationTest {
       }
       var prerequisiteConfig=(Map<?,?>)store.decode(fixtures.scalar("SELECT config FROM algorithms WHERE id='bst-search'",String.class));
       assertEquals(List.of("tree-dfs","tree-bfs"),prerequisiteConfig.get("prerequisites"));
-      assertEquals(300,score(token));
+      assertEquals(0,score(token));
       var progress=state(token).path("completed");
       assertTrue(progress.path("tree-dfs").asBoolean()); assertTrue(progress.path("tree-bfs").asBoolean());
       assertFalse(progress.has("bst")); assertFalse(progress.has("tree-traversal"));
@@ -239,7 +242,7 @@ class TreeIntegrationTest {
       fixtures.update("UPDATE algorithms SET status='Published' WHERE id IN ('tree-dfs','tree-bfs')");
       complete(token,"tree-dfs").andExpect(status().isOk());
       complete(token,"tree-bfs").andExpect(status().isOk());
-      assertEquals(300,score(token));
+      assertEquals(0,score(token));
       assertEquals(3,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NULL AND award_recorded AND user_id=?",Integer.class,uid));
       complete(token,"bst-search").andExpect(status().isOk());
     });

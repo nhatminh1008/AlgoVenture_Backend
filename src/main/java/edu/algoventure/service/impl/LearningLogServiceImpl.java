@@ -1,6 +1,7 @@
 package edu.algoventure.service.impl;
 
 import edu.algoventure.service.GameDatabaseClock;
+import edu.algoventure.service.GameStageScores;
 import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.SortOrder;
 
@@ -66,6 +67,7 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final LearningAttemptRepository attempts;
     private final LearningInteractionRepository interactions;
     private final GameDatabaseClock gameClock;
+    private final GameStageScores stageScores;
 
     public String owner(Authentication auth) {
         return users.byEmail(auth.getName()).id();
@@ -210,7 +212,14 @@ public class LearningLogServiceImpl implements LearningLogService {
             var e = v.getEvents().get(i);
             interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), receivedAt));
         }
-        if (addsEvents) attempt.acknowledge(status, v.getEvents().size(), clientTimeScore);
+        if (addsEvents) {
+            attempt.acknowledge(status, v.getEvents().size(), clientTimeScore);
+            if (status == AttemptStatus.COMPLETED && chargedTiming && !paused && v.getActivity() == null
+                    && issued.isPresent()) {
+                stageScores.record(issued.get(), v.getDifficulty().ordinal() + 1, lastElapsed, lastElapsed,
+                        opportunity - 1, mistakes, true, receivedAt);
+            }
+        }
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore());
     }
 
@@ -271,6 +280,11 @@ public class LearningLogServiceImpl implements LearningLogService {
                 throw ApplicationException.validationFailed("Nhật ký không khớp đề máy chủ đã cấp.");
             initialState = s.decode(challenge.getInputJson(), JsonNode.class);
         }
+        var scoringChallenge = issued.filter(challenge -> aid.equals(challenge.getId())
+                && challenge.getTimeLimitSeconds() != null && challenge.getTimeLimitSeconds() > 0
+                && upload.getActivity() == null).orElse(null);
+        var stageReplay = scoringChallenge == null ? null
+                : new GameStageScores.Replay(upload.getDifficulty(), scoringChallenge.getTimeLimitSeconds());
         var evaluator = gameplayEvaluator.start(upload.getLessonId(), upload.getStage(), initialState, issued.isPresent());
         evaluator.checkReportedInput(upload.getInputSnapshot());
         var encoded = new ArrayList<String>();
@@ -310,7 +324,13 @@ public class LearningLogServiceImpl implements LearningLogService {
             if (index < old.size() && !old.get(index).equals(raw))
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");
             encoded.add(raw);
-            evaluations.add(s.encode(evaluator.evaluate(event)));
+            var grade = evaluator.evaluate(event);
+            evaluations.add(s.encode(grade));
+            if (stageReplay != null) {
+                var active = event.getDetails() == null ? null : event.getDetails().get("activePlayMs");
+                long activeMs = active != null && active.isIntegralNumber() && active.canConvertToInt() ? active.longValue() : -1;
+                stageReplay.accept(event.getKind(), grade, activeMs, elapsed, index, paused);
+            }
         }
         var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
         Instant receivedAt = addsEvents ? gameClock.now() : null;
@@ -318,13 +338,21 @@ public class LearningLogServiceImpl implements LearningLogService {
             var event = upload.getEvents().get(i);
             interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), receivedAt));
         }
-        if (addsEvents) attempt.acknowledge(status, encoded.size(), clientTimeScore);
+        if (addsEvents) {
+            attempt.acknowledge(status, encoded.size(), clientTimeScore);
+            if (stageReplay != null) {
+                for (var score : stageReplay.cleared()) {
+                    if (score.eventIndex() >= old.size()) stageScores.record(scoringChallenge, score.number(), score.activeMs(),
+                            score.totalActiveMs(), score.moves(), score.mistakes(), score.terminal(), receivedAt);
+                }
+            }
+        }
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore());
     }
 
     private void validateClientTimeScore(String kind, Integer score) {
-        if (score != null && !"completed".equals(kind))
-            throw ApplicationException.validationFailed("Điểm thời gian chỉ được gửi khi hoàn thành lượt chơi.");
+        if (score != null && !Set.of("completed", "stage_completed").contains(kind))
+            throw ApplicationException.validationFailed("Điểm thời gian chỉ được gửi khi hoàn thành chặng.");
     }
 
     private void validateSnapshot(JsonNode snapshot) {

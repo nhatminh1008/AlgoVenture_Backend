@@ -35,7 +35,8 @@ public class TreeTraversalChallengeService {
     private final GameChallengeRepository challenges;
 
     public record IssuedTreeTraversal(String clientAttemptId, int timeLimitSeconds,
-                                      @JsonInclude(JsonInclude.Include.NON_NULL) List<TraversalRound> rounds) {
+                                      @JsonInclude(JsonInclude.Include.NON_NULL) List<TraversalRound> rounds,
+                                      boolean flexibleWithinLevel) {
     }
 
     public record TraversalRound(Map<Integer, Integer> nodes) {
@@ -66,13 +67,13 @@ public class TreeTraversalChallengeService {
         var rounds = unity && includeNodes ? sizes.stream()
                 .map(size -> new TraversalRound(TreeWorkTrace.randomizedNodes(
                         IntStream.range(0, size).boxed().collect(Collectors.toSet())))).toList() : null;
-        var board = new TraversalBoard(bfs, bfs && unity, sizes, rounds);
+        var board = new TraversalBoard(bfs, false, sizes, rounds);
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
                 ? time.intValue() : lessonConfig.timeLimitFor("hard");
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard", portal.encode(board), limit));
-        return new IssuedTreeTraversal(id, limit, rounds);
+        return new IssuedTreeTraversal(id, limit, rounds, board.flexibleWithinLevel());
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

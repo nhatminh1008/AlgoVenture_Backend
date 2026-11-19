@@ -81,7 +81,8 @@ class FlywayCompatibilityIntegrationTest {
 
       var assignmentMigration = historyRow(schema, "34");
       var upgrade = latestFlyway(schema);
-      assertEquals(10, upgrade.migrate().migrationsExecuted);
+      upgrade.migrate();
+      assertEquals("V48__store_verified_stage_scores.sql", historyRow(schema, "48").get("script"));
       upgrade.validate();
       assertEquals(assignmentMigration, historyRow(schema, "34"));
       assertEquals("V39__add_lesson_scoring_versions.sql", historyRow(schema, "39").get("script"));

@@ -54,6 +54,9 @@ public class GameplayObservationEvaluator {
         private boolean reportedContextSet;
         private final JsonNode matrixBoards;
         private int matrixStage;
+        private int treeStage = 1;
+        private final String treeRounds;
+        private boolean treeCourseValid = true;
         private boolean matrixCourseValid;
         private CollectionMixedTrace.Placement placement;
         private final List<GameplayActionRequest> accepted = new ArrayList<>();
@@ -64,6 +67,8 @@ public class GameplayObservationEvaluator {
             this.lesson = lesson;
             this.stage = stage;
             this.serverInput = serverInput;
+            treeRounds = TreeWorkTrace.supports(lesson) ? "rounds"
+                    : Set.of("tree-dfs", "tree-bfs").contains(lesson) ? "sizes" : null;
             matrixBoards = serverInput && MatrixTrace.supports(lesson) && input != null ? input.path("boards") : null;
             setInput(matrixBoards == null ? input : matrixBoards.path(0));
         }
@@ -120,6 +125,16 @@ public class GameplayObservationEvaluator {
             result.put("inputProvenance", serverInput ? "server_challenge" : input == null ? "unverified_client_snapshot" : "validated_client_snapshot");
             result.put("firstResponse", false);
             if (!"action".equals(event.getKind())) {
+                if ("stage".equals(event.getKind())) {
+                    int clearedStage = clearedCourseStage();
+                    if (!paused && clearedStage > 0 && clearedStage < 3) result.put("clearedStage", clearedStage);
+                    if (treeRounds != null) {
+                        JsonNode next = event.getInputSnapshot();
+                        treeCourseValid = clearedStage == treeStage && treeStage < 3
+                                && next != null && next.path("roundIndex").asInt(-1) == treeStage;
+                        treeStage++;
+                    }
+                }
                 if (MatrixTrace.supports(lesson)) checkMatrixStage(event);
                 if (serverInput && matrixBoards == null && Set.of("started", "stage").contains(event.getKind()))
                     checkReportedInput(event.getInputSnapshot());
@@ -132,11 +147,19 @@ public class GameplayObservationEvaluator {
                 if ("pause".equals(event.getKind())) paused = true;
                 if ("resume".equals(event.getKind())) paused = false;
                 result.put("reason", "lifecycle_event");
+                if (!paused && "stage_completed".equals(event.getKind())) {
+                    int clearedStage = clearedCourseStage();
+                    if (clearedStage > 0 && clearedStage < 3) result.put("clearedStage", clearedStage);
+                }
                 if ("completed".equals(event.getKind())) {
                     boolean verified = completionVerified();
                     result.put("completionVerified", verified);
-                    if (MatrixTrace.supports(lesson))
-                        result.put("matrixCompletionVerified", verified && matrixCourseValid && matrixStage == 3);
+                    boolean matrix = MatrixTrace.supports(lesson);
+                    if (matrix) result.put("matrixCompletionVerified", verified && matrixCourseValid && matrixStage == 3);
+                    if (!paused && verified) {
+                        if (!matrix && treeRounds == null) result.put("clearedStage", 0);
+                        else if (clearedCourseStage() == 3) result.put("clearedStage", 3);
+                    }
                 }
                 return result;
             }
@@ -219,6 +242,17 @@ public class GameplayObservationEvaluator {
                 result.put("clientOutcomeMatches", correct == "accepted".equals(event.getClientOutcome()));
             if (correct && placement == null) accepted.add(action);
             return result;
+        }
+
+        private int clearedCourseStage() {
+            if (MatrixTrace.supports(lesson))
+                return matrixCourseValid && completionVerified() ? matrixStage : 0;
+            if (treeRounds == null || !treeCourseValid || unavailable != null || input == null
+                    || input.path(treeRounds).size() != 3 || input.path("roundIndex").asInt() != 0) return 0;
+            ObjectNode throughStage = input.deepCopy();
+            var rounds = throughStage.putArray(treeRounds);
+            for (int i = 0; i < treeStage; i++) rounds.add(input.path(treeRounds).get(i));
+            return complete(lesson, stage, throughStage, accepted) ? treeStage : 0;
         }
 
         private boolean completionVerified() {

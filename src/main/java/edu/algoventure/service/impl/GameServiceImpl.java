@@ -14,6 +14,7 @@ import edu.algoventure.model.AcceptedAttemptId;
 import edu.algoventure.repository.AcceptedAttemptRepository;
 import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.OfficialLessonScores;
+import edu.algoventure.service.GameStageScores;
 import edu.algoventure.dto.response.LeaderboardEntryResponse;
 import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.response.LessonRuleResponse;
@@ -30,7 +31,6 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.GameFeatures;
 import edu.algoventure.repository.AccountRepository;
-import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameService;
 import edu.algoventure.service.GameStateService;
@@ -52,7 +52,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
@@ -80,7 +79,7 @@ public class GameServiceImpl implements GameService {
 
     private final AlgorithmRepository algorithms;
     private final AccountRepository accounts;
-    private final CompletionRecordRepository lessonCompletions;
+    private final GameStageScores stageScores;
     private final GameChallengeRepository challenges;
     private final GameFeatures features;
 
@@ -214,10 +213,7 @@ public class GameServiceImpl implements GameService {
         String uid = user(auth);
         Instant since = period.equals("weekly") ? LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant() : Instant.EPOCH;
         var active = accounts.findActiveGameProfiles(UserRole.LEARNER.code(), UserStatus.ACTIVE.code());
-        var userIds = active.stream().map(profile -> profile.getUserId()).toList();
-        var scores = lessonCompletions.findLeaderboardCompletions(userIds).stream()
-                .filter(completion -> !completion.getCompletedAt().isBefore(since))
-                .collect(Collectors.groupingBy(CompletionRecordRepository.LeaderboardCompletion::getUserId, Collectors.counting()));
+        var scores = stageScores.leaderboard(since);
         var ordered = active.stream()
                 .sorted(Comparator.<AccountRepository.GameProfile>comparingLong(profile -> scores.getOrDefault(profile.getUserId(), 0L))
                         .reversed().thenComparing(AccountRepository.GameProfile::getUserId)).toList();
@@ -225,7 +221,7 @@ public class GameServiceImpl implements GameService {
             var profile = ordered.get(index);
             String id = profile.getUserId();
             return new LeaderboardEntryResponse(id, profile.getDisplayName(), profile.getAvatar(), profile.getAvatarImage(),
-                    "#a6e6d1", 0, uid.equals(id), scores.getOrDefault(id, 0L) * 100, index + 1);
+                    "#a6e6d1", 0, uid.equals(id), scores.getOrDefault(id, 0L), index + 1);
         }).toList();
         var player = entries.stream().filter(LeaderboardEntryResponse::isPlayer).findFirst().orElse(null);
         return new LeaderboardResponse(entries.stream().limit(100).toList(), player, period);
