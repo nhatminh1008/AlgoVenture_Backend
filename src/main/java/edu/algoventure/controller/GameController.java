@@ -168,9 +168,10 @@ public class GameController {
     // Cấp đề thử thách tuyến đường trên danh sách liên kết.
     @PostMapping("/me/linked-route-challenges")
     public ResponseEntity<LinkedRouteChallengeService.IssuedLinkedRoute> issueLinkedRoute(Authentication authentication,
-                                                                                          @RequestParam String lessonId, @RequestParam int stage, @RequestParam(required = false) String assignmentId) {
+                                                                                          @RequestParam String lessonId, @RequestParam int stage, @RequestParam(required = false) String assignmentId,
+                                                                                          @RequestParam(defaultValue = "false") boolean randomInput) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(linkedRoutes.issue(authentication, lessonId, stage, assignmentId));
+                .body(linkedRoutes.issue(authentication, lessonId, stage, assignmentId, randomInput));
     }
 
     // Cấp đề thử thách duyệt cây cho người chơi.

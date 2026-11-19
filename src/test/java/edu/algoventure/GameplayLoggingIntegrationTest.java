@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -97,6 +98,62 @@ class GameplayLoggingIntegrationTest {
     assertEquals(0, fixtures.scalar("SELECT count(*) FROM completion_records WHERE assignment_id IS NULL AND award_recorded AND user_id=?", Integer.class, uid));
     body.put("difficulty", "easy");
     upload(token, UUID.randomUUID(), body).andExpect(status().isBadRequest());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3})
+  void linkedSearchVariesTheBoardAndTargetPositionAndReplaysTheIssuedRoute(int stage) throws Exception {
+    var token = register("linked.random." + stage + "@example.test");
+    var first = linkedSearchChallenge(token, stage);
+    var values = linkedSearchValues(first);
+    var target = first.path("target").intValue();
+    int endpoint = values.indexOf(target);
+    assertEquals(stage + 4, values.size());
+    assertEquals(values.size(), values.stream().distinct().count());
+    assertTrue(endpoint >= 0);
+
+    boolean differentValues = false, differentPosition = false;
+    for (int i = 0; i < 24 && !(differentValues && differentPosition); i++) {
+      var another = linkedSearchChallenge(token, stage);
+      var otherValues = linkedSearchValues(another);
+      int otherEndpoint = otherValues.indexOf(another.path("target").intValue());
+      assertEquals(stage + 4, otherValues.size());
+      assertTrue(otherEndpoint >= 0);
+      differentValues |= !otherValues.equals(values);
+      differentPosition |= otherEndpoint != endpoint;
+    }
+    assertTrue(differentValues && differentPosition);
+
+    var input = json.valueToTree(Map.of("stage", stage, "values", values, "target", target));
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    for (int i = 0; i <= endpoint; i++) events.add(action(events.size() + 1, "visit", i, null, "accepted"));
+    events.add(action(events.size() + 1, "claim", endpoint, null, "accepted"));
+    events.add(lifecycle(events.size() + 1, "completed"));
+    var body = payload("linked-search", input, events);
+    body.put("serverChallengeId", first.path("clientAttemptId").asText());
+    body.put("stage", stage);
+    body.put("difficulty", List.of("easy", "medium", "hard").get(stage - 1));
+    UUID id = UUID.randomUUID();
+    upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("completed"));
+    var rows = read(token, id, "").path("events");
+    var claim = rows.get(rows.size() - 2).path("evaluation");
+    assertTrue(claim.path("correct").asBoolean());
+    assertTrue(claim.path("serverVerified").asBoolean());
+    assertTrue(claim.path("inputVerified").asBoolean());
+    assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+  }
+
+  private JsonNode linkedSearchChallenge(String token, int stage) throws Exception {
+    return json.readTree(mvc.perform(post("/api/game/me/linked-route-challenges").header("Authorization", token)
+        .param("lessonId", "linked-search").param("stage", Integer.toString(stage)).param("randomInput", "true"))
+        .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+  }
+
+  private List<Integer> linkedSearchValues(JsonNode challenge) {
+    var values = new ArrayList<Integer>();
+    challenge.path("input").forEach(value -> values.add(value.intValue()));
+    return values;
   }
 
   @Test void lifecycleSnapshotsLongPauseAndChangedPrefixAreHandledWithoutLosingRawActions() throws Exception {

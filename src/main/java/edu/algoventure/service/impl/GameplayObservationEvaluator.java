@@ -427,15 +427,18 @@ public class GameplayObservationEvaluator {
             }
             normalized.put("stage", stage);
         } else if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson)) {
-            List<Integer> expected = "linked-traversal".equals(lesson)
-                    ? List.of(8, 3, 6, 1, 2, 5, 9).subList(0, stage + 4)
-                    : List.of(List.of(8, 3, 6, 1, 2), List.of(8, 3, 5, 6, 1, 2), List.of(8, 3, 5, 9, 6, 1, 2)).get(stage - 1);
-            if (!expected.equals(integers(value.path("values"), 1, 64))) return null;
-            if ("linked-search".equals(lesson) && value.path("target").asInt(Integer.MIN_VALUE) != 6) return null;
-            if (value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
+            if (stage < 1 || stage > 3 || value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
+            List<Integer> values = integers(value.path("values"), stage + 4, stage + 4);
+            if ("linked-search".equals(lesson)) {
+                JsonNode target = value.path("target");
+                if (values == null || new HashSet<>(values).size() != values.size()
+                        || values.stream().anyMatch(number -> number < 1 || number > 99)
+                        || !target.isIntegralNumber() || !target.canConvertToInt() || !values.contains(target.intValue()))
+                    return null;
+                normalized.put("target", target.intValue());
+            } else if (!List.of(8, 3, 6, 1, 2, 5, 9).subList(0, stage + 4).equals(values)) return null;
             normalized.put("stage", stage);
-            normalized.set("values", json.valueToTree(expected));
-            if ("linked-search".equals(lesson)) normalized.put("target", 6);
+            normalized.set("values", json.valueToTree(values));
         } else if ("tree-dfs".equals(lesson) || "tree-bfs".equals(lesson)) {
             boolean breadth = "tree-bfs".equals(lesson);
             List<Integer> sizes = integers(value.path("sizes"), 1, 3);

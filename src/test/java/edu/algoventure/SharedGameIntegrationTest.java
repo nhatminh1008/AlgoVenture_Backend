@@ -1170,15 +1170,22 @@ class SharedGameIntegrationTest {
     var request = post("/api/game/me/linked-route-challenges").header("Authorization", token)
         .param("lessonId", lesson).param("stage", Integer.toString(stage));
     if (assignmentId != null) request.param("assignmentId", assignmentId);
+    boolean search = "linked-search".equals(lesson);
+    if (search) request.param("randomInput", "true");
     var challenge = json.readTree(mvc.perform(request).andExpect(status().isCreated())
         .andReturn().getResponse().getContentAsString());
-    boolean search = "linked-search".equals(lesson);
     var actions = new ArrayList<Map<String, Object>>();
     if ("linked-list".equals(lesson)) {
       if (stage == 1) for (int i = 0; i < 6; i++) actions.add(Map.of("action", "discover", "index", i));
       else for (int i = 1; i <= 5; i++) actions.add(Map.of("action", "label", "index", i, "target", 0));
     } else {
-      int visits = stage + (search ? 2 : 4);
+      int visits = stage + 4;
+      if (search) {
+        List<Integer> values = new ArrayList<>();
+        challenge.path("input").forEach(value -> values.add(value.intValue()));
+        visits = values.indexOf(challenge.path("target").intValue()) + 1;
+        assertTrue(visits > 0);
+      }
       for (int i = 0; i < visits; i++) actions.add(Map.of("action", "visit", "index", i));
       if (search) actions.add(Map.of("action", "claim", "index", visits - 1));
     }

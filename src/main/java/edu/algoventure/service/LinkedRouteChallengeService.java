@@ -1,5 +1,6 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.LinkedStructureTrace;
@@ -12,8 +13,12 @@ import edu.algoventure.model.GameChallenge;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -23,16 +28,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class LinkedRouteChallengeService {
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final List<Integer> VALUES = List.of(8, 3, 6, 1, 2, 5, 9);
-    private static final List<List<Integer>> SEARCH = List.of(
+    private static final List<List<Integer>> LEGACY_SEARCH = List.of(
             List.of(8, 3, 6, 1, 2), List.of(8, 3, 5, 6, 1, 2), List.of(8, 3, 5, 9, 6, 1, 2));
-    private static final int TARGET = 6;
+    private static final int LEGACY_TARGET = 6;
     private final AccountService accounts;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedLinkedRoute(String clientAttemptId, int timeLimitSeconds) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record IssuedLinkedRoute(String clientAttemptId, int timeLimitSeconds, List<Integer> input, Integer target) {
     }
 
     public record Route(int stage, List<Integer> values, Integer target) {
@@ -43,7 +50,7 @@ public class LinkedRouteChallengeService {
     }
 
     @Transactional
-    public IssuedLinkedRoute issue(Authentication auth, String lessonId, int stage, String assignmentId) {
+    public IssuedLinkedRoute issue(Authentication auth, String lessonId, int stage, String assignmentId, boolean randomInput) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -52,8 +59,11 @@ public class LinkedRouteChallengeService {
         String userId = accounts.byEmail(auth.getName()).id();
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
+        // Clients that request the board can use generated input. Earlier clients build the preset locally.
+        boolean randomizedSearch = randomInput && "linked-search".equals(lessonId);
         Route route = switch (lessonId) {
-            case "linked-search" -> new Route(stage, SEARCH.get(stage - 1), TARGET);
+            case "linked-search" -> randomizedSearch ? randomSearch(stage)
+                    : new Route(stage, LEGACY_SEARCH.get(stage - 1), LEGACY_TARGET);
             case "linked-traversal" -> new Route(stage, VALUES.subList(0, stage + 4), null);
             default -> new Route(stage, List.of(), null);
         };
@@ -67,7 +77,15 @@ public class LinkedRouteChallengeService {
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
                 ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route), limit));
-        return new IssuedLinkedRoute(id, limit);
+        return new IssuedLinkedRoute(id, limit, randomizedSearch ? route.values() : null,
+                randomizedSearch ? route.target() : null);
+    }
+
+    private Route randomSearch(int stage) {
+        var pool = new ArrayList<>(IntStream.rangeClosed(1, 99).boxed().toList());
+        Collections.shuffle(pool, RANDOM);
+        var values = List.copyOf(pool.subList(0, stage + 4));
+        return new Route(stage, values, values.get(RANDOM.nextInt(values.size())));
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
@@ -88,7 +106,7 @@ public class LinkedRouteChallengeService {
         boolean search = route.target() != null;
         int endpoint = search ? route.values().indexOf(route.target()) : route.values().size() - 1;
         int visits = endpoint + 1;
-        if (actions == null || actions.size() != visits + (search ? 1 : 0)) return false;
+        if (endpoint < 0 || actions == null || actions.size() != visits + (search ? 1 : 0)) return false;
         for (int i = 0; i < visits; i++) {
             if (!matches(actions.get(i), "visit", i)) return false;
         }
