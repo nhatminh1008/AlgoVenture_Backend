@@ -157,9 +157,10 @@ public class GameController {
     public ResponseEntity<GraphChallengeService.IssuedGraphChallenge> issueGraphChallenge(Authentication authentication,
                                                                                           @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
                                                                                           @RequestParam String client, @RequestParam int level,
-                                                                                          @RequestParam(defaultValue = "false") boolean randomInput) {
+                                                                                          @RequestParam(defaultValue = "false") boolean randomInput,
+                                                                                          @RequestParam(defaultValue = "false") boolean manualDiscovery) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput));
+                .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput, manualDiscovery));
     }
 
     // Cấp đề thử thách sắp xếp cho người chơi.

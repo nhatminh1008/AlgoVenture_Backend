@@ -472,7 +472,7 @@ public class GameplayObservationEvaluator {
                 return board.budget() == preset.budget() && edges.size() == preset.edges().size()
                         && edges.containsAll(preset.edges());
             })) return null;
-            return json.valueToTree(new GraphTrace.Board(edges, board.budget()));
+            return json.valueToTree(new GraphTrace.Board(edges, board.budget(), board.manualDiscovery()));
         } else if (LinkedStructureTrace.supports(lesson)) {
             if (value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
             var preset = LinkedStructureTrace.preset(lesson, stage);

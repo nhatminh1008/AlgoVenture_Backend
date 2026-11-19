@@ -9,10 +9,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.model.GameChallenge;
 import edu.algoventure.domain.game.GraphTrace;
+import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.AccountService;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -97,6 +100,174 @@ class GameplayLoggingIntegrationTest {
         }
       }
     }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"1,medium", "2,hard"})
+  void manualBfsPersistsQueueDecisionsAndVerifiedStageScore(int level, String difficulty) throws Exception {
+    var token = register("manual.bfs." + difficulty + "@example.test");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "bfs").param("client", "unity").param("level", Integer.toString(level))
+        .param("randomInput", "true").param("manualDiscovery", "true")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var input = issued.path("graph");
+    assertTrue(input.path("manualDiscovery").asBoolean());
+    assertEquals(input, json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson()));
+
+    var board = json.treeToValue(input, GraphTrace.Board.class);
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    var discovered = new HashSet<Integer>();
+    var queue = new ArrayDeque<Integer>();
+    discovered.add(0);
+    queue.add(0);
+    while (!queue.isEmpty()) {
+      int vertex = queue.removeFirst();
+      events.add(action(events.size() + 1, "visit", vertex, null, "accepted"));
+      if (vertex == 0) events.add(action(events.size() + 1, "enqueue", 0, null, "rejected"));
+      var neighbors = board.edges().stream().filter(edge -> edge.from() == vertex || edge.to() == vertex)
+          .map(edge -> edge.from() == vertex ? edge.to() : edge.from()).sorted(Comparator.reverseOrder()).toList();
+      for (int neighbor : neighbors) {
+        if (!discovered.add(neighbor)) continue;
+        queue.addLast(neighbor);
+        events.add(action(events.size() + 1, "enqueue", neighbor, null, "accepted"));
+      }
+    }
+    events.add(timedLifecycle(events.size() + 1, "completed", 0));
+    var body = payload("bfs", input, events);
+    body.put("difficulty", difficulty);
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isOk());
+
+    var rows = read(token, id, "").path("events");
+    for (int index = 1; index < rows.size() - 1; index++) {
+      var evaluation = rows.get(index).path("evaluation");
+      assertTrue(evaluation.path("inputVerified").asBoolean());
+      assertTrue(evaluation.path("clientOutcomeMatches").asBoolean());
+      assertEquals(index != 2, evaluation.path("correct").asBoolean());
+    }
+    assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEarned(id, level + 1, 950);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"1,medium", "2,hard"})
+  void manualDfsPersistsBacktracksAndVerifiedStageScore(int level, String difficulty) throws Exception {
+    var token = register("manual.dfs." + difficulty + "@example.test");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "dfs").param("client", "unity").param("level", Integer.toString(level))
+        .param("randomInput", "true").param("manualDiscovery", "true")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var input = issued.path("graph");
+    assertTrue(input.path("manualDiscovery").asBoolean());
+    assertEquals(input, json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson()));
+
+    var board = json.treeToValue(input, GraphTrace.Board.class);
+    int size = level == 1 ? 5 : 7;
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    events.add(action(2, "visit", 0, null, "accepted"));
+    events.add(action(3, "backtrack", 0, null, "rejected"));
+    var path = new ArrayDeque<Integer>();
+    var seen = new HashSet<Integer>();
+    path.add(0);
+    seen.add(0);
+    int backtracks = 0;
+    while (seen.size() < size) {
+      int vertex = path.getLast();
+      var next = board.edges().stream().filter(edge -> edge.from() == vertex || edge.to() == vertex)
+          .map(edge -> edge.from() == vertex ? edge.to() : edge.from()).filter(neighbor -> !seen.contains(neighbor))
+          .max(Comparator.naturalOrder());
+      if (next.isPresent()) {
+        events.add(action(events.size() + 1, "visit", next.get(), null, "accepted"));
+        path.addLast(next.get());
+        seen.add(next.get());
+      } else {
+        events.add(action(events.size() + 1, "backtrack", path.removeLast(), null, "accepted"));
+        backtracks++;
+      }
+    }
+    assertTrue(backtracks > 0);
+    events.add(timedLifecycle(events.size() + 1, "completed", 0));
+    var body = payload("dfs", input, events);
+    body.put("difficulty", difficulty);
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isOk());
+
+    var rows = read(token, id, "").path("events");
+    for (int index = 1; index < rows.size() - 1; index++) {
+      var row = rows.get(index);
+      var evaluation = row.path("evaluation");
+      assertEquals(events.get(index).get("action"), row.path("event").path("action").asText());
+      assertTrue(evaluation.path("inputVerified").asBoolean());
+      assertTrue(evaluation.path("clientOutcomeMatches").asBoolean());
+      assertEquals(index != 2, evaluation.path("correct").asBoolean());
+    }
+    assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEarned(id, level + 1, 950);
+  }
+
+  @Test void overBudgetRoadDraftKeepsActionsAndEarnsTimeScoreAfterRemovingExtraRoads() throws Exception {
+    var token = register("roads.draft.score@example.test");
+    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "graph-basics").param("client", "web").param("level", "0")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+    int limit = issued.path("timeLimitSeconds").asInt();
+    fixtures.update("UPDATE game_challenges SET issued_at=issued_at-(? * interval '1 second') WHERE id=?",
+        limit / 2 + 1, id.toString());
+    var input = json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    var builds = List.of(6, 7, 0, 2, 5, 9); // AE, BE, then the four roads in the final network
+    for (int edge : builds) events.add(action(events.size() + 1, "build", edge, null, "accepted"));
+    var removeBE = action(events.size() + 1, "build", 7, null, "undone");
+    removeBE.put("details", Map.of("gesture", "remove"));
+    events.add(removeBE); // Still above the budget.
+    var body = payload("graph-basics", input, events);
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isOk());
+    assertRankedScore(token, "all-time", 0);
+
+    var removeAE = action(events.size() + 1, "build", 6, null, "undone");
+    removeAE.put("details", Map.of("gesture", "remove"));
+    events.add(removeAE);
+    int activeMs = limit * 250;
+    int expectedScore = LessonTiming.score(activeMs, limit, 0);
+    var finish = timedLifecycle(events.size() + 1, "completed", activeMs);
+    finish.put("elapsedMs", activeMs);
+    finish.put("clientTimeScore", expectedScore);
+    events.add(finish);
+    upload(token, id, body).andExpect(status().isOk());
+    upload(token, id, body).andExpect(status().isOk());
+
+    var saved = read(token, id, "").path("events");
+    assertEquals(events.size(), saved.size());
+    for (int index = 0; index < builds.size(); index++) {
+      var row = saved.get(index + 1);
+      assertEquals(builds.get(index).intValue(), row.path("event").path("index").asInt());
+      assertEquals("accepted", row.path("event").path("clientOutcome").asText());
+      assertTrue(row.path("evaluation").path("correct").asBoolean());
+      assertTrue(row.path("evaluation").path("clientOutcomeMatches").asBoolean());
+    }
+    for (int index = 1 + builds.size(); index < saved.size() - 1; index++) {
+      var row = saved.get(index);
+      assertEquals(events.get(index).get("index"), row.path("event").path("index").asInt());
+      assertEquals("undone", row.path("event").path("clientOutcome").asText());
+      assertEquals("remove", row.path("event").path("details").path("gesture").asText());
+      assertTrue(row.path("evaluation").path("stateChanged").asBoolean());
+    }
+    assertTrue(saved.get(saved.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEquals(expectedScore, fixtures.scalar("SELECT time_score FROM game_stage_scores WHERE client_attempt_id=?",
+        Integer.class, id.toString()));
+    assertEquals(2, fixtures.scalar("SELECT stars FROM game_stage_scores WHERE client_attempt_id=?",
+        Integer.class, id.toString()));
+    assertEquals(0, fixtures.scalar("SELECT verified_errors FROM game_stage_scores WHERE client_attempt_id=?",
+        Integer.class, id.toString()));
+    assertRankedScore(token, "all-time", expectedScore);
   }
 
   @Test void sortAndSearchIssueAndStoreBoardsForEveryDifficulty() throws Exception {

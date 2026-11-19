@@ -129,12 +129,21 @@ class TreeIntegrationTest {
           nodes.put(slot, value);
         } else if ("bst-delete".equals(lesson)) {
           actions.add(Map.of("action", "remove", "index", slot));
-          if (round == 1) actions.add(Map.of("action", "replace", "index", 9, "target", 4));
-          if (round == 2) {
-            actions.add(Map.of("action", "visit", "index", 4));
-            actions.add(Map.of("action", "visit", "index", 9));
-            actions.add(Map.of("action", "replace", "index", 9, "target", 1));
-            actions.add(Map.of("action", "replace", "index", 20, "target", 9));
+          int left = 2 * slot + 1, right = left + 1;
+          if (nodes.containsKey(left) && nodes.containsKey(right)) {
+            int successor = right;
+            while (true) {
+              actions.add(Map.of("action", "visit", "index", successor));
+              int next = 2 * successor + 1;
+              if (!nodes.containsKey(next)) break;
+              successor = next;
+            }
+            actions.add(Map.of("action", "replace", "index", successor, "target", slot));
+            int child = 2 * successor + 2;
+            if (nodes.containsKey(child))
+              actions.add(Map.of("action", "replace", "index", child, "target", successor));
+          } else if (nodes.containsKey(left) || nodes.containsKey(right)) {
+            actions.add(Map.of("action", "replace", "index", nodes.containsKey(left) ? left : right, "target", slot));
           }
         }
       }

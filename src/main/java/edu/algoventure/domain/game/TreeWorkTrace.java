@@ -15,10 +15,7 @@ import java.util.Objects;
 
 public final class TreeWorkTrace {
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final List<Integer> DEEP_SEARCH = List.of(7, 8, 11, 12, 15, 16, 23, 24);
-    private static final List<List<Integer>> INSERT_SLOTS = List.of(List.of(3), List.of(7, 12), List.of(11, 14, 21));
-    private static final List<List<Integer>> DELETE_EXTRA = List.of(List.of(), List.of(9), List.of(7, 8, 9, 10, 20));
-    private static final List<Integer> DELETE_SLOTS = List.of(3, 4, 1);
+    private static final int MAX_SLOT = 30;
 
     private TreeWorkTrace() {
     }
@@ -47,35 +44,51 @@ public final class TreeWorkTrace {
     }
 
     private static Round issueBst(String lesson, int round) {
-        int count = "bst-insert".equals(lesson) ? 3 + 4 * round : 7;
-        var original = new ArrayList<>(IntStream.range(0, count).boxed().toList());
-        var extra = new ArrayList<Integer>();
-        int target = -1;
-        switch (lesson) {
-            case "bst-search" -> {
-                original.addAll(DEEP_SEARCH.subList(0, 4 * round));
-                var candidates = original.stream().filter(slot -> depth(slot) == round + 2).toList();
-                target = candidates.get(RANDOM.nextInt(candidates.size()));
-            }
-            case "bst-insert" -> extra.addAll(INSERT_SLOTS.get(round));
-            case "bst-delete" -> {
-                original.addAll(DELETE_EXTRA.get(round));
-                target = DELETE_SLOTS.get(round);
-            }
-            default -> throw new IllegalArgumentException("Unknown BST lesson");
+        int count = RANDOM.nextInt(5 + 3 * round, 8 + 3 * round);
+        var shape = new HashSet<>(List.of(0, 1, 2));
+        var open = new ArrayList<>(List.of(3, 4, 5, 6));
+
+        if ("bst-delete".equals(lesson) && round == 1) {
+            // Leave one of these siblings empty so there is always a one-child node.
+            int child = grow(shape, open);
+            open.remove(Integer.valueOf(child % 2 == 1 ? child + 1 : child - 1));
         }
-        var shape = new HashSet<>(original);
-        shape.addAll(extra);
+        while (shape.size() < count) grow(shape, open);
+
+        var layout = new HashSet<>(shape);
+        if ("bst-insert".equals(lesson)) {
+            var inserted = new ArrayList<Integer>();
+            for (int i = 0; i <= round; i++) {
+                int slot = grow(shape, open);
+                inserted.add(slot);
+                int parent = (slot - 1) / 2;
+                layout.add(left(parent));
+                layout.add(right(parent));
+            }
+            var nodes = randomizedNodes(shape);
+            var tasks = inserted.stream().map(nodes::remove).toList();
+            return new Round(nodes, tasks, layout.stream().sorted().toList());
+        }
+
         var nodes = randomizedNodes(shape);
-        var tasks = extra.isEmpty() ? List.of(nodes.get(target)) : extra.stream().map(nodes::get).toList();
-        var layout = new HashSet<>(original);
-        for (int slot : extra) {
-            int parent = (slot - 1) / 2;
-            layout.add(left(parent));
-            layout.add(right(parent));
-            nodes.remove(slot);
+        var candidates = shape.stream().filter(slot -> "bst-delete".equals(lesson)
+                ? childCount(shape, slot) == round : depth(slot) >= 2).toList();
+        int target = candidates.get(RANDOM.nextInt(candidates.size()));
+        return new Round(nodes, List.of(nodes.get(target)), layout.stream().sorted().toList());
+    }
+
+    private static int grow(Set<Integer> shape, List<Integer> open) {
+        int slot = open.remove(RANDOM.nextInt(open.size()));
+        shape.add(slot);
+        if (left(slot) <= MAX_SLOT) {
+            open.add(left(slot));
+            open.add(right(slot));
         }
-        return new Round(nodes, tasks, layout.stream().sorted().toList());
+        return slot;
+    }
+
+    private static int childCount(Set<Integer> shape, int slot) {
+        return (shape.contains(left(slot)) ? 1 : 0) + (shape.contains(right(slot)) ? 1 : 0);
     }
 
     public static boolean verifies(String lesson, List<Round> rounds, List<GameplayActionRequest> actions) {
