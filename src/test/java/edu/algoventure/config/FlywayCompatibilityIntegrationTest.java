@@ -81,11 +81,12 @@ class FlywayCompatibilityIntegrationTest {
 
       var assignmentMigration = historyRow(schema, "34");
       var upgrade = latestFlyway(schema);
-      assertEquals(9, upgrade.migrate().migrationsExecuted);
+      assertEquals(10, upgrade.migrate().migrationsExecuted);
       upgrade.validate();
       assertEquals(assignmentMigration, historyRow(schema, "34"));
       assertEquals("V39__add_lesson_scoring_versions.sql", historyRow(schema, "39").get("script"));
       assertEquals("V40__add_lesson_attempt_scores.sql", historyRow(schema, "40").get("script"));
+      assertEquals("V44__import_guest_bubble_progress.sql", historyRow(schema, "44").get("script"));
       assertEquals("Easy", db.queryForObject("SELECT difficulty FROM " + schema
           + ".algorithms WHERE id='stack-push'", String.class));
 

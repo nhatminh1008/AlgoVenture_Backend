@@ -1,5 +1,6 @@
 package edu.algoventure.service;
 
+import edu.algoventure.dto.request.GuestBubbleTrialRequest;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
@@ -11,6 +12,7 @@ import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.security.PasswordPolicy;
 import edu.algoventure.security.RegistrationProofs;
 import edu.algoventure.security.UsernamePolicy;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Past;
 import jakarta.validation.constraints.Pattern;
@@ -36,6 +38,7 @@ public class GoogleOnboardingService {
     private final AccountService users;
     private final PasswordEncoder passwords;
     private final AuditService audit;
+    private final GuestBubbleTransferService guestBubble;
 
     @Transactional
     public Grant start(Identity identity, boolean portal) {
@@ -81,6 +84,7 @@ public class GoogleOnboardingService {
             throw ApplicationException.resourceConflict(
                     "Email hoặc tên đăng nhập đã được sử dụng. Hãy kiểm tra và thử lại.");
         }
+        if (!portal) guestBubble.registerTrial(id, form.guestTrial());
         jdbc.update("DELETE FROM google_onboarding_grants WHERE token_hash = ?", hash);
         audit.log(id, "learner.google.register");
         return users.byId(id);
@@ -108,7 +112,8 @@ public class GoogleOnboardingService {
             @NotBlank @Size(min = PasswordPolicy.ACCOUNT_PASSWORD_MIN, max = PasswordPolicy.BCRYPT_MAX_BYTES) String password,
             @Past LocalDate dateOfBirth,
             @Pattern(regexp = "^$|^[+]?[0-9 ()-]{7,20}$") String phone,
-            @Size(max = 255) String address) {
+            @Size(max = 255) String address,
+            @Valid GuestBubbleTrialRequest guestTrial) {
         @Override public String toString() { return "Google account onboarding form"; }
     }
 }

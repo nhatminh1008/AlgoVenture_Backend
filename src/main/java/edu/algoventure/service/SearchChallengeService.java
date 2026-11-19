@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SearchTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.SearchChallengeResponse;
@@ -38,16 +40,20 @@ public class SearchChallengeService {
 
     @Transactional
     public SearchChallengeResponse issue(Authentication auth, String lessonId, String assignmentId) {
-        if (!supports(lessonId) || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
-            throw new ResourceNotFoundException();
-        }
+        if (!supports(lessonId)) throw new ResourceNotFoundException();
+        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+                .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.byEmail(auth.getName()).id();
-        if (assignmentId != null) portal.learnerAssignment(userId, assignmentId, lessonId);
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+                .getLessonConfigs().get(lessonId);
 
         SearchDeck deck = "linear".equals(lessonId) ? linearDeck() : binaryDeck();
         String id = portal.id();
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, GameDifficulty.HARD.value(), portal.encode(deck)));
-        return new SearchChallengeResponse(id, deck.values(), deck.target());
+        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
+                ? time.intValue() : lessonConfig.timeLimitFor(GameDifficulty.HARD.value());
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, GameDifficulty.HARD.value(), portal.encode(deck), limit));
+        return new SearchChallengeResponse(id, deck.values(), deck.target(), limit);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

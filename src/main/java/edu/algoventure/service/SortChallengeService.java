@@ -64,12 +64,12 @@ public class SortChallengeService {
                 : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue()
-                : lessonConfig.timeLimit();
+                : lessonConfig.timeLimitFor(difficulty.value());
         List<Integer> input = config != null && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
         String sortOrder = SortOrder.resolve(LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).sortOrder(), config);
         String id = portal.id();
-        var version = insertion ? scoring.forIssue(lessonConfig.starThresholds()) : null;
+        var version = insertion ? scoring.forIssue(List.of(100, 200, 300)) : null;
         challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
                 portal.encode(new SortDeck(input, version, sortOrder)), limit));
         return new IssuedSortChallenge(id, input, difficulty.value(), limit, version, sortOrder);
@@ -84,8 +84,6 @@ public class SortChallengeService {
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt sắp xếp không khớp đề máy chủ đã cấp."));
         var deck = portal.decode(challenge.getInputJson(), SortDeck.class);
         boolean inTime = challenge.acceptsSubmissionAt(submittedAt);
-        if (!inTime && (!InsertionScoringConfigurations.LESSON.equals(challenge.getLessonId()) || deck.scoring() == null))
-            throw expired();
         if (!SortTrace.verifies(challenge.getLessonId(), deck.input(), request.getActions(), deck.sortOrder())) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài sắp xếp.");
         }

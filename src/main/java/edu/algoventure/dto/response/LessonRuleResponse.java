@@ -2,6 +2,7 @@ package edu.algoventure.dto.response;
 
 import lombok.Value;
 import java.util.List;
+import java.util.Map;
 
 @Value
 public class LessonRuleResponse {
@@ -11,6 +12,7 @@ public class LessonRuleResponse {
     String name;
     String difficulty;
     int timeLimit;
+    Map<String, Integer> timeLimitsByDifficulty;
     List<Integer> starThresholds;
     boolean hintsAllowed;
     String sortOrder;

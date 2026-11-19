@@ -1,6 +1,7 @@
 package edu.algoventure.dto.request;
 
 import edu.algoventure.security.PasswordPolicy;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -26,6 +27,8 @@ public class RegisterLearnerRequest {
     @NotBlank
     @Size(max = 100)
     private String fullName;
+    @Valid
+    private GuestBubbleTrialRequest guestTrial;
 
     public void setEmail(String email) {
         this.email = email == null ? null : email.trim();

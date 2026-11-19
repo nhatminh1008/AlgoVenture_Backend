@@ -461,6 +461,7 @@ public class GameplayObservationEvaluator {
         } else if (lesson.startsWith("matrix")) {
             for (String name : List.of("rows", "columns", "phase", "targets", "holes", "walls", "values"))
                 if (value.has(name)) normalized.set(name, value.get(name));
+            if (value.hasNonNull("graph")) normalized.set("graph", value.get("graph"));
             if (value.has("stage")) {
                 JsonNode round = value.path("stage");
                 if (!round.isIntegralNumber() || round.intValue() < 1 || round.intValue() > 3) return null;

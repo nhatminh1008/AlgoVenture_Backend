@@ -14,7 +14,7 @@ public final class OfficialLessonResult {
 
     public static Value grade(String lesson, GameDifficulty difficulty, JsonNode issued,
                               List<GameplayActionRequest> proof, int mistakes, int finalRoundMistakes,
-                              long elapsedMs, int limitSeconds, List<Integer> thresholds) {
+                              long elapsedMs, int limitSeconds) {
         int moves = proof.size();
         Integer score = switch (lesson) {
             case "selection" -> moves * 250;
@@ -34,17 +34,7 @@ public final class OfficialLessonResult {
             case "dijkstra" -> points(1000, mistakes, 25);
             default -> null;
         };
-        int stars;
-        if (MatrixTrace.supports(lesson)) {
-            stars = mistakes == 0 ? 3 : mistakes <= 3 ? 2 : 1;
-        } else if (LessonConfiguration.hasScoreThresholds(lesson) && score != null) {
-            int value = score;
-            stars = (int) thresholds.stream().filter(threshold -> value >= threshold).count();
-        } else {
-            long limitMs = 1000L * limitSeconds;
-            stars = elapsedMs * 5 <= limitMs * 2 ? 3 : elapsedMs * 5 <= limitMs * 4 ? 2 : 1;
-        }
-        return new Value(score, stars);
+        return new Value(score, LessonTiming.stars(elapsedMs, limitSeconds * 1000L, mistakes));
     }
 
     public static boolean supports(String lesson) {

@@ -14,6 +14,30 @@ class GameplayPrefixTraceTest {
   private static GameplayActionRequest a(String kind, int index) { return new GameplayActionRequest(kind, index); }
   private static GameplayActionRequest a(String kind, int index, int target) { return new GameplayActionRequest(kind, index, target); }
 
+  @Test void matrixGraphRequiresRealBacktracksAndFinishesAtTheGoal() {
+    var input = new ObjectMapper().valueToTree(Map.of("rows", 3, "columns", 3, "phase", "traverse",
+        "walls", java.util.Collections.nCopies(9, false),
+        "graph", Map.of("slots", List.of(0, 1, 4, 5, 7, 3, 8, 2, 6),
+            "links", List.of(List.of(0, 1), List.of(0, 5), List.of(1, 2), List.of(1, 7),
+                List.of(2, 3), List.of(2, 4), List.of(4, 6), List.of(4, 8), List.of(5, 8)))));
+    var dfs = List.of(a("select", 0), a("select", 1), a("select", 2), a("select", 3),
+        a("backtrack", 3), a("select", 4), a("select", 8));
+    assertTrue(MatrixTrace.verifies("matrix-dfs", input, dfs));
+    var atDeadEnd = dfs.subList(0, 4);
+    var jump = new ArrayList<>(atDeadEnd); jump.add(a("select", 4));
+    assertFalse(MatrixTrace.validatePrefix("matrix-dfs", input, jump));
+    assertFalse(MatrixTrace.validatePrefix("matrix-dfs", input, List.of(a("select", 0), a("select", 1), a("backtrack", 1))));
+    var wrongPop = new ArrayList<>(atDeadEnd); wrongPop.add(a("backtrack", 2));
+    assertFalse(MatrixTrace.validatePrefix("matrix-dfs", input, wrongPop));
+    var bfs = List.of(a("select", 0), a("select", 1), a("select", 5), a("select", 7), a("select", 2), a("select", 8));
+    assertTrue(MatrixTrace.verifies("matrix-bfs", input, bfs));
+    assertFalse(MatrixTrace.validatePrefix("matrix-bfs", input, List.of(a("select", 0), a("select", 5))));
+    assertFalse(MatrixTrace.validatePrefix("matrix-bfs", input, List.of(a("select", 0), a("backtrack", 0))));
+    ((com.fasterxml.jackson.databind.node.ArrayNode) input.path("graph").path("links"))
+        .add(new ObjectMapper().createArrayNode().add(0).add(2));
+    assertFalse(MatrixTrace.validatePrefix("matrix-bfs", input, List.of()), "A diagonal link is not valid.");
+  }
+
   @Test void sortPrefixesGradeWrongChoicesBeforeCompletion() {
     var deck = List.of(3, 1, 2);
     var traces = Map.of(

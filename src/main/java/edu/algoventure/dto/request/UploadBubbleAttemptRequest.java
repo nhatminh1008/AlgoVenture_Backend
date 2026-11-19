@@ -61,4 +61,8 @@ public class UploadBubbleAttemptRequest {
     private Integer timeLimitSeconds;
     @Pattern(regexp = "ascending|descending")
     private String sortOrder;
+    private UUID guestTrialId;
+    @Min(1)
+    @Max(1)
+    private Integer timingRulesVersion;
 }

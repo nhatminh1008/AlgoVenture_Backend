@@ -40,7 +40,7 @@ public class OfficialLessonScores {
     private final LearningInteractionRepository interactions;
 
     // Called after the existing challenge verifier and completion business rules have run.
-    public Optional<LessonAttemptScore> calculate(String user, CompleteLessonRequest request) {
+    public Optional<LessonAttemptScore> calculate(String user, CompleteLessonRequest request, Instant submittedAt) {
         String id = request.getClientAttemptId().toString();
         String lesson = request.getLessonId();
         if (!OfficialLessonResult.supports(lesson)) return Optional.empty();
@@ -50,20 +50,21 @@ public class OfficialLessonScores {
         if (issued == null) return Optional.empty();
 
         var config = LessonConfiguration.from(portal.decode(issued.getResultConfig(), JsonNode.class));
-        int limit = issued.getTimeLimitSeconds() == null ? config.timeLimit() : issued.getTimeLimitSeconds();
+        int limit = issued.getTimeLimitSeconds() == null ? config.timeLimitFor(issued.getDifficulty()) : issued.getTimeLimitSeconds();
         var proof = request.getActions() == null ? List.<GameplayActionRequest>of() : request.getActions();
         boolean deterministic = OfficialLessonResult.deterministic(lesson);
-        var evidence = evidence(user, id, request, issued, limit);
+        var evidence = evidence(user, id, request, issued);
         if (!deterministic && evidence.isEmpty()) return Optional.empty();
 
-        var metrics = evidence.orElse(new Evidence(proof.size(), 0, 0, 0));
+        long serverElapsed = Math.max(0, Duration.between(issued.getIssuedAt(), submittedAt).toMillis());
+        var metrics = evidence.orElse(new Evidence(proof.size(), 0, 0, serverElapsed));
         var value = OfficialLessonResult.grade(lesson, GameDifficulty.fromValue(issued.getDifficulty()),
                 portal.decode(issued.getInputJson(), JsonNode.class), proof, metrics.mistakes(), metrics.finalRoundMistakes(),
-                metrics.elapsedMs(), limit, config.starThresholds());
+                metrics.elapsedMs(), limit);
         return Optional.of(new LessonAttemptScore(id, null, metrics.moves(), metrics.mistakes(), value.score(), value.stars()));
     }
 
-    private Optional<Evidence> evidence(String user, String id, CompleteLessonRequest request, GameChallenge issued, int limit) {
+    private Optional<Evidence> evidence(String user, String id, CompleteLessonRequest request, GameChallenge issued) {
         String lesson = issued.getLessonId();
         var attempt = attempts.findById(new LearningAttemptId(user, id)).filter(row -> lesson.equals(row.getLessonId())
                 && row.getStatus() == AttemptStatus.COMPLETED).orElse(null);
@@ -109,8 +110,13 @@ public class OfficialLessonScores {
             }
         }
         long totalMs = Duration.between(issued.getIssuedAt(), rows.getLast().getReceivedAt()).toMillis();
-        long activeMs = totalMs - pausedMs;
-        if (pause != null || activeMs < 0 || activeMs >= limit * 1000L) return Optional.empty();
+        if (pause != null || totalMs < 0) return Optional.empty();
+        var end = portal.decode(rows.getLast().getRawEvent(), JsonNode.class);
+        var reported = bubble && metadata.path("timingRulesVersion").asInt() == 1
+                ? end.path("elapsedMs") : end.path("details").path("activePlayMs");
+        long activeMs = reported.isIntegralNumber() ? reported.longValue() : totalMs - pausedMs;
+        if (activeMs < 0 || activeMs > totalMs + 1000 || (reported.isIntegralNumber() && !bubble
+                && activeMs > end.path("elapsedMs").asLong() + 1000)) return Optional.empty();
         if (!bubble && !MatrixTrace.supports(lesson)) moves = request.getActions() == null ? moves : request.getActions().size();
         return Optional.of(new Evidence(Math.min(128, moves), mistakes, finalRoundMistakes, activeMs));
     }

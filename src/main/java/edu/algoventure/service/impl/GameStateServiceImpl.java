@@ -16,6 +16,7 @@ import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameStateService;
+import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
 
 import java.time.LocalDate;
@@ -41,6 +42,7 @@ public class GameStateServiceImpl implements GameStateService {
   private final BubbleNextActionService bubbleNextActions;
   private final GameChallengeRepository challenges;
   private final LearningAttemptRepository learningAttempts;
+  private final GuestBubbleTransferService guestBubble;
 
   @Override
   public GameStateResponse state(String uid) {
@@ -67,11 +69,14 @@ public class GameStateServiceImpl implements GameStateService {
     var progressRows = Stream.concat(otherProgress, linkedProgress)
         .sorted(Comparator.comparing(LessonProgressResponse::getLessonId)).toList();
     var bubbleDifficulties = acceptedAttempts.findCompletedBubbleDifficulties(uid);
+    var guestTrial = guestBubble.find(uid).orElse(null);
+    if (guestTrial != null)
+      bubbleDifficulties = Stream.concat(bubbleDifficulties.stream(), guestTrial.difficulties().stream()).distinct().toList();
     if (completion.isComplete("bubble") && bubbleDifficulties.stream().noneMatch(level -> level.equals("easy") || level.equals("hard")))
       bubbleDifficulties = java.util.stream.Stream.concat(bubbleDifficulties.stream(), Stream.of("hard")).toList();
     return new GameStateResponse(profile, completion.completed(), linkedLevels, progressRows, null, null,
         bubbleDifficulties, bubbleNextActions.latest(uid),
         completion.isComplete("selection") || challenges.existsByUserIdAndLessonIdAndAssignmentIdIsNull(uid, "selection")
-            || learningAttempts.hasStartedSelectionOnMap(uid), null, null, null);
+            || learningAttempts.hasStartedSelectionOnMap(uid), guestTrial == null ? null : guestTrial.trialId(), null, null, null);
   }
 }

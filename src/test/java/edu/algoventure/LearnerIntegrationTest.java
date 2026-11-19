@@ -466,8 +466,11 @@ class LearnerIntegrationTest {
           for (int card = 0; card < holes.size(); card++)
             actions.add(new GameplayActionRequest("place", card, holes.get(card).asInt()));
         }
-        case "traverse" -> traverseMatrix(lesson, board, rows, columns).forEach(cell ->
-            actions.add(new GameplayActionRequest("select", cell)));
+        case "traverse" -> {
+          if (board.hasNonNull("graph")) actions.addAll(traverseMatrixGraph(lesson, board, rows * columns, columns));
+          else traverseMatrix(lesson, rows, columns).forEach(cell ->
+              actions.add(new GameplayActionRequest("select", cell)));
+        }
         default -> fail("Unexpected Matrix phase");
       }
       for (var action : actions.subList(first, actions.size())) {
@@ -482,32 +485,52 @@ class LearnerIntegrationTest {
     return new MatrixRun(completion, events);
   }
 
-  private static List<Integer> traverseMatrix(String lesson, JsonNode board, int rows, int columns) {
-    var order = new ArrayList<Integer>();
-    if ("matrix-bfs".equals(lesson) || "matrix-dfs".equals(lesson)) {
-      var walls = board.path("walls");
-      var frontier = new ArrayDeque<Integer>();
-      var visited = new HashSet<Integer>();
-      frontier.add(0);
-      boolean depthFirst = "matrix-dfs".equals(lesson);
-      while (!frontier.isEmpty()) {
-        int cell = frontier.removeFirst();
-        if (!visited.add(cell)) continue;
-        order.add(cell);
-        if (cell == rows * columns - 1) break;
-        int r = cell / columns, c = cell % columns;
-        var neighbors = new ArrayList<Integer>(4);
-        if (r > 0) neighbors.add(cell - columns);
-        if (c + 1 < columns) neighbors.add(cell + 1);
-        if (r + 1 < rows) neighbors.add(cell + columns);
-        if (c > 0) neighbors.add(cell - 1);
-        for (int next : depthFirst ? neighbors.reversed() : neighbors)
-          if (!walls.get(next).asBoolean() && !visited.contains(next)) {
-            if (depthFirst) frontier.addFirst(next);
-            else frontier.addLast(next);
-          }
+  private static List<GameplayActionRequest> traverseMatrixGraph(String lesson, JsonNode board, int count, int columns) {
+    var neighbors = new ArrayList<List<Integer>>();
+    for (int i = 0; i < count; i++) neighbors.add(new ArrayList<>());
+    for (var edge : board.path("graph").path("links")) {
+      int a = edge.get(0).asInt(), b = edge.get(1).asInt();
+      neighbors.get(a).add(b);
+      neighbors.get(b).add(a);
+    }
+    var slots = board.path("graph").path("slots");
+    var offsets = List.of(-columns, 1, columns, -1);
+    for (int cell = 0; cell < count; cell++) {
+      int from = slots.get(cell).asInt();
+      neighbors.get(cell).sort(Comparator.comparingInt(next -> offsets.indexOf(slots.get(next).asInt() - from)));
+    }
+    var actions = new ArrayList<GameplayActionRequest>();
+    var visited = new HashSet<Integer>();
+    if ("matrix-dfs".equals(lesson)) {
+      assertTrue(solveMatrixBranch(0, count - 1, neighbors, visited, actions));
+    } else {
+      var queue = new ArrayDeque<Integer>();
+      queue.add(0);
+      visited.add(0);
+      while (!queue.isEmpty()) {
+        int cell = queue.removeFirst();
+        actions.add(new GameplayActionRequest("select", cell));
+        if (cell == count - 1) break;
+        for (int next : neighbors.get(cell)) if (visited.add(next)) queue.addLast(next);
       }
-    } else if ("matrix-spiral".equals(lesson)) {
+    }
+    return actions;
+  }
+
+  private static boolean solveMatrixBranch(int cell, int goal, List<List<Integer>> neighbors, Set<Integer> visited,
+      List<GameplayActionRequest> actions) {
+    visited.add(cell);
+    actions.add(new GameplayActionRequest("select", cell));
+    if (cell == goal) return true;
+    for (int next : neighbors.get(cell))
+      if (!visited.contains(next) && solveMatrixBranch(next, goal, neighbors, visited, actions)) return true;
+    actions.add(new GameplayActionRequest("backtrack", cell));
+    return false;
+  }
+
+  private static List<Integer> traverseMatrix(String lesson, int rows, int columns) {
+    var order = new ArrayList<Integer>();
+    if ("matrix-spiral".equals(lesson)) {
       int[] dr = {0, 1, 0, -1}, dc = {1, 0, -1, 0};
       int r = 0, c = 0, direction = 0;
       for (int step = 0; step < rows * columns; step++) {

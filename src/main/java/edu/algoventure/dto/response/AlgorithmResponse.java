@@ -18,6 +18,7 @@ public class AlgorithmResponse {
     LessonConfiguration config;
     List<String> requiredPrerequisites;
     boolean hasDifficultyPresets;
+    boolean hasDifficultyTimeLimits;
     boolean hasScoreThresholds;
     boolean hasHints;
     public boolean isHasSortOrder() { return edu.algoventure.domain.game.SortOrder.supports(id); }

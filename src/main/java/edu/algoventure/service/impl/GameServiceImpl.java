@@ -94,7 +94,7 @@ public class GameServiceImpl implements GameService {
         var result = stateWithAchievements(user(auth));
         return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
                 result.getLessonProgress(), lessonRules(), leaderboardEnabled(), result.getBubbleDifficulties(),
-                result.getBubbleNextAction(), result.getSelectionStarted(), null, result.getAchievements(), null);
+                result.getBubbleNextAction(), result.getSelectionStarted(), result.getGuestBubbleTrialId(), null, result.getAchievements(), null);
     }
 
     @Override
@@ -106,7 +106,7 @@ public class GameServiceImpl implements GameService {
             required.addAll(config.prerequisites());
             return new LessonRuleResponse(algorithm.getId(), algorithm.getStatus() == AlgorithmStatus.PUBLISHED,
                     List.copyOf(required), algorithm.getName(), algorithm.getDifficulty().value(),
-                    config.timeLimit(), config.starThresholds(), config.hintsAllowed(),
+                    config.timeLimit(), config.timeLimitsByDifficulty(), config.starThresholds(), config.hintsAllowed(),
                     SortOrder.supports(algorithm.getId()) ? config.sortOrder() : null);
         }).toList();
     }
@@ -143,13 +143,11 @@ public class GameServiceImpl implements GameService {
             difficulty = GameDifficulty.fromValue(requestedDifficulty);
         }
         List<Integer> input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
-        int timeLimitSeconds = configuration.timeLimit();
         Map<?, ?> custom = null;
         if (assignmentId != null) {
             var assignment = s.learnerAssignment(uid, assignmentId, "bubble");
             custom = assignment.getLessonConfigs().get("bubble");
             if (custom != null) {
-                if (custom.get("timeLimitSeconds") instanceof Number seconds) timeLimitSeconds = seconds.intValue();
                 if (custom.get("input") instanceof List<?> values)
                     input = values.stream().map(n -> ((Number) n).intValue()).toList();
                 if (custom.get("difficulty") instanceof String value) difficulty = GameDifficulty.fromValue(value);
@@ -158,6 +156,8 @@ public class GameServiceImpl implements GameService {
                     input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
             }
         }
+        int timeLimitSeconds = custom != null && custom.get("timeLimitSeconds") instanceof Number seconds
+                ? seconds.intValue() : configuration.timeLimitFor(difficulty.value());
         String sortOrder = adaptiveWarmup ? "ascending" : SortOrder.resolve(configuration.sortOrder(), custom);
         int inversions = 0;
         for (int i = 0; i < input.size(); i++)

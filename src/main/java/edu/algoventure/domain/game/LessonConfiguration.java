@@ -1,16 +1,16 @@
 package edu.algoventure.domain.game;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.enums.GameDifficulty;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 
 public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, boolean hintsAllowed,
-                                  List<String> prerequisites, String sortOrder) {
-    public LessonConfiguration(int timeLimit, List<Integer> starThresholds, boolean hintsAllowed, List<String> prerequisites) {
-        this(timeLimit, starThresholds, hintsAllowed, prerequisites, "random");
-    }
+                                  List<String> prerequisites, String sortOrder, Map<String, Integer> timeLimitsByDifficulty) {
     public static final int MIN_TIME_SECONDS = 10;
     public static final int MAX_TIME_SECONDS = 86400;
     public static final int DEFAULT_TIME_SECONDS = 300;
@@ -19,6 +19,8 @@ public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, b
             "bubble", "selection", "insertion", "merge", "quick", "linear", "binary",
             "stack-mixed", "queue-mixed",
             "graph-basics", "bfs", "dfs", "dijkstra");
+    private static final Set<String> STAGED_DIFFICULTIES = Set.of(
+            "linked-list", "linked-insertion", "linked-deletion", "linked-reversal", "linked-traversal", "linked-search");
     private static final Set<String> POINTS = Set.of(
             "selection", "insertion", "merge", "quick", "linear", "binary",
             "tree-basics", "tree-dfs", "tree-bfs", "bst-search", "bst-insert", "bst-delete");
@@ -34,8 +36,22 @@ public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, b
         });
         boolean validStars = stars.size() == 3 && stars.get(0) > 0
                 && stars.get(0) < stars.get(1) && stars.get(1) < stars.get(2);
+        var difficultyLimits = new HashMap<String, Integer>();
+        for (var difficulty : GameDifficulty.values()) {
+            int seconds = json.path("timeLimitsByDifficulty").path(difficulty.value()).asInt();
+            if (seconds >= MIN_TIME_SECONDS && seconds <= MAX_TIME_SECONDS)
+                difficultyLimits.put(difficulty.value(), seconds);
+        }
         return new LessonConfiguration(limit, validStars ? List.copyOf(stars) : DEFAULT_STARS,
-                json.path("hintsAllowed").asBoolean(true), List.copyOf(prerequisites), json.path("sortOrder").asText("random"));
+                json.path("hintsAllowed").asBoolean(true), List.copyOf(prerequisites), json.path("sortOrder").asText("random"), Map.copyOf(difficultyLimits));
+    }
+
+    public int timeLimitFor(String difficulty) {
+        return timeLimitsByDifficulty.getOrDefault(difficulty, timeLimit);
+    }
+
+    public static boolean hasDifficultyTimeLimits(String id) {
+        return DIFFICULTY_PRESETS.contains(id) || STAGED_DIFFICULTIES.contains(id);
     }
 
     public static boolean hasDifficultyPresets(String id) {

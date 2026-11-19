@@ -1,6 +1,7 @@
 package edu.algoventure.service.impl;
 
 import edu.algoventure.service.GameDatabaseClock;
+import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.SortOrder;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -31,6 +32,7 @@ import edu.algoventure.repository.LearningInteractionRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.LearningLogService;
+import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.PracticeCatalogService;
 
@@ -60,6 +62,7 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final AdaptiveRecommendationRepository recommendations;
     private final GameChallengeRepository gameChallenges;
     private final GameplayObservationEvaluator gameplayEvaluator;
+    private final GuestBubbleTransferService guestBubble;
     private final LearningAttemptRepository attempts;
     private final LearningInteractionRepository interactions;
     private final GameDatabaseClock gameClock;
@@ -74,6 +77,12 @@ public class LearningLogServiceImpl implements LearningLogService {
         // Serialize creation/append for this account, including simultaneous retry requests.
         accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
         var issued = gameChallenges.findById(aid);
+        boolean importedGuest = v.getGuestTrialId() != null;
+        if (importedGuest && guestBubble.find(uid).filter(transfer -> transfer.trialId().equals(v.getGuestTrialId())).isEmpty())
+            throw new ResourceNotFoundException();
+        if (importedGuest && (issued.isPresent() || v.getSource() != PracticeSource.MAP || v.getAssignmentId() != null
+                || v.getActivity() != null || v.getExerciseId() != null || v.getRecommendationId() != null))
+            throw ApplicationException.validationFailed("Nhật ký chơi thử chỉ áp dụng cho Bubble Sort trên bản đồ.");
         if (issued.isPresent() && !"bubble".equals(issued.get().getLessonId()))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng cho game khác.");
         if (issued.isPresent()) {
@@ -130,17 +139,20 @@ public class LearningLogServiceImpl implements LearningLogService {
         var evaluations = new ArrayList<Map<String, Object>>();
         Set<UUID> seen = new HashSet<>();
         AttemptStatus status = AttemptStatus.IN_PROGRESS;
-        int lastElapsed = 0, opportunity = 1;
+        int lastElapsed = 0, opportunity = 1, mistakes = 0;
+        boolean chargedTiming = v.getTimingRulesVersion() != null;
         boolean first = true, paused = false;
         for (int i = 0; i < v.getEvents().size(); i++) {
             var e = v.getEvents().get(i);
             if (e.getSequence() != i + 1 || !seen.add(e.getEventId()) || e.getElapsedMs() < lastElapsed || e.getElapsedMs() > timeLimitMs || status != AttemptStatus.IN_PROGRESS)
                 throw ApplicationException.validationFailed("Chuỗi sự kiện không liên tục, bị trùng hoặc đã kết thúc.");
             lastElapsed = e.getElapsedMs();
+            boolean expired = chargedTiming ? LessonTiming.stars(lastElapsed, timeLimitMs, mistakes) == 0
+                    : lastElapsed >= timeLimitMs;
             var before = trace.snapshot();
             Map<String, Object> evaluation = s.map("sequence", e.getSequence(), "eventId", e.getEventId(), "kind", e.getKind());
             if (e.getKind().equals("move")) {
-                if (paused || e.getItemId() == null || e.getTargetIndex() == null || e.getInputMethod() == null || e.getReason() != null || !before.equals(e.getBefore()))
+                if ((chargedTiming && expired) || paused || e.getItemId() == null || e.getTargetIndex() == null || e.getInputMethod() == null || e.getReason() != null || !before.equals(e.getBefore()))
                     throw ApplicationException.validationFailed("Trạng thái trước thao tác không khớp engine Bubble Sort.");
                 int comparisons = trace.comparisons();
                 boolean correct = trace.move(e.getItemId(), e.getTargetIndex());
@@ -148,12 +160,13 @@ public class LearningLogServiceImpl implements LearningLogService {
                 evaluation.putAll(s.map("lessonId", "bubble", "questionId", PracticeCatalogService.questionId(before),
                         "encodingVersion", "descending".equals(sortOrder) ? "bubble-board-descending-v1" : "bubble-board-v1", "predictionTarget", "first_swap_opportunity",
                         "serverVerified", true, "inputVerified", issued.isPresent(),
-                        "inputProvenance", issued.isPresent() ? "server_challenge" : "validated_client_snapshot"));
+                        "inputProvenance", importedGuest ? "guest_import"
+                                : issued.isPresent() ? "server_challenge" : "validated_client_snapshot"));
                 first = false;
                 if (correct) {
                     opportunity++;
                     first = true;
-                }
+                } else mistakes++;
             } else {
                 if (e.getItemId() != null || e.getTargetIndex() != null || e.getInputMethod() != null || e.getBefore() != null)
                     throw ApplicationException.validationFailed("Sự kiện vòng đời không được mang thao tác đổi chỗ.");
@@ -169,12 +182,12 @@ public class LearningLogServiceImpl implements LearningLogService {
                         paused = false;
                     }
                     case "completed" -> {
-                        if (!trace.done() || e.getElapsedMs() >= timeLimitMs || e.getReason() != null)
+                        if (!trace.done() || expired || e.getReason() != null)
                             throw ApplicationException.validationFailed("Chưa hoàn thành Bubble Sort.");
                         status = AttemptStatus.COMPLETED;
                     }
                     case "timed_out" -> {
-                        if (trace.done() || e.getElapsedMs() != timeLimitMs || !"timeout".equals(e.getReason()))
+                        if (trace.done() || (chargedTiming ? !expired : e.getElapsedMs() != timeLimitMs) || !"timeout".equals(e.getReason()))
                             throw ApplicationException.validationFailed("Hết giờ không hợp lệ.");
                         status = AttemptStatus.TIMED_OUT;
                     }

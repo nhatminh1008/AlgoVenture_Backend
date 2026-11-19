@@ -234,10 +234,10 @@ public class AdminServiceImpl implements AdminService {
                     var config = LessonConfiguration.from(store.decode(algorithm.getConfig(), JsonNode.class));
                     boolean insertion = InsertionScoringConfigurations.LESSON.equals(id);
                     var coefficients = insertion ? scoring.forEditor(config.starThresholds()) : null;
-                    boolean official = insertion ? coefficients.version() != null : OfficialLessonResult.supports(id);
+                    boolean official = insertion || OfficialLessonResult.supports(id);
                     return new AlgorithmResponse(id, algorithm.getTopicId(), algorithm.getName(),
                             algorithm.getDifficulty(), algorithm.getStatus(), config,
-                            LessonPrerequisites.requiredBefore(id), LessonConfiguration.hasDifficultyPresets(id),
+                            LessonPrerequisites.requiredBefore(id), LessonConfiguration.hasDifficultyPresets(id), LessonConfiguration.hasDifficultyTimeLimits(id),
                             LessonConfiguration.hasScoreThresholds(id), LessonConfiguration.hasHints(id),
                             official, coefficients);
                 }).toList();
@@ -257,12 +257,15 @@ public class AdminServiceImpl implements AdminService {
             throw ApplicationException.validationFailed("Trạng thái bài học không hợp lệ.");
         if (v.getConfig().getPrerequisites().stream().anyMatch(lesson -> !store.catalog().isCurrent(lesson)))
             throw ApplicationException.validationFailed("Bài tiên quyết không còn thuộc danh mục hiện tại.");
-        boolean insertion = InsertionScoringConfigurations.LESSON.equals(id);
-        if (!insertion && v.getScoring() != null)
-            throw ApplicationException.validationFailed("Bài học chưa hỗ trợ cấu hình hệ số điểm.");
-        List<Integer> stars = v.getConfig().getStarThresholds();
-        if (stars.get(0) >= stars.get(1) || stars.get(1) >= stars.get(2))
-            throw ApplicationException.validationFailed("Ngưỡng điểm sao phải tăng dần.");
+        if (v.getScoring() != null)
+            throw ApplicationException.validationFailed("Cách tính điểm và sao được áp dụng chung cho mọi bài.");
+        var previousThresholds = v.getConfig().getStarThresholds();
+        if (previousThresholds != null && (previousThresholds.size() != 3 || previousThresholds.stream().anyMatch(Objects::isNull)
+                || previousThresholds.get(0) <= 0 || previousThresholds.get(0) >= previousThresholds.get(1)
+                || previousThresholds.get(1) >= previousThresholds.get(2)))
+            throw ApplicationException.validationFailed("Ngưỡng sao cũ không hợp lệ.");
+        if (!LessonConfiguration.hasDifficultyTimeLimits(id) && !v.getConfig().getTimeLimitsByDifficulty().isEmpty())
+            throw ApplicationException.validationFailed("Bài học này có một giới hạn thời gian chung.");
         Set<String> prerequisites = new HashSet<>(v.getConfig().getPrerequisites());
         if (prerequisites.size() != v.getConfig().getPrerequisites().size() || prerequisites.contains(id))
             throw ApplicationException.validationFailed("Điều kiện tiên quyết không hợp lệ.");
@@ -293,7 +296,6 @@ public class AdminServiceImpl implements AdminService {
                 .configure(v.getName().trim(), CollectionTrace.singleOperation(id) ? AlgorithmDifficulty.EASY : v.getDifficulty(),
                         v.getStatus(), store.encode(v.getConfig()));
         String actorId = actor(a);
-        if (insertion) scoring.recordIfChanged(v.getScoring(), stars, actorId);
         auditService.log(actorId, "algorithm.configure");
         return algorithms();
     }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import lombok.Value;
 import lombok.With;
@@ -21,6 +22,8 @@ public class GameStateResponse {
     List<String> bubbleDifficulties;
     BubbleNextActionResponse bubbleNextAction;
     Boolean selectionStarted;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    UUID guestBubbleTrialId;
     @With
     @JsonInclude(JsonInclude.Include.NON_NULL)
     LessonAttemptScore attemptScore;

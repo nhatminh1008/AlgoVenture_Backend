@@ -11,6 +11,7 @@ import edu.algoventure.security.RegistrationProofs;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.GameAuthService;
+import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.security.PasswordPolicy;
 
@@ -33,16 +34,18 @@ public class GameAuthServiceImpl implements GameAuthService {
 
     private final JwtTokenService jwtTokenService;
     private final boolean legacyRegistrationEnabled;
+    private final GuestBubbleTransferService guestBubble;
 
     public GameAuthServiceImpl(PortalService store, AuditService auditService, AccountService users,
                                PasswordEncoder passwords, JwtTokenService jwtTokenService,
-                               RegistrationProofs registrationProofs,
+                               RegistrationProofs registrationProofs, GuestBubbleTransferService guestBubble,
                                @Value("${app.auth.registration.legacy-game-enabled:}") Boolean legacyRegistrationEnabled) {
         this.store = store;
         this.auditService = auditService;
         this.users = users;
         this.passwords = passwords;
         this.jwtTokenService = jwtTokenService;
+        this.guestBubble = guestBubble;
         this.legacyRegistrationEnabled = legacyRegistrationEnabled == null
                 ? !registrationProofs.enabled() : legacyRegistrationEnabled;
     }
@@ -63,6 +66,7 @@ public class GameAuthServiceImpl implements GameAuthService {
                 passwords.encode(body.getPassword()),
                 UserRole.LEARNER,
                 UserStatus.ACTIVE);
+        guestBubble.registerTrial(id, body.getGuestTrial());
         auditService.log(id, "learner.register");
         return jwtTokenService.issueToken(users.byId(id));
     }

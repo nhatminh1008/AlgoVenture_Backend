@@ -39,6 +39,7 @@ public class EmailRegistrationService {
     private final PasswordEncoder passwords;
     private final PasswordResetMail mail;
     private final ApplicationEventPublisher events;
+    private final GuestBubbleTransferService guestBubble;
 
     @Transactional
     public Challenge start(String email, String source) {
@@ -97,9 +98,10 @@ public class EmailRegistrationService {
         accounts.create(userId, registration.getEmail(), request.fullName().strip(),
                 passwords.encode(request.password()), UserRole.LEARNER, UserStatus.ACTIVE);
         if (request.username() != null) accounts.changeUsername(userId, request.username());
+        UUID guestTrialId = guestBubble.registerTrial(userId, request.guestTrial());
         registration.markVerified(now);
         audit.log(userId, "learner.register");
-        return new Verified(userId, UserRole.LEARNER.value());
+        return new Verified(userId, UserRole.LEARNER.value(), guestTrialId);
     }
 
     private Challenge reissue(EmailRegistration registration, Instant now) {
@@ -145,6 +147,6 @@ public class EmailRegistrationService {
     public record Challenge(UUID registrationId, String maskedEmail, Instant expiresAt, long resendAfterSeconds) {
     }
 
-    public record Verified(String userId, String role) {
+    public record Verified(String userId, String role, UUID guestBubbleTrialId) {
     }
 }

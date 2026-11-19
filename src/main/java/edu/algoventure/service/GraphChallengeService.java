@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -24,14 +26,14 @@ public class GraphChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedGraphChallenge(String clientAttemptId) {
+    public record IssuedGraphChallenge(String clientAttemptId, int timeLimitSeconds) {
     }
 
     @Transactional
     public IssuedGraphChallenge issue(Authentication auth, String lessonId, String assignmentId, String client, int level) {
-        if (!GraphTrace.supports(lessonId) || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
-            throw new ResourceNotFoundException();
-        }
+        if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
+        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+                .orElseThrow(ResourceNotFoundException::new);
         boolean web = "web".equals(client);
         boolean webBasics = web && "graph-basics".equals(lessonId);
         if ((!web && !"unity".equals(client)) || level < 0 || level > 2 || (webBasics && level != 0)
@@ -39,16 +41,20 @@ public class GraphChallengeService {
             throw ApplicationException.validationFailed("Cấp độ đồ thị không hợp lệ.");
         }
         String userId = accounts.byEmail(auth.getName()).id();
-        if (assignmentId != null) portal.learnerAssignment(userId, assignmentId, lessonId);
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+                .getLessonConfigs().get(lessonId);
         String difficulty = switch (level) {
             case 0 -> "easy";
             case 1 -> "medium";
             default -> "hard";
         };
         String id = portal.id();
+        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
+                ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty,
-                portal.encode(GraphTrace.board(lessonId, level))));
-        return new IssuedGraphChallenge(id);
+                portal.encode(GraphTrace.board(lessonId, level)), limit));
+        return new IssuedGraphChallenge(id, limit);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

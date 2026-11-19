@@ -1,6 +1,7 @@
 package edu.algoventure.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -27,7 +28,7 @@ public class MatrixChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedMatrixChallenge(String clientAttemptId, List<MatrixTrace.Board> boards) {
+    public record IssuedMatrixChallenge(String clientAttemptId, List<MatrixTrace.Board> boards, int timeLimitSeconds) {
     }
 
     private record MatrixDeck(List<MatrixTrace.Board> boards) {
@@ -35,17 +36,20 @@ public class MatrixChallengeService {
 
     @Transactional
     public IssuedMatrixChallenge issue(Authentication authentication, String lessonId, String assignmentId) {
-        if (!MatrixTrace.supports(lessonId)
-                || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
-            throw new ResourceNotFoundException();
-        }
+        if (!MatrixTrace.supports(lessonId)) throw new ResourceNotFoundException();
+        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+                .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.byEmail(authentication.getName()).id();
-        if (assignmentId != null) portal.learnerAssignment(userId, assignmentId, lessonId);
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+                .getLessonConfigs().get(lessonId);
         var boards = MatrixTrace.issue(lessonId);
         String attemptId = portal.id();
+        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
+                ? time.intValue() : lessonConfig.timeLimitFor(GameDifficulty.EASY.value());
         challenges.save(new GameChallenge(attemptId, userId, lessonId, assignmentId,
-                GameDifficulty.EASY.value(), portal.encode(new MatrixDeck(boards))));
-        return new IssuedMatrixChallenge(attemptId, boards);
+                GameDifficulty.EASY.value(), portal.encode(new MatrixDeck(boards)), limit));
+        return new IssuedMatrixChallenge(attemptId, boards, limit);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

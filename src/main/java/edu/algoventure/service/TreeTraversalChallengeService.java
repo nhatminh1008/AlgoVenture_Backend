@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -28,7 +30,7 @@ public class TreeTraversalChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedTreeTraversal(String clientAttemptId) {
+    public record IssuedTreeTraversal(String clientAttemptId, int timeLimitSeconds) {
     }
 
     public record TraversalBoard(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes) {
@@ -40,19 +42,23 @@ public class TreeTraversalChallengeService {
 
     @Transactional
     public IssuedTreeTraversal issue(Authentication auth, String lessonId, String client, String assignmentId) {
-        if (!supports(lessonId) || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
-            throw new ResourceNotFoundException();
-        }
+        if (!supports(lessonId)) throw new ResourceNotFoundException();
+        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+                .orElseThrow(ResourceNotFoundException::new);
         if (!"web".equals(client) && !"unity".equals(client)) {
             throw ApplicationException.validationFailed("Nền tảng duyệt cây không hợp lệ.");
         }
         String userId = accounts.byEmail(auth.getName()).id();
-        if (assignmentId != null) portal.learnerAssignment(userId, assignmentId, lessonId);
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+                .getLessonConfigs().get(lessonId);
         boolean bfs = "tree-bfs".equals(lessonId);
         var board = new TraversalBoard(bfs, bfs && "unity".equals(client), bfs ? List.of(3, 5, 7) : List.of(7, 7, 7));
         String id = portal.id();
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard", portal.encode(board)));
-        return new IssuedTreeTraversal(id);
+        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
+                ? time.intValue() : lessonConfig.timeLimitFor("hard");
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard", portal.encode(board), limit));
+        return new IssuedTreeTraversal(id, limit);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

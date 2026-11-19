@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.GameplayActionRequest;
@@ -30,7 +32,7 @@ public class LinkedRouteChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedLinkedRoute(String clientAttemptId) {
+    public record IssuedLinkedRoute(String clientAttemptId, int timeLimitSeconds) {
     }
 
     public record Route(int stage, List<Integer> values, Integer target) {
@@ -42,13 +44,14 @@ public class LinkedRouteChallengeService {
 
     @Transactional
     public IssuedLinkedRoute issue(Authentication auth, String lessonId, int stage, String assignmentId) {
-        if (!supports(lessonId) || algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty()) {
-            throw new ResourceNotFoundException();
-        }
+        if (!supports(lessonId)) throw new ResourceNotFoundException();
+        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+                .orElseThrow(ResourceNotFoundException::new);
         if (stage < 1 || stage > 3)
             throw ApplicationException.validationFailed("Chặng danh sách liên kết không hợp lệ.");
         String userId = accounts.byEmail(auth.getName()).id();
-        if (assignmentId != null) portal.learnerAssignment(userId, assignmentId, lessonId);
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+                .getLessonConfigs().get(lessonId);
         Route route = switch (lessonId) {
             case "linked-search" -> new Route(stage, SEARCH.get(stage - 1), TARGET);
             case "linked-traversal" -> new Route(stage, VALUES.subList(0, stage + 4), null);
@@ -60,8 +63,11 @@ public class LinkedRouteChallengeService {
             case 2 -> "medium";
             default -> "hard";
         };
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route)));
-        return new IssuedLinkedRoute(id);
+        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
+                ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route), limit));
+        return new IssuedLinkedRoute(id, limit);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

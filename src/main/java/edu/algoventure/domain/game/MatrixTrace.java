@@ -1,6 +1,7 @@
 package edu.algoventure.domain.game;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.algoventure.dto.request.GameplayActionRequest;
 
 import java.security.SecureRandom;
@@ -19,13 +20,9 @@ public final class MatrixTrace {
     private static final Set<String> LESSONS = Set.of("matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs");
 
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final List<List<String>> MAZES = List.of(
-            List.of("....", ".#.#", "...."),
-            List.of("....", ".###", "....", ".#.."),
-            List.of("....", ".#.#", ".#..", "...."));
-
     public record Board(int rows, int columns, int stage, String phase, List<Integer> values, List<Integer> targets,
-                        List<Integer> holes, List<Boolean> walls) {
+                        List<Integer> holes, List<Boolean> walls,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) MatrixWalkGraph graph) {
     }
 
     private MatrixTrace() {
@@ -58,6 +55,10 @@ public final class MatrixTrace {
                 phase = "place";
             }
             case "matrix-bfs", "matrix-dfs" -> {
+                if (input.hasNonNull("graph")) {
+                    rows = columns = stage == 1 ? 3 : 4;
+                    break;
+                }
                 rows = stage == 1 ? 3 : 4;
                 columns = 4;
                 Set<Integer> walls = switch (stage) {
@@ -94,10 +95,7 @@ public final class MatrixTrace {
             rows = columns;
             columns = sourceRows;
         }
-        if (walk) {
-            rows = MAZES.get(round).size();
-            columns = 4;
-        }
+        if (walk) rows = columns = round == 0 ? 3 : 4;
         int count = rows * columns;
         String phase = transpose || rowTraversal && round == 1 ? "place"
                 : rowTraversal && round == 0 ? "locate" : "traverse";
@@ -105,9 +103,9 @@ public final class MatrixTrace {
         var targets = shuffled(IntStream.range(0, count), 3);
         var holes = transpose ? transposeHoles(rows, columns)
                 : "place".equals(phase) ? shuffled(IntStream.range(0, count), 3) : List.<Integer>of();
-        var walls = walk ? String.join("", MAZES.get(round)).chars().mapToObj(tile -> tile == '#').toList()
-                : Collections.nCopies(count, false);
-        return new Board(rows, columns, round + 1, phase, values, targets, holes, walls);
+        var walls = Collections.nCopies(count, false);
+        var graph = walk ? MatrixWalkGraph.create(count, columns, round, RANDOM) : null;
+        return new Board(rows, columns, round + 1, phase, values, targets, holes, walls, graph);
     }
 
     private static List<Integer> shuffled(IntStream source, int count) {
@@ -148,10 +146,10 @@ public final class MatrixTrace {
         return result.valid() && result.complete();
     }
 
-    private record Result(boolean valid, boolean complete) {
+    record Result(boolean valid, boolean complete) {
     }
 
-    private static final Result INVALID = new Result(false, false);
+    static final Result INVALID = new Result(false, false);
 
     private static Result evaluate(String lesson, JsonNode input, List<GameplayActionRequest> actions) {
         if (!supports(lesson) || input == null || !input.isObject() || actions == null || actions.size() > 32)
@@ -198,6 +196,12 @@ public final class MatrixTrace {
                     walls[i] = wallsNode.get(i).booleanValue();
                 }
                 if (walls[0] || walls[count - 1]) return INVALID;
+                if (input.hasNonNull("graph")) {
+                    if (rows < 3 || rows != columns) return INVALID;
+                    for (boolean wall : walls) if (wall) return INVALID;
+                    return MatrixWalkGraph.replay(actions, MatrixWalkGraph.readNeighbors(input.get("graph"), count, columns),
+                            "matrix-dfs".equals(lesson));
+                }
                 return walk(actions, rows, columns, walls, "matrix-dfs".equals(lesson));
             }
             var order = new ArrayList<Integer>();

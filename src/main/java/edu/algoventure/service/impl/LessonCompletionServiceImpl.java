@@ -110,17 +110,22 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     if (searchChallenges.supports(lessonId)) searchChallenges.verify(userId, request);
+    boolean timedOut = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
+        .filter(attempt -> lessonId.equals(attempt.getLessonId()) && attempt.getStatus() == AttemptStatus.TIMED_OUT)
+        .isPresent();
+    if (timedOut) throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian.");
+    LessonAttemptScore score = "insertion".equals(lessonId) ? null : officialScores.calculate(userId, request, submittedAt).orElse(null);
     boolean unlocksCollection = !CollectionTrace.supports(lessonId)
-        || collectionChallenges.verify(userId, request, submittedAt) == GameDifficulty.HARD
+        || collectionChallenges.verify(userId, request, submittedAt, score != null && score.stars() > 0) == GameDifficulty.HARD
         || !CollectionMixedTrace.supports(lessonId);
     if (GraphTrace.supports(lessonId)) graphChallenges.verify(userId, request);
-    LessonAttemptScore score = null;
     if (SortTrace.supports(lessonId)) {
       var verified = sortChallenges.verify(userId, request, submittedAt);
       if ("insertion".equals(lessonId)) {
         score = insertionScores.calculate(userId, request, verified).orElse(null);
-        if (!verified.receivedBeforeDeadline() && score == null) throw SortChallengeService.expired();
       }
+      if (!verified.receivedBeforeDeadline() && (score == null || score.stars() == 0))
+        throw SortChallengeService.expired();
     }
     if (linkedRoutes.supports(lessonId)) linkedRoutes.verify(userId, request);
     if (treeTraversals.supports(lessonId)) treeTraversals.verify(userId, request);
@@ -129,10 +134,11 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
       matrixChallenges.verify(userId, request);
       verifyMatrixCompletion(userId, attemptId, lessonId, stage, assignmentId);
     }
+    if (score != null && score.stars() == 0)
+        throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian sau khi tính lỗi.");
     Instant completedAt = assignment == null
         ? completeMapLesson(userId, lessonId, attemptId, stage, unlocksCollection)
         : completeAssignedAttempt(userId, assignment, lessonId, attemptId, stage, custom);
-    if (!"insertion".equals(lessonId)) score = officialScores.calculate(userId, request).orElse(null);
     var receipt = AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
         assignment == null ? portal.id() : null, completedAt);
     acceptedAttempts.saveAndFlush(receipt);

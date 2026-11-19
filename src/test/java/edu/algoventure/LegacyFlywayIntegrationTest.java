@@ -163,12 +163,12 @@ class LegacyFlywayIntegrationTest {
       var beforeScoring = inSchema(schema, () -> db.queryForList(
           "SELECT * FROM flyway_schema_history ORDER BY installed_rank"));
       var current = flyway(schema, null);
-      assertEquals(2, current.migrate().migrationsExecuted);
-      assertEquals("43", current.info().current().getVersion().getVersion());
+      assertEquals(3, current.migrate().migrationsExecuted);
+      assertEquals("44", current.info().current().getVersion().getVersion());
       current.validate();
       inSchema(schema, () -> {
         assertEquals(beforeScoring, db.queryForList(
-            "SELECT * FROM flyway_schema_history WHERE version IS NULL OR version NOT IN ('42', '43') ORDER BY installed_rank"));
+            "SELECT * FROM flyway_schema_history WHERE version IS NULL OR version NOT IN ('42', '43', '44') ORDER BY installed_rank"));
         assertEquals(0, db.queryForObject("SELECT count(*) FROM lesson_attempt_scores", Integer.class));
         assertEquals(before, consolidatedHistory());
         assertEquals(CURRENT_LESSONS, db.queryForList("""

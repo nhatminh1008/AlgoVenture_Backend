@@ -138,10 +138,19 @@ class GoogleLoginIntegrationTest {
         assertFalse(accounts.existsByEmail(email));
         String grant = json.readTree(pending.getResponse().getContentAsString()).path("onboardingToken").asText();
         completeDesktop(grant, reserved).andExpect(status().isConflict());
-        var signedIn = completeDesktop(grant, username)
+        UUID guestTrial = UUID.randomUUID();
+        var guestProfile = new HashMap<String, Object>(profile(username));
+        guestProfile.put("guestTrial", Map.of("id", guestTrial, "completedLevels", 7));
+        var signedIn = mvc.perform(post("/api/game/auth/google/onboarding").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("onboardingToken", grant, "profile", guestProfile))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("LEARNER"))
                 .andExpect(jsonPath("$.email").value(email)).andReturn();
-        String id = json.readTree(signedIn.getResponse().getContentAsString()).path("userId").asText();
+        var session = json.readTree(signedIn.getResponse().getContentAsString());
+        String id = session.path("userId").asText();
+        mvc.perform(get("/api/game/me/state").header("Authorization", "Bearer " + session.path("token").asText()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.guestBubbleTrialId").value(guestTrial.toString()))
+                .andExpect(jsonPath("$.bubbleDifficulties", org.hamcrest.Matchers.contains("easy", "medium", "hard")));
         var account = accounts.findById(id).orElseThrow();
         assertEquals(username, account.getUsername());
         assertEquals("Google Person", account.getName());

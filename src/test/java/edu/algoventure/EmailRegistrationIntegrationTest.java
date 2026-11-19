@@ -7,6 +7,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.algoventure.domain.game.bubble.BubbleTrace;
+import edu.algoventure.dto.request.BubbleEventRequest;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -96,6 +100,88 @@ class EmailRegistrationIntegrationTest {
                         .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(verified.path("userId").asText()))
                 .andExpect(jsonPath("$.role").value("LEARNER"));
+    }
+
+    @Test
+    void newLearnerKeepsGuestBubbleProgressAndOnlyThatLearnerCanUploadTheTrial() throws Exception {
+        UUID trial = UUID.randomUUID();
+        String email = freshEmail();
+        var challenge = start(email);
+        var proof = receive(email, challenge.id());
+        var verified = body(postJson(PATH + "/verify", Map.of("registrationId", challenge.id(), "otp", proof.otp(),
+                "fullName", "Edited Guest Name", "password", PASSWORD,
+                "guestTrial", Map.of("id", trial, "completedLevels", 3)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.guestBubbleTrialId").value(trial.toString())));
+        String token = gameLogin(email);
+        mvc.perform(get("/api/game/me/state").header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.profile.name").value("Edited Guest Name"))
+                .andExpect(jsonPath("$.completed.bubble").value(true))
+                .andExpect(jsonPath("$.bubbleDifficulties", org.hamcrest.Matchers.contains("easy", "medium")))
+                .andExpect(jsonPath("$.guestBubbleTrialId").value(trial.toString()));
+
+        String otherEmail = freshEmail();
+        var other = start(otherEmail);
+        var otherProof = receive(otherEmail, other.id());
+        postJson(PATH + "/verify", Map.of("registrationId", other.id(), "otp", otherProof.otp(),
+                "fullName", "Edited Guest Name", "password", PASSWORD,
+                "guestTrial", Map.of("id", trial, "completedLevels", 7)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.guestBubbleTrialId").doesNotExist());
+        String otherToken = gameLogin(otherEmail);
+        mvc.perform(get("/api/game/me/state").header("Authorization", otherToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.bubbleDifficulties").isEmpty())
+                .andExpect(jsonPath("$.guestBubbleTrialId").doesNotExist());
+
+        UUID attempt = UUID.randomUUID();
+        var input = List.of(4, 1, 3, 2, 5);
+        var trace = new BubbleTrace(input);
+        var events = new ArrayList<BubbleEventRequest>();
+        while (!trace.done()) {
+            var event = bubbleEvent(events.size() + 1, "move");
+            event.setInputMethod("mouse");
+            event.setItemId(trace.items().get(trace.pair()).getId());
+            event.setTargetIndex(trace.pair() + 1);
+            event.setBefore(trace.snapshot());
+            trace.move(event.getItemId(), event.getTargetIndex());
+            events.add(event);
+        }
+        events.add(bubbleEvent(events.size() + 1, "completed"));
+        String upload = json.writeValueAsString(Map.ofEntries(Map.entry("schemaVersion", 1), Map.entry("engineVersion", "bubble-v1"),
+                Map.entry("lessonId", "bubble"), Map.entry("mode", "play"), Map.entry("source", "map"),
+                Map.entry("difficulty", "easy"), Map.entry("input", input), Map.entry("startedAt", Instant.now()),
+                Map.entry("guestTrialId", trial), Map.entry("events", events)));
+        String url = "/api/game/me/learning-attempts/" + attempt;
+        mvc.perform(put(url).header("Authorization", otherToken).contentType("application/json").content(upload))
+                .andExpect(status().isNotFound());
+        for (int retry = 0; retry < 2; retry++)
+            mvc.perform(put(url).header("Authorization", token).contentType("application/json").content(upload))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(events.size()));
+
+        String userId = verified.path("userId").asText();
+        assertEquals(events.size(), jdbc.queryForObject("SELECT count(*) FROM learning_interactions WHERE user_id=? AND client_attempt_id=?",
+                Integer.class, userId, attempt.toString()));
+        assertEquals("guest_import", jdbc.queryForObject("""
+                SELECT evaluation::jsonb ->> 'inputProvenance' FROM learning_interactions
+                WHERE user_id = ? AND client_attempt_id = ? AND sequence_no = 1
+                """, String.class, userId, attempt.toString()));
+        mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("clientAttemptId", attempt, "lessonId", "bubble", "stage", 1))))
+                .andExpect(status().isBadRequest());
+    }
+
+    private String gameLogin(String email) throws Exception {
+        var login = body(mvc.perform(post("/api/game/auth/login").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD)))).andExpect(status().isOk()));
+        return "Bearer " + login.path("token").asText();
+    }
+
+    private static BubbleEventRequest bubbleEvent(int sequence, String kind) {
+        var event = new BubbleEventRequest();
+        event.setSequence(sequence);
+        event.setEventId(UUID.randomUUID());
+        event.setKind(kind);
+        event.setOccurredAt(Instant.now());
+        event.setElapsedMs(sequence * 100);
+        return event;
     }
 
     @Test

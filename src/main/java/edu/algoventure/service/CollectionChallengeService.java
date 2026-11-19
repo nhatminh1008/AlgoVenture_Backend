@@ -54,7 +54,7 @@ public class CollectionChallengeService {
             difficulty = requested.compareTo(minimum) < 0 ? minimum : requested;
         }
         int timeLimit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue()
-                : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimit();
+                : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimitFor(difficulty.value());
         List<Integer> input = config != null && CollectionTrace.supportsCustomInput(lessonId) && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(difficulty);
         String id = portal.id();
@@ -78,12 +78,12 @@ public class CollectionChallengeService {
         return List.copyOf(pool.subList(0, size));
     }
 
-    public GameDifficulty verify(String userId, CompleteLessonRequest request, Instant submittedAt) {
+    public GameDifficulty verify(String userId, CompleteLessonRequest request, Instant submittedAt, boolean verifiedActiveTiming) {
         var challenge = challenges.findById(request.getClientAttemptId().toString())
                 .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
                         && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt Stack/Queue không khớp đề máy chủ đã cấp."));
-        if (!challenge.acceptsSubmissionAt(submittedAt))
+        if (!verifiedActiveTiming && !challenge.acceptsSubmissionAt(submittedAt))
             throw ApplicationException.validationFailed("Lượt Stack/Queue đã hết hạn hoặc thiếu thời hạn đã cấp. Hãy bắt đầu lượt mới.");
         var actions = request.getActions();
         var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());
