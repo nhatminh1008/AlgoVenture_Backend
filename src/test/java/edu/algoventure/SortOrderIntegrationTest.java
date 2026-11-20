@@ -15,8 +15,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import java.time.LocalDate;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -125,8 +125,8 @@ class SortOrderIntegrationTest {
         request.setLessonId("selection"); request.setAssignmentId(delivered.getId());
         request.setClientAttemptId(UUID.fromString(issued.clientAttemptId()));
         request.setActions(List.of(new GameplayActionRequest("select",2)));
-        assertThrows(RuntimeException.class,()->sorts.verify(learner,request,Instant.now()));
+        assertThrows(RuntimeException.class,()->sorts.verify(learner,request));
         request.setActions(List.of(new GameplayActionRequest("select",1),new GameplayActionRequest("select",2)));
-        assertDoesNotThrow(()->sorts.verify(learner,request,Instant.now()));
+        assertDoesNotThrow(()->sorts.verify(learner,request));
     }
 }

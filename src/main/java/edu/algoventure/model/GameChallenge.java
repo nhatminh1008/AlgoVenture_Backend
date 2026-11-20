@@ -57,8 +57,12 @@ public class GameChallenge {
     }
 
     public boolean acceptsSubmissionAt(Instant submittedAt) {
-        return issuedAt != null && timeLimitSeconds != null && !submittedAt.isBefore(issuedAt)
-                && !submittedAt.isAfter(issuedAt.plusSeconds(timeLimitSeconds));
+        return acceptsSubmissionAt(submittedAt, timeLimitSeconds);
+    }
+
+    public boolean acceptsSubmissionAt(Instant submittedAt, Integer limitSeconds) {
+        return issuedAt != null && limitSeconds != null && !submittedAt.isBefore(issuedAt)
+                && submittedAt.isBefore(issuedAt.plusSeconds(limitSeconds));
     }
 
     public GameChallenge(String id, String userId, String lessonId, String assignmentId, String difficulty, String inputJson) {

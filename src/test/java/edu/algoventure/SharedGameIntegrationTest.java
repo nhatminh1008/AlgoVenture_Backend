@@ -20,6 +20,10 @@ import edu.algoventure.integration.*;
 
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -48,6 +52,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,6 +62,7 @@ import org.hamcrest.Matchers;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.web.servlet.ResultActions;
 
 @Import({PersistenceFixture.class, HistoricalSchemaFixture.class})
@@ -75,6 +81,9 @@ class SharedGameIntegrationTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired EntityManager entityManager;
   @Autowired TransactionTemplate transaction;
+  @MockitoSpyBean LearningInteractionRepository interactions;
+  @MockitoSpyBean GameDatabaseClock gameClock;
+  @Autowired GameChallengeRepository issuedChallenges;
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   @BeforeEach void enableLeaderboard() {
     jdbc.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
@@ -86,6 +95,88 @@ class SharedGameIntegrationTest {
   String bearer(JsonNode auth) { return "Bearer "+auth.path("token").asText(); }
   JsonNode getState(String token) throws Exception { return json.readTree(mvc.perform(get("/api/game/me/state").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()); }
   String body(Object v) throws Exception { return json.writeValueAsString(v); }
+
+  @Test void proofOnlyLinearMustUseTheIssuedDeadline() throws Exception {
+    var learner = register("linear-proof-deadline@example.test");
+    String token = bearer(learner);
+    String user = learner.path("userId").asText();
+    var expired = issueMapChallenge(token, "search", "linear", "hard");
+    String id = expired.path("clientAttemptId").asText();
+    entityManager.flush();
+    assertEquals(1, jdbc.update("UPDATE game_challenges SET issued_at=clock_timestamp()-INTERVAL '1 day' WHERE id=?", id));
+    entityManager.clear();
+    clearInvocations(interactions);
+    submitSearch(token, searchCompletion(expired, "linear")).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Lượt chơi đã hết thời gian."));
+    assertFalse(getState(token).path("completed").path("linear").asBoolean());
+    verify(interactions, never()).findAllByUserIdAndClientAttemptIdOrderBySequenceNo(user, id);
+
+    var current = issueMapChallenge(token, "search", "linear", "hard");
+    submitSearch(token, searchCompletion(current, "linear")).andExpect(status().isOk())
+        .andExpect(jsonPath("$.completed.linear").value(true))
+        .andExpect(jsonPath("$.attemptScore").doesNotExist());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"binary,false", "binary,true", "graph-basics,false"})
+  void proofOnlyCompletionHonorsTheIssuedDeadlineAcrossSources(String lesson, boolean assigned) throws Exception {
+    var learner = register("deadline-" + lesson + "-" + assigned + "@example.test");
+    String user = learner.path("userId").asText();
+    String token = bearer(learner);
+    String assignmentId = null;
+    if (assigned) {
+      String teacher = fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'", String.class);
+      String classroom = classrooms.save(teacher, null, new SaveClassroomRequest("Deadline QA", "", ClassroomLevel.BASIC)).getId();
+      fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), classroom, user);
+      assignmentId = assignments.save(teacher, null, new SaveAssignmentRequest(classroom, "Deadline QA", "",
+          AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of(lesson))).getId();
+    } else if ("binary".equals(lesson)) {
+      submitSearch(token, searchCompletion(issueMapChallenge(token, "search", "linear", "hard"), "linear"))
+          .andExpect(status().isOk());
+    }
+
+    var claims = new ArrayList<Map<String, Object>>();
+    for (int i = 0; i < 3; i++) {
+      if ("graph-basics".equals(lesson)) {
+        claims.add(graphClaim(graphChallenge(token, lesson, "web", 0), lesson, graphActions("build", 0, 2, 5, 9)));
+      } else {
+        var request = post("/api/game/me/search-challenges").header("Authorization", token)
+            .param("lessonId", lesson).param("difficulty", "hard");
+        if (assigned) request.param("assignmentId", assignmentId);
+        var deck = json.readTree(mvc.perform(request).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString());
+        var proof = new LinkedHashMap<>(searchCompletion(deck, lesson));
+        if (assigned) proof.put("assignmentId", assignmentId);
+        claims.add(proof);
+      }
+    }
+    entityManager.flush();
+    for (int offset : List.of(1, 0, -1)) {
+      var claim = claims.get(offset + 1);
+      String id = claim.get("clientAttemptId").toString();
+      var issued = issuedChallenges.findById(id).orElseThrow();
+      var cutoff = issued.getIssuedAt().plusSeconds(issued.getTimeLimitSeconds());
+      doReturn(cutoff.plusNanos(offset)).when(gameClock).now();
+      clearInvocations(interactions);
+      if (offset >= 0) {
+        submitSearch(token, claim).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("Lượt chơi đã hết thời gian."));
+        assertEquals(0, fixtures.scalar("SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=?",
+            Integer.class, user, id));
+        assertEquals(0, fixtures.scalar("SELECT count(*) FROM completion_records WHERE user_id=? AND lesson_id=?",
+            Integer.class, user, lesson));
+      } else {
+        submitSearch(token, claim).andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore").doesNotExist());
+        doReturn(cutoff.plusSeconds(1)).when(gameClock).now();
+        submitSearch(token, claim).andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore").doesNotExist());
+        assertEquals(1, fixtures.scalar("SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=?",
+            Integer.class, user, id));
+        assertEquals(1, fixtures.scalar("SELECT count(*) FROM completion_records WHERE user_id=? AND lesson_id=? AND award_recorded",
+            Integer.class, user, lesson));
+      }
+      verify(interactions, never()).findAllByUserIdAndClientAttemptIdOrderBySequenceNo(user, id);
+    }
+  }
 
   @Test void unityCanLogInAndLoadStateAndCurriculum() throws Exception {
     String email = "unity.login@example.test";
@@ -358,11 +449,11 @@ class SharedGameIntegrationTest {
     submitInsertion(token, abandoned).andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore").doesNotExist());
 
     String expired = fiveMoveInsertionDeck(token);
-    uploadInsertionLog(token, expired, expired, "completed");
     String other = bearer(register("scoring-other-player@example.test"));
     submitInsertion(other, expired).andExpect(status().isBadRequest());
     jdbc.update("UPDATE game_challenges SET issued_at = issued_at - INTERVAL '1 hour' WHERE id=?", expired);
     entityManager.clear();
+    uploadInsertionLog(token, expired, expired, "completed");
     submitInsertion(token, expired).andExpect(status().isBadRequest());
     assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM lesson_attempt_scores WHERE user_id=?", Integer.class,
         learner.path("userId").asText()));
@@ -587,29 +678,47 @@ class SharedGameIntegrationTest {
                 Map.of("action", "insert", "index", 3))))));
   }
 
-  @Test void insertionUsesActivePlayAndCumulativePenaltiesForOfficialStars() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void insertionUsesActivePlayAndCumulativePenaltiesForOfficialStars(boolean current) throws Exception {
     var learner = register("shared-timing-insertion@example.test");
-    seedInsertionPrerequisites(learner.path("userId").asText());
+    String user = learner.path("userId").asText();
+    seedInsertionPrerequisites(user);
     String token = bearer(learner);
     var id = fiveMoveInsertionDeck(token);
     jdbc.update("UPDATE game_challenges SET issued_at=clock_timestamp()-INTERVAL '400 seconds' WHERE id=?", id);
     entityManager.clear();
-    uploadInsertionLog(token, id, id, "completed", 15_001);
-    submitInsertion(token, id).andExpect(status().isOk())
-        .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(2))
-        .andExpect(jsonPath("$.attemptScore.stars").value(2));
+    uploadInsertionLog(token, id, id, "completed", 15_001, current);
+    entityManager.flush();
+    if (current) assertEquals(800, jdbc.queryForObject(
+        "SELECT time_score FROM game_stage_scores WHERE client_attempt_id=? AND terminal", Integer.class, id));
+    else assertNotNull(jdbc.queryForObject(
+        "SELECT finalized_legacy_score FROM learning_attempts WHERE client_attempt_id=?", String.class, id));
+    clearInvocations(interactions);
+    for (int retry = 0; retry < 2; retry++) {
+      var accepted = submitInsertion(token, id).andExpect(status().isOk())
+          .andExpect(jsonPath("$.attemptScore.validMoves").value(5))
+          .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(2))
+          .andExpect(jsonPath("$.attemptScore.score").value(current ? 800 : 450))
+          .andExpect(jsonPath("$.attemptScore.stars").value(current ? 3 : 2))
+          .andExpect(jsonPath("$.completed.insertion").value(true));
+      if (current) accepted.andExpect(jsonPath("$.attemptScore.timeScore").value(800));
+      else accepted.andExpect(jsonPath("$.attemptScore.timeScore").doesNotExist());
+    }
+    verify(interactions, never()).findAllByUserIdAndClientAttemptIdOrderBySequenceNo(user, id);
     var expired = fiveMoveInsertionDeck(token);
     jdbc.update("UPDATE game_challenges SET issued_at=clock_timestamp()-INTERVAL '400 seconds' WHERE id=?", expired);
     entityManager.clear();
-    uploadInsertionLog(token, expired, expired, "completed", 255_000);
+    uploadInsertionLog(token, expired, expired, "completed", 255_000, current);
     submitInsertion(token, expired).andExpect(status().isBadRequest());
   }
 
   private void uploadInsertionLog(String token, String logId, String challengeId, String terminal) throws Exception {
-    uploadInsertionLog(token, logId, challengeId, terminal, null);
+    uploadInsertionLog(token, logId, challengeId, terminal, null, false);
   }
 
-  private void uploadInsertionLog(String token, String logId, String challengeId, String terminal, Integer activeMs) throws Exception {
+  private void uploadInsertionLog(String token, String logId, String challengeId, String terminal, Integer activeMs,
+                                  boolean current) throws Exception {
     var events = json.createArrayNode();
     var now = Instant.now().toString();
     insertionEvent(events, now, "started").set("inputSnapshot", json.valueToTree(Map.of("input", INSERTION_INPUT)));
@@ -627,6 +736,7 @@ class SharedGameIntegrationTest {
       last.put("elapsedMs", activeMs);
       last.putObject("details").put("activePlayMs", activeMs);
     }
+    if (current) last.put("clientTimeScore", 999);
     var payload = Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", "insertion",
         "difficulty", "hard", "mode", "play", "source", "map", "stage", 1, "startedAt", now,
         "serverChallengeId", challengeId, "inputSnapshot", Map.of("input", INSERTION_INPUT));
@@ -837,17 +947,34 @@ class SharedGameIntegrationTest {
       var startedAt = Instant.now();
       var started = Map.of("eventId", UUID.randomUUID(), "sequence", 1, "kind", "started", "elapsedMs", 0,
           "occurredAt", startedAt, "inputSnapshot", snapshot);
+      var completion = new LinkedHashMap<>(collectionCompletion(issued, lesson));
+      completion.put("assignmentId", assignmentId);
+      var events = json.createArrayNode().add(json.valueToTree(started));
+      boolean scored = "stack-push".equals(lesson);
+      if (scored) {
+        for (var step : json.valueToTree(completion.get("actions"))) {
+          insertionEvent(events, startedAt.toString(), "action").put("action", step.path("action").asText())
+              .put("index", step.path("index").asInt());
+        }
+        var finish = insertionEvent(events, startedAt.toString(), "completed").put("clientTimeScore", 0);
+        finish.putObject("details").put("activePlayMs", 0);
+      }
       var log = Map.ofEntries(Map.entry("schemaVersion", 1), Map.entry("engineVersion", "gameplay-v1"),
           Map.entry("lessonId", lesson), Map.entry("mode", "play"), Map.entry("source", "classroom"),
           Map.entry("assignmentId", assignmentId), Map.entry("difficulty", expected.get("difficulty")),
           Map.entry("stage", 1), Map.entry("startedAt", startedAt), Map.entry("serverChallengeId", attemptId),
-          Map.entry("inputSnapshot", snapshot), Map.entry("events", List.of(started)));
-      mvc.perform(put("/api/game/me/learning-attempts/" + UUID.randomUUID()).param("format", "gameplay-v1")
+          Map.entry("inputSnapshot", snapshot), Map.entry("events", events));
+      mvc.perform(put("/api/game/me/learning-attempts/" + (scored ? attemptId : UUID.randomUUID())).param("format", "gameplay-v1")
           .header("Authorization", token).contentType("application/json").content(body(log)))
-          .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
-      var completion = new LinkedHashMap<>(collectionCompletion(issued, lesson));
-      completion.put("assignmentId", assignmentId);
-      for (int retry = 0; retry < 2; retry++) submitSearch(token, completion).andExpect(status().isOk());
+          .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(events.size()));
+      clearInvocations(interactions);
+      for (int retry = 0; retry < 2; retry++) {
+        var result = submitSearch(token, completion).andExpect(status().isOk());
+        if (scored) result.andExpect(jsonPath("$.attemptScore.timeScore").value(1000))
+            .andExpect(jsonPath("$.attemptScore.stars").value(3));
+        else result.andExpect(jsonPath("$.attemptScore").doesNotExist());
+      }
+      verify(interactions, never()).findAllByUserIdAndClientAttemptIdOrderBySequenceNo(userId, attemptId);
       assertFalse(getState(token).path("completed").path(lesson).asBoolean(), lesson);
     }
     assertEquals(3, fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE award_recorded AND assignment_id=? AND user_id=?",
@@ -1207,6 +1334,8 @@ class SharedGameIntegrationTest {
     if (search) request.param("randomInput", "true");
     var challenge = json.readTree(mvc.perform(request).andExpect(status().isCreated())
         .andReturn().getResponse().getContentAsString());
+    // Persist the issued timestamp before the next request shares this test transaction.
+    if (entityManager.isJoinedToTransaction()) entityManager.flush();
     var actions = new ArrayList<Map<String, Object>>();
     if ("linked-list".equals(lesson)) {
       if (stage == 1) for (int i = 0; i < 6; i++) actions.add(Map.of("action", "discover", "index", i));

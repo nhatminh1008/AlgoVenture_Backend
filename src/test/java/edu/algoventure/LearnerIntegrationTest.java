@@ -386,7 +386,7 @@ class LearnerIntegrationTest {
       var row = challenges.findById(old).orElseThrow();
       Instant limit = row.getIssuedAt().plusSeconds(30);
       assertTrue(row.acceptsSubmissionAt(limit.minusNanos(1)));
-      assertTrue(row.acceptsSubmissionAt(limit));
+      assertFalse(row.acceptsSubmissionAt(limit));
       assertFalse(row.acceptsSubmissionAt(limit.plusNanos(1)));
       var actions = sort ? List.of(Map.of("action", "select", "index", 1)) :
           List.of(Map.of("action", "push", "index", 0), Map.of("action", "push", "index", 1));

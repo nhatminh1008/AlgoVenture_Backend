@@ -53,13 +53,6 @@ public final class OfficialLessonResult {
                 || "bfs".equals(lesson) || "dfs".equals(lesson) || "dijkstra".equals(lesson);
     }
 
-    public static boolean deterministic(String lesson) {
-        return switch (lesson) {
-            case "selection", "linear", "tree-dfs", "tree-bfs" -> true;
-            default -> false;
-        };
-    }
-
     private static int points(int base, int mistakes, int penalty) {
         return Math.max(0, base - mistakes * penalty);
     }

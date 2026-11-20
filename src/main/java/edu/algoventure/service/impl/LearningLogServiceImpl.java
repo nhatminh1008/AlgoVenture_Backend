@@ -35,7 +35,9 @@ import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.LearningLogService;
 import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
+import edu.algoventure.service.PendingAttemptGrading;
 import edu.algoventure.service.PracticeCatalogService;
+import edu.algoventure.model.GameChallenge;
 
 import java.time.Instant;
 import java.util.*;
@@ -68,6 +70,7 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final LearningInteractionRepository interactions;
     private final GameDatabaseClock gameClock;
     private final GameStageScores stageScores;
+    private final PendingAttemptGrading pendingScores;
 
     public String owner(Authentication auth) {
         return users.byEmail(auth.getName()).id();
@@ -114,7 +117,8 @@ public class LearningLogServiceImpl implements LearningLogService {
                     throw ApplicationException.validationFailed("Bài luyện không khớp đề xuất.");
             }
         }
-        var old = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid).stream().map(LearningInteraction::getRawEvent).toList();
+        var oldRows = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid);
+        var old = oldRows.stream().map(LearningInteraction::getRawEvent).toList();
         boolean addsEvents = previous.isEmpty() || v.getEvents().size() > old.size();
         int timeLimitMs = 300000;
         if (v.getAssignmentId() != null) {
@@ -220,6 +224,10 @@ public class LearningLogServiceImpl implements LearningLogService {
                 stageScores.record(challenge, v.getDifficulty().ordinal() + 1, challenge.getTimeLimitSeconds(), lastElapsed, lastElapsed,
                         opportunity - 1, mistakes, true, receivedAt);
             }
+            if (status == AttemptStatus.COMPLETED && clientTimeScore == null && !importedGuest && issued.isPresent()) {
+                finalizePendingScore(attempt, issued.get(), v.getEvents().stream().map(s::encode).toList(),
+                        evaluations.stream().map(s::encode).toList(), oldRows, receivedAt);
+            }
         }
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore());
     }
@@ -260,7 +268,8 @@ public class LearningLogServiceImpl implements LearningLogService {
                     throw ApplicationException.validationFailed("Bài luyện không khớp đề xuất.");
             }
         }
-        var old = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid).stream().map(LearningInteraction::getRawEvent).toList();
+        var oldRows = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid);
+        var old = oldRows.stream().map(LearningInteraction::getRawEvent).toList();
         boolean addsEvents = previous.isEmpty() || upload.getEvents().size() > old.size();
         if (upload.getAssignmentId() != null) {
             s.learnerAssignment(uid, upload.getAssignmentId().toString(), upload.getLessonId(), addsEvents);
@@ -284,7 +293,10 @@ public class LearningLogServiceImpl implements LearningLogService {
         var scoringChallenge = issued.filter(challenge -> aid.equals(challenge.getId())
                 && challenge.getTimeLimitSeconds() != null && challenge.getTimeLimitSeconds() > 0
                 && upload.getActivity() == null).orElse(null);
-        var stageReplay = scoringChallenge == null ? null
+        boolean insertion = "insertion".equals(upload.getLessonId());
+        boolean currentInsertion = insertion && !upload.getEvents().isEmpty()
+                && upload.getEvents().getLast().getClientTimeScore() != null;
+        var stageReplay = scoringChallenge == null || currentInsertion ? null
                 : new GameStageScores.Replay(upload.getDifficulty(), scoringChallenge.getTimeLimitSeconds(), initialState);
         var evaluator = gameplayEvaluator.start(upload.getLessonId(), upload.getStage(), initialState, issued.isPresent());
         evaluator.checkReportedInput(upload.getInputSnapshot());
@@ -347,8 +359,26 @@ public class LearningLogServiceImpl implements LearningLogService {
                             score.totalActiveMs(), score.moves(), score.mistakes(), score.terminal(), receivedAt);
                 }
             }
+            if (status == AttemptStatus.COMPLETED && (insertion || clientTimeScore == null)) {
+                issued.filter(challenge -> aid.equals(challenge.getId()) && upload.getActivity() == null)
+                        .ifPresent(challenge -> finalizePendingScore(attempt, challenge, encoded, evaluations, oldRows, receivedAt));
+            }
         }
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore());
+    }
+
+    private void finalizePendingScore(LearningAttempt attempt, GameChallenge challenge, List<String> events,
+                                      List<String> evaluations, List<LearningInteraction> previous, Instant receivedAt) {
+        if (stageScores.terminal(challenge.getUserId(), challenge.getId()).isPresent()) return;
+        var issued = new PendingAttemptGrading.Issued(challenge, s.decode(challenge.getInputJson(), JsonNode.class),
+                challenge.getResultConfig() == null ? null : s.decode(challenge.getResultConfig(), JsonNode.class));
+        var evidence = new ArrayList<PendingAttemptGrading.Event>(events.size());
+        for (int i = 0; i < events.size(); i++) {
+            evidence.add(new PendingAttemptGrading.Event(s.decode(events.get(i), JsonNode.class),
+                    s.decode(evaluations.get(i), JsonNode.class), i < previous.size() ? previous.get(i).getReceivedAt() : receivedAt));
+        }
+        var score = pendingScores.finalizeUpload(issued, s.decode(attempt.getMetadata(), JsonNode.class), evidence);
+        if (score != null) attempt.finalizeLegacyScore(s.encode(score));
     }
 
     private void validateClientTimeScore(String kind, Integer score) {

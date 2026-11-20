@@ -17,7 +17,6 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 import java.security.SecureRandom;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -75,23 +74,16 @@ public class SortChallengeService {
         return new IssuedSortChallenge(id, input, difficulty.value(), limit, version, sortOrder);
     }
 
-    public record VerifiedSort(GameChallenge challenge, SortDeck deck, boolean receivedBeforeDeadline) {}
-
-    public VerifiedSort verify(String userId, CompleteLessonRequest request, Instant submittedAt) {
+    public GameDifficulty verify(String userId, CompleteLessonRequest request) {
         var challenge = challenges.findById(request.getClientAttemptId().toString())
                 .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
                         && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt sắp xếp không khớp đề máy chủ đã cấp."));
         var deck = portal.decode(challenge.getInputJson(), SortDeck.class);
-        boolean inTime = challenge.acceptsSubmissionAt(submittedAt);
         if (!SortTrace.verifies(challenge.getLessonId(), deck.input(), request.getActions(), deck.sortOrder())) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài sắp xếp.");
         }
-        return new VerifiedSort(challenge, deck, inTime);
-    }
-
-    public static ApplicationException expired() {
-        return ApplicationException.validationFailed("Lượt sắp xếp đã hết hạn hoặc thiếu thời hạn đã cấp. Hãy bắt đầu lượt mới.");
+        return GameDifficulty.fromValue(challenge.getDifficulty());
     }
 
     static List<Integer> createInput(String lessonId, GameDifficulty difficulty) {

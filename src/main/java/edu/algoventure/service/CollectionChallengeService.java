@@ -21,7 +21,6 @@ import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.repository.LearningInteractionRepository;
 
 import java.security.SecureRandom;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -108,13 +107,11 @@ public class CollectionChallengeService {
         return List.copyOf(pool.subList(0, size));
     }
 
-    public GameDifficulty verify(String userId, CompleteLessonRequest request, Instant submittedAt, boolean verifiedActiveTiming) {
+    public GameDifficulty verify(String userId, CompleteLessonRequest request) {
         var challenge = challenges.findById(request.getClientAttemptId().toString())
                 .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
                         && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt Stack/Queue không khớp đề máy chủ đã cấp."));
-        if (!verifiedActiveTiming && !challenge.acceptsSubmissionAt(submittedAt))
-            throw ApplicationException.validationFailed("Lượt Stack/Queue đã hết hạn hoặc thiếu thời hạn đã cấp. Hãy bắt đầu lượt mới.");
         var actions = request.getActions();
         var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());
         var snapshot = portal.decode(challenge.getInputJson(), JsonNode.class);

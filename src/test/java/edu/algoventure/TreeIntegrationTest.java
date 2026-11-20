@@ -22,6 +22,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.*;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -48,6 +50,7 @@ class TreeIntegrationTest {
   @Autowired PortalService store;
   @Autowired ClassroomService classrooms;
   @Autowired AssignmentService assignments;
+  @PersistenceContext EntityManager entityManager;
 
   String learner(String email) throws Exception {
     var result = mvc.perform(post("/api/game/auth/register").contentType("application/json")
@@ -101,6 +104,7 @@ class TreeIntegrationTest {
     var issue = post("/api/game/me/tree-work-challenges").header("Authorization", token).param("lessonId", lesson);
     if (assignmentId != null) issue.param("assignmentId", assignmentId);
     var response = mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse();
+    entityManager.flush();
     var challenge = json.readTree(response.getContentAsString());
     var actions = new ArrayList<Map<String, Object>>();
     for (int round = 0; round < challenge.path("rounds").size(); round++) {
@@ -161,6 +165,8 @@ class TreeIntegrationTest {
         .param("lessonId", lesson).param("client", client);
     if (assignmentId != null) issue.param("assignmentId", assignmentId);
     var response = mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse();
+    // Persist the issued timestamp before the next request shares this test transaction.
+    entityManager.flush();
     var id = json.readTree(response.getContentAsString()).path("clientAttemptId").asText();
     var rounds = "tree-dfs".equals(lesson) ? List.of(List.of(0, 1, 3, 4, 2, 5, 6),
         List.of(3, 1, 4, 0, 5, 2, 6), List.of(3, 4, 1, 5, 6, 2, 0))

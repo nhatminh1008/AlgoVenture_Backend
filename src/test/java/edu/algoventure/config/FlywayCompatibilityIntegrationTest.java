@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -62,6 +63,117 @@ class FlywayCompatibilityIntegrationTest {
   @Autowired JdbcTemplate db;
   @Autowired FlywayMigrationStrategy strategy;
   @TempDir Path temp;
+
+  @Test
+  void finalizesAlreadyUploadedAttemptsWithoutChangingExistingReceipts() throws Exception {
+    String schema = newSchema();
+    try {
+      Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history").target("49").load().migrate();
+      db.update("INSERT INTO " + schema + ".app_users(id,email,name,password_hash,role,status)"
+          + " VALUES ('learner','pending-score@example.test','Learner','fixture-hash',2,0)");
+      db.update("INSERT INTO " + schema + ".algorithms(id,topic_id,name,difficulty,status,config)"
+          + " VALUES ('insertion','sorting','Insertion','Easy','Published','{}')");
+      db.update("INSERT INTO " + schema + ".lesson_scoring_versions"
+          + " (lesson_id,formula,points_per_step,penalty_per_error,star_one,star_two,star_three)"
+          + " VALUES ('insertion','insertion_moves_v1',80,25,100,200,300)");
+      // Fixture inserts use schema-qualified names. The live issue trigger uses the connection's search path.
+      db.execute("ALTER TABLE " + schema + ".game_challenges DISABLE TRIGGER snapshot_lesson_result_rules_before_issue");
+      for (String attempt : List.of("late", "legacy", "accepted")) {
+        db.update("""
+            INSERT INTO %s.game_challenges(id,user_id,lesson_id,difficulty,input_json,time_limit_seconds,issued_at)
+            VALUES (?,'learner','insertion','hard',?,60,'2026-01-01T00:00:00Z')
+            """.formatted(schema), attempt, """
+            {"input":[2,1],"scoring":{"version":1,"formula":"insertion_moves_v1",
+             "pointsPerStep":80,"penaltyPerError":25,"starThresholds":[100,200,300]}}
+            """);
+        db.update("""
+            INSERT INTO %s.learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,status,event_count,client_time_score)
+            VALUES ('learner',?,'insertion',?,'2026-01-01T00:00:00Z','completed',5,?)
+            """.formatted(schema), attempt, """
+            {"serverChallengeId":"%s","source":"map","stage":1,"difficulty":"hard","mode":"play",
+             "engineVersion":"gameplay-v1","inputSnapshot":{"input":[2,1]}}
+            """.formatted(attempt), attempt.equals("late") ? 999 : null);
+        var events = List.of(
+            "{\"kind\":\"started\"}",
+            "{\"kind\":\"action\",\"action\":\"lift\",\"index\":1}",
+            "{\"kind\":\"action\",\"action\":\"shift\",\"index\":0}",
+            "{\"kind\":\"action\",\"action\":\"insert\",\"index\":1}",
+            attempt.equals("late")
+                ? "{\"kind\":\"completed\",\"elapsedMs\":15000,\"clientTimeScore\":999,\"details\":{\"activePlayMs\":15000}}"
+                : "{\"kind\":\"completed\"}");
+        for (int i = 0; i < events.size(); i++) {
+          db.update("""
+              INSERT INTO %s.learning_interactions(user_id,client_attempt_id,sequence_no,event_id,kind,
+                                                  occurred_at,raw_event,evaluation,received_at)
+              VALUES ('learner',?,?,?,?,'2026-01-01T00:00:00Z',?,'{}',CAST(? AS timestamp with time zone))
+              """.formatted(schema), attempt, i + 1, java.util.UUID.randomUUID().toString(),
+              i == 0 ? "started" : i == 4 ? "completed" : "action", events.get(i),
+              attempt.equals("late") ? "2026-01-01T00:03:00Z" : "2026-01-01T00:00:15Z");
+        }
+      }
+      seedLinearAttemptsBeforeStageScoring(schema);
+      db.execute("ALTER TABLE " + schema + ".game_challenges ENABLE TRIGGER snapshot_lesson_result_rules_before_issue");
+      db.update("""
+          INSERT INTO %s.accepted_attempts(user_id,client_attempt_id,lesson_id,stage,receipt_recorded,provenance)
+          VALUES ('learner','accepted','insertion',1,true,'receipt')
+          """.formatted(schema));
+      var upgrade = latestFlyway(schema);
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      assertEquals(750, db.queryForObject("SELECT time_score FROM " + schema
+          + ".game_stage_scores WHERE client_attempt_id='late' AND terminal", Integer.class));
+      assertEquals(240, db.queryForObject("SELECT (finalized_legacy_score::jsonb->>'score')::int FROM "
+          + schema + ".learning_attempts WHERE client_attempt_id='legacy'", Integer.class));
+      assertEquals(2, db.queryForObject("SELECT (finalized_legacy_score::jsonb->>'stars')::int FROM "
+          + schema + ".learning_attempts WHERE client_attempt_id='legacy'", Integer.class));
+      assertEquals(0, db.queryForObject("SELECT count(*) FROM " + schema
+          + ".learning_attempts WHERE client_attempt_id='accepted' AND finalized_legacy_score IS NOT NULL", Integer.class));
+      assertEquals(750, db.queryForObject("SELECT time_score FROM " + schema
+          + ".game_stage_scores WHERE client_attempt_id='linear-ready' AND stage=3 AND terminal", Integer.class));
+      assertEquals(2, db.queryForObject("SELECT stars FROM " + schema
+          + ".game_stage_scores WHERE client_attempt_id='linear-ready' AND terminal", Integer.class));
+      assertEquals(0, db.queryForObject("SELECT count(*) FROM " + schema
+          + ".game_stage_scores WHERE client_attempt_id='linear-invalid'", Integer.class));
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  private void seedLinearAttemptsBeforeStageScoring(String schema) throws Exception {
+    db.update("INSERT INTO " + schema + ".algorithms(id,topic_id,name,difficulty,status,config)"
+        + " VALUES ('linear','searching','Linear','Easy','Published','{}')");
+    var json = new ObjectMapper();
+    for (String attempt : List.of("linear-ready", "linear-invalid")) {
+      db.update("""
+          INSERT INTO %s.game_challenges(id,user_id,lesson_id,difficulty,input_json,time_limit_seconds,issued_at)
+          VALUES (?,'learner','linear','hard','{"values":[2,1],"target":2}',60,'2026-01-01T00:00:00Z')
+          """.formatted(schema), attempt);
+      db.update("""
+          INSERT INTO %s.learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,status,event_count,client_time_score)
+          VALUES ('learner',?,'linear',?,'2026-01-01T00:00:00Z','completed',4,999)
+          """.formatted(schema), attempt, """
+          {"serverChallengeId":"%s","source":"map","stage":1,"difficulty":"hard","mode":"play","engineVersion":"gameplay-v1"}
+          """.formatted(attempt));
+      var events = List.of(
+          json.createObjectNode().put("kind", "started"),
+          json.createObjectNode().put("kind", "action").put("action", "scan").put("index", 0),
+          json.createObjectNode().put("kind", "action").put("action", "claim")
+              .put("index", "linear-ready".equals(attempt) ? 0 : 1),
+          json.createObjectNode().put("kind", "completed").put("clientTimeScore", 999));
+      events.getLast().putObject("details").put("activePlayMs", 15000);
+      for (int i = 0; i < events.size(); i++) {
+        var event = events.get(i);
+        String eventId = UUID.randomUUID().toString();
+        event.put("eventId", eventId).put("sequence", i + 1)
+            .put("occurredAt", "2026-01-01T00:00:15Z").put("elapsedMs", i * 5000);
+        db.update("""
+            INSERT INTO %s.learning_interactions(user_id,client_attempt_id,sequence_no,event_id,kind,
+                                                occurred_at,raw_event,evaluation,received_at)
+            VALUES ('learner',?,?,?,?,'2026-01-01T00:00:15Z',?,'{}','2026-01-01T00:03:00Z')
+            """.formatted(schema), attempt, i + 1, eventId, event.path("kind").asText(), json.writeValueAsString(event));
+      }
+    }
+  }
 
   @Test
   void v35PreservesExistingAuditRowsAndLeavesNewFieldsNull() {

@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.model.GameChallenge;
 import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.domain.game.LessonTiming;
+import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.AccountService;
@@ -582,6 +583,7 @@ class GameplayLoggingIntegrationTest {
   void randomizedTraversalUsesTheIssuedRuleAndScoresEachStageAgainstItsClock(String lesson, int middleLimit) throws Exception {
     String token = register("randomized." + lesson + "@example.test");
     boolean bfs = lesson.equals("tree-bfs");
+    fixtures.update("UPDATE algorithms SET config=? WHERE id=?", "{\"timeLimit\":60}", lesson);
     if (middleLimit > 0) {
       fixtures.update("UPDATE algorithms SET config=? WHERE id=?", json.writeValueAsString(
           Map.of("timeLimit", 60, "timeLimitsByDifficulty", Map.of("medium", middleLimit))), lesson);
@@ -595,6 +597,7 @@ class GameplayLoggingIntegrationTest {
         .param("includeNodes", "true").param("randomRules", "true").param("stageTimers", "true"))
         .andExpect(status().isCreated()).andReturn().getResponse();
     var issued = json.readTree(response.getContentAsString());
+    assertEquals(60, issued.path("timeLimitSeconds").asInt());
     UUID id = UUID.fromString(issued.path("clientAttemptId").asText());
     var board = (ObjectNode) json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
     var rounds = issued.path("rounds");
@@ -651,14 +654,23 @@ class GameplayLoggingIntegrationTest {
     var log = payload(lesson, board, events);
     log.put("difficulty", "hard");
     log.put("serverChallengeId", id);
+    String completion = json.writeValueAsString(Map.of("clientAttemptId", id, "lessonId", lesson,
+        "stage", 1, "actions", proof));
+    if (middleLimit == 0) {
+      fixtures.update("UPDATE game_challenges SET issued_at=CURRENT_TIMESTAMP - INTERVAL '2 minutes' WHERE id=?", id.toString());
+    }
+    mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+        .contentType("application/json").content(completion))
+        .andExpect(middleLimit == 0 ? status().isBadRequest() : status().isServiceUnavailable())
+        .andExpect(jsonPath("$.message").value(middleLimit == 0 ? "Lượt chơi đã hết thời gian."
+            : "Nhật ký các chặng đang chờ đồng bộ. Vui lòng thử lại."));
     upload(token, id, log).andExpect(status().isOk());
     if (middleLimit == 15) {
       assertEarned(id, 1, 683);
       assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM game_stage_scores WHERE client_attempt_id=?",
           Integer.class, id.toString()));
       mvc.perform(post("/api/game/me/completions").header("Authorization", token)
-          .contentType("application/json").content(json.writeValueAsString(Map.of(
-              "clientAttemptId", id, "lessonId", lesson, "stage", 1, "actions", proof))))
+          .contentType("application/json").content(completion))
           .andExpect(status().isBadRequest())
           .andExpect(jsonPath("$.message").value("Máy chủ chưa xác minh hoàn thành đủ ba chặng trong thời gian đã cấp."));
     } else {
@@ -666,6 +678,19 @@ class GameplayLoggingIntegrationTest {
         int points = middleLimit == 0 ? 950 : stage == 2 ? 600 : 683;
         assertEarned(id, stage, points);
       }
+      String user = challenges.findById(id.toString()).orElseThrow().getUserId();
+      for (String prerequisite : LessonPrerequisites.requiredBefore(lesson)) {
+        fixtures.update("""
+            INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
+            VALUES (?,?,?,1,CURRENT_TIMESTAMP,true,false)
+            """, UUID.randomUUID().toString(), user, prerequisite);
+      }
+      mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+          .contentType("application/json").content(completion))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.attemptScore.timeScore").value(middleLimit == 0 ? 950 : 683))
+          .andExpect(jsonPath("$.attemptScore.stars").value(middleLimit == 0 ? 3 : 2))
+          .andExpect(jsonPath("$.completed." + lesson).value(true));
     }
     var all = read(token, id, "").path("events");
     var decisions = StreamSupport.stream(all.spliterator(), false)

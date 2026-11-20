@@ -28,19 +28,29 @@ public class GameStageScores {
 
     public void record(GameChallenge challenge, int stage, Integer limit, long activeMs, long totalActiveMs,
                        int moves, int mistakes, boolean terminal, Instant receivedAt) {
-        if (limit == null || limit <= 0 || challenge.getIssuedAt() == null || receivedAt.isBefore(challenge.getIssuedAt())) return;
-        long wallMs = Duration.between(challenge.getIssuedAt(), receivedAt).toMillis();
-        if (activeMs < 0 || totalActiveMs > wallMs + 1000) return;
-        int points = LessonTiming.score(activeMs, limit, mistakes);
+        int points = verifiedScore(challenge.getIssuedAt(), receivedAt, limit, activeMs, totalActiveMs, mistakes);
         if (points < 0) return;
+        store(challenge.getUserId(), challenge.getId(), challenge.getLessonId(), stage, points,
+                moves, mistakes, terminal, challenge.getAssignmentId() == null, receivedAt);
+    }
+
+    static int verifiedScore(Instant issuedAt, Instant receivedAt, Integer limit, long activeMs, long totalActiveMs, int mistakes) {
+        if (limit == null || limit <= 0 || issuedAt == null || receivedAt.isBefore(issuedAt)) return -1;
+        long wallMs = Duration.between(issuedAt, receivedAt).toMillis();
+        if (activeMs < 0 || totalActiveMs > wallMs + 1000) return -1;
+        return LessonTiming.score(activeMs, limit, mistakes);
+    }
+
+    void store(String user, String attempt, String lesson, int stage, int points, int moves, int mistakes,
+               boolean terminal, boolean ranked, Instant receivedAt) {
         jdbc.update("""
                 INSERT INTO game_stage_scores
                     (user_id, client_attempt_id, lesson_id, stage, time_score, stars, valid_moves, verified_errors,
                      terminal, ranked, earned_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (user_id, client_attempt_id, stage) DO NOTHING
-                """, challenge.getUserId(), challenge.getId(), challenge.getLessonId(), stage, points,
-                LessonTiming.starsForScore(points), moves, mistakes, terminal, challenge.getAssignmentId() == null,
+                """, user, attempt, lesson, stage, points,
+                LessonTiming.starsForScore(points), moves, mistakes, terminal, ranked,
                 receivedAt.atOffset(ZoneOffset.UTC));
     }
 

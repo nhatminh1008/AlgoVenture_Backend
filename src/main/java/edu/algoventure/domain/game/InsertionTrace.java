@@ -1,6 +1,5 @@
 package edu.algoventure.domain.game;
 
-import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.dto.request.GameplayEventRequest;
 
 import java.util.ArrayList;
@@ -37,12 +36,10 @@ public final class InsertionTrace {
         return moves;
     }
 
-    public static Optional<Metrics> replay(List<Integer> input, List<GameplayEventRequest> events,
-                                           List<GameplayActionRequest> completionProof) {
+    public static Optional<Metrics> replay(List<Integer> input, List<GameplayEventRequest> events) {
         if (events.size() < 2 || !"started".equals(events.getFirst().getKind())
                 || !"completed".equals(events.getLast().getKind())) return Optional.empty();
         var plan = plan(input);
-        if (plan.size() != completionProof.size()) return Optional.empty();
 
         int[] positions = IntStream.range(0, input.size()).toArray();
         int completedMoves = 0;
@@ -85,11 +82,6 @@ public final class InsertionTrace {
             }
         }
         if (paused || completedMoves != plan.size()) return Optional.empty();
-        for (int i = 0; i < completedMoves; i++) {
-            var step = plan.get(i);
-            if (!new GameplayActionRequest(step.action(), step.card()).equals(completionProof.get(i)))
-                return Optional.empty();
-        }
         return Optional.of(new Metrics(completedMoves, errors));
     }
 }

@@ -52,6 +52,13 @@ public class LearningAttempt {
     @Column(name = "client_time_score")
     private Integer clientTimeScore;
 
+    @Column(name = "finalized_legacy_score", columnDefinition = "text")
+    private String finalizedLegacyScore;
+
+    public void finalizeLegacyScore(String score) {
+        finalizedLegacyScore = score;
+    }
+
     public LearningAttempt(String userId, String clientAttemptId, String lessonId, String metadata, Instant startedAt) {
         this.userId = userId;
         this.clientAttemptId = clientAttemptId;
