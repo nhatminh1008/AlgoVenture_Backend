@@ -46,6 +46,7 @@ import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.SystemSettingRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminService;
+import edu.algoventure.cache.VersionedCache;
 import edu.algoventure.service.InsertionScoringConfigurations;
 import edu.algoventure.security.PasswordPolicy;
 import edu.algoventure.service.AuditService;
@@ -86,6 +87,7 @@ public class AdminServiceImpl implements AdminService {
     private final MaterialRepository materials;
     private final QuizRepository quizzes;
     private final SystemSettingRepository settings;
+    private final VersionedCache cache;
 
     public String actor(Authentication a) {
         return users.byEmail(a.getName()).id();
@@ -316,10 +318,12 @@ public class AdminServiceImpl implements AdminService {
 
     @Transactional(readOnly = true)
     public SystemSettingsResponse settings() {
+        return cache.value("settings","portal-settings",SystemSettingsResponse.class, () -> {
         var setting = settings.findById(1).orElseThrow(ResourceNotFoundException::new);
         return new SystemSettingsResponse(setting.getPlatformName(), setting.isMaintenance(), store.decode(setting.getTopicNames(),
                 new TypeReference<Map<String, String>>() {
                 }));
+        });
     }
 
 

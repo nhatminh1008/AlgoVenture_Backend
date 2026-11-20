@@ -1,0 +1,18 @@
+{
+  "phase" : "redis-delivery",
+  "players" : 1000,
+  "requests" : 160,
+  "threads" : 16,
+  "averageMs" : 163.244670625,
+  "p50Ms" : 150.4095,
+  "p95Ms" : 272.528,
+  "p99Ms" : 387.715,
+  "requestsPerSecond" : 95.6214575985173,
+  "hibernatePreparedStatements" : 480,
+  "instrumentedJdbcQueries" : 320.0,
+  "totalMeasuredDbStatements" : 800.0,
+  "heapUsedBytes" : 164160472,
+  "completionRows" : 4697,
+  "explain" : [ "HashAggregate  (cost=227.20..237.20 rows=1000 width=33) (actual time=2.600..3.294 rows=4697.00 loops=1)", "  Group Key: user_id, lesson_id", "  Batches: 1  Memory Usage: 665kB", "  Buffers: shared hit=145", "  ->  Seq Scan on completion_records  (cost=0.00..191.97 rows=4697 width=33) (actual time=0.087..0.873 rows=4697.00 loops=1)", "        Filter: ((assignment_id IS NULL) AND award_recorded)", "        Buffers: shared hit=145", "Planning:", "  Buffers: shared hit=2", "Planning Time: 0.136 ms", "Execution Time: 3.612 ms" ],
+  "sourceExplain" : [ "Hash Left Join  (cost=637.74..709.50 rows=998 width=80) (actual time=9.216..9.708 rows=1000.00 loops=1)", "  Hash Cond: ((u.id)::text = (s.user_id)::text)", "  Buffers: shared hit=196", "  CTE earned", "    ->  GroupAggregate  (cost=507.79..595.74 rows=1000 width=33) (actual time=3.782..6.446 rows=4697.00 loops=1)", "          Group Key: completion_records.user_id, completion_records.lesson_id", "          Filter: (((completion_records.lesson_id)::text !~~ 'linked-%'::text) OR (count(DISTINCT completion_records.stage) = 3))", "          Buffers: shared hit=145", "          ->  Sort  (cost=507.79..519.53 rows=4697 width=37) (actual time=3.773..3.969 rows=4697.00 loops=1)", "                Sort Key: completion_records.user_id, completion_records.lesson_id, completion_records.stage", "                Sort Method: quicksort  Memory: 476kB", "                Buffers: shared hit=145", "                ->  Seq Scan on completion_records  (cost=0.00..221.33 rows=4697 width=37) (actual time=0.058..0.983 rows=4697.00 loops=1)", "                      Filter: ((assignment_id IS NULL) AND award_recorded AND (((lesson_id)::text !~~ 'linked-%'::text) OR (stage = ANY ('{1,2,3}'::integer[]))))", "                      Buffers: shared hit=145", "  CTE scores", "    ->  GroupAggregate  (cost=0.00..35.50 rows=200 width=106) (actual time=3.792..8.703 rows=1000.00 loops=1)", "          Group Key: earned.user_id", "          Buffers: shared hit=145", "          ->  CTE Scan on earned  (cost=0.00..20.00 rows=1000 width=98) (actual time=3.784..7.610 rows=4697.00 loops=1)", "                Storage: Memory  Maximum Storage: 348kB", "                Buffers: shared hit=145", "  ->  Seq Scan on app_users u  (cost=0.00..66.03 rows=998 width=64) (actual time=0.034..0.268 rows=1000.00 loops=1)", "        Filter: ((game_id IS NOT NULL) AND (role = 2) AND (status = 0))", "        Rows Removed by Filter: 2", "        Buffers: shared hit=51", "  ->  Hash  (cost=4.00..4.00 rows=200 width=106) (actual time=9.175..9.175 rows=1000.00 loops=1)", "        Buckets: 1024  Batches: 1  Memory Usage: 73kB", "        Buffers: shared hit=145", "        ->  CTE Scan on scores s  (cost=0.00..4.00 rows=200 width=106) (actual time=3.794..8.978 rows=1000.00 loops=1)", "              Storage: Memory  Maximum Storage: 79kB", "              Buffers: shared hit=145", "Planning:", "  Buffers: shared hit=2", "Planning Time: 0.365 ms", "Execution Time: 9.931 ms" ]
+}

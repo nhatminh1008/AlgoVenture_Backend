@@ -163,14 +163,16 @@ class LegacyFlywayIntegrationTest {
       var beforeScoring = inSchema(schema, () -> db.queryForList(
           "SELECT * FROM flyway_schema_history ORDER BY installed_rank"));
       var current = flyway(schema, null);
-      assertEquals(3, current.migrate().migrationsExecuted);
-      assertEquals("44", current.info().current().getVersion().getVersion());
+      var pending=current.info().pending();
+      assertEquals(pending.length,current.migrate().migrationsExecuted);
+      assertEquals(pending[pending.length-1].getVersion(),current.info().current().getVersion());
       current.validate();
       inSchema(schema, () -> {
         assertEquals(beforeScoring, db.queryForList(
-            "SELECT * FROM flyway_schema_history WHERE version IS NULL OR version NOT IN ('42', '43', '44') ORDER BY installed_rank"));
+            "SELECT * FROM flyway_schema_history WHERE version IS NULL OR CAST(version AS numeric)<=41 ORDER BY installed_rank"));
         assertEquals(0, db.queryForObject("SELECT count(*) FROM lesson_attempt_scores", Integer.class));
         assertEquals(before, consolidatedHistory());
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM learning_attempts WHERE client_time_score IS NOT NULL", Integer.class));
         assertEquals(CURRENT_LESSONS, db.queryForList("""
             SELECT algorithm.algorithm_id FROM assignments assignment
             JOIN assignment_template_algorithms algorithm ON algorithm.assignment_template_id = assignment.assignment_template_id
@@ -240,7 +242,7 @@ class LegacyFlywayIntegrationTest {
         db.queryForList("SELECT * FROM practice_events ORDER BY user_id,client_id"),
         db.queryForList("SELECT * FROM quiz_attempts ORDER BY id"),
         db.queryForList("SELECT * FROM enrollments ORDER BY id"),
-        db.queryForList("SELECT * FROM learning_attempts ORDER BY user_id,client_attempt_id"),
+        db.queryForList("SELECT user_id,client_attempt_id,lesson_id,metadata,started_at,received_at,updated_at,status,event_count FROM learning_attempts ORDER BY user_id,client_attempt_id"),
         db.queryForList("SELECT * FROM learning_interactions ORDER BY user_id,client_attempt_id,sequence_no"),
         db.queryForList("SELECT * FROM bubble_challenges ORDER BY id"),
         db.queryForList("""
@@ -268,7 +270,7 @@ class LegacyFlywayIntegrationTest {
         db.queryForList("SELECT practice_event_id AS id,user_id,client_attempt_id AS client_id,lesson_id,stage,completed_at FROM accepted_attempts WHERE practice_event_id IS NOT NULL ORDER BY user_id,client_attempt_id"),
         db.queryForList("SELECT * FROM quiz_attempts ORDER BY id"),
         db.queryForList("SELECT * FROM enrollments ORDER BY id"),
-        db.queryForList("SELECT * FROM learning_attempts ORDER BY user_id,client_attempt_id"),
+        db.queryForList("SELECT user_id,client_attempt_id,lesson_id,metadata,started_at,received_at,updated_at,status,event_count FROM learning_attempts ORDER BY user_id,client_attempt_id"),
         db.queryForList("SELECT * FROM learning_interactions ORDER BY user_id,client_attempt_id,sequence_no"),
         db.queryForList("SELECT id,user_id,input_json,assignment_id,difficulty FROM game_challenges WHERE lesson_id='bubble' ORDER BY id"),
         db.queryForList("""

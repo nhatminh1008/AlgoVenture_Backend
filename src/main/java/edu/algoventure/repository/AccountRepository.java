@@ -14,6 +14,7 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Spring Data access to the existing app_users table.
@@ -26,6 +27,8 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     Optional<String> findIdByEmail(String email);
 
     boolean existsByEmail(String email);
+    @Transactional(readOnly = true)
+    boolean existsByIdAndGameIdIsNotNull(String id);
     boolean existsByGoogleSubjectAndIdNot(String googleSubject, String id);
 
     List<Account> findAllByOrderByJoinedDesc();

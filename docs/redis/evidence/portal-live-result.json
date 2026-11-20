@@ -1,0 +1,8 @@
+{
+  "health": "UP",
+  "database": "algoventure_redis_unity",
+  "portalLogin": "passed",
+  "settingsCommit": "passed",
+  "proxy": "15174 -> 18081",
+  "gameReadsFreshSettings": "passed"
+}

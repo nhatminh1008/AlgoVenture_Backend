@@ -363,7 +363,7 @@ class AssignmentCloseIntegrationTest {
     @Override
     public void close() {
       transaction.executeWithoutResult(ignored -> {
-        for (String table : List.of("quiz_attempts", "completion_records", "accepted_attempts", "learning_attempts", "game_challenges")) {
+        for (String table : List.of("player_achievements", "quiz_attempts", "completion_records", "accepted_attempts", "learning_attempts", "game_challenges")) {
           jdbc.update("DELETE FROM " + table + " WHERE user_id=?", uid);
         }
         jdbc.update("DELETE FROM enrollments WHERE user_id=?", uid);

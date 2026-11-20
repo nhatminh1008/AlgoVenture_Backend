@@ -1,0 +1,17 @@
+{
+  "phase" : "postgres-optimized",
+  "players" : 1000,
+  "requests" : 160,
+  "threads" : 16,
+  "averageMs" : 4343.30447,
+  "p50Ms" : 4382.1653,
+  "p95Ms" : 8742.9666,
+  "p99Ms" : 10633.7742,
+  "requestsPerSecond" : 3.679661950928433,
+  "hibernatePreparedStatements" : 640,
+  "instrumentedJdbcQueries" : 160.0,
+  "totalMeasuredDbStatements" : 800.0,
+  "heapUsedBytes" : 172514072,
+  "completionRows" : 4697,
+  "explain" : [ "HashAggregate  (cost=155.20..165.20 rows=1000 width=33) (actual time=2.198..2.908 rows=4697.00 loops=1)", "  Group Key: user_id, lesson_id", "  Batches: 1  Memory Usage: 665kB", "  Buffers: shared hit=73", "  ->  Seq Scan on completion_records  (cost=0.00..119.97 rows=4697 width=33) (actual time=0.025..0.646 rows=4697.00 loops=1)", "        Filter: ((assignment_id IS NULL) AND award_recorded)", "        Buffers: shared hit=73", "Planning:", "  Buffers: shared hit=2", "Planning Time: 0.263 ms", "Execution Time: 3.240 ms" ]
+}

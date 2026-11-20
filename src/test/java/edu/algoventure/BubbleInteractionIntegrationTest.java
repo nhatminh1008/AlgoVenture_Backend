@@ -366,7 +366,7 @@ class BubbleInteractionIntegrationTest {
       mvc.perform(post("/api/learner/classes/join").header("Authorization", token).contentType("application/json")
           .content(json.writeValueAsString(Map.of("code", classroom.getInviteCode())))).andExpect(status().isCreated());
       String assignmentId = assignments.save(instructor, null,
-          new SaveAssignmentRequest(classroom.getId(), "Bubble", "", AssignmentStatus.ACTIVE,
+          new SaveAssignmentRequest(classroom.getId(), "Bubble " + suffix, "", AssignmentStatus.ACTIVE,
               LocalDate.now().plusDays(1), List.of("bubble"))).getId();
       UUID mapAttempt = verifiedHardAttempt(token, null);
       UUID classAttempt = verifiedHardAttempt(token, assignmentId);
@@ -385,6 +385,7 @@ class BubbleInteractionIntegrationTest {
       submitBubble(token, mapAttempt, assignmentId).andExpect(status().isBadRequest());
     } finally {
       transaction.executeWithoutResult(status -> {
+        var ownedTemplates=jdbc.queryForList("SELECT assignment_template_id FROM assignments WHERE class_id=?",String.class,classroom.getId());
         jdbc.update("DELETE FROM lesson_attempt_scores WHERE user_id=?", learner);
         jdbc.update("DELETE FROM player_achievements WHERE user_id=?", learner);
         jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", learner);
@@ -393,6 +394,10 @@ class BubbleInteractionIntegrationTest {
         jdbc.update("DELETE FROM game_challenges WHERE user_id=?", learner);
         jdbc.update("DELETE FROM audit_events WHERE actor_id=?", learner);
         jdbc.update("DELETE FROM classrooms WHERE id=?", classroom.getId());
+        for(String template:ownedTemplates) {
+          jdbc.update("DELETE FROM assignment_template_algorithms WHERE assignment_template_id=?",template);
+          jdbc.update("DELETE FROM assignment_templates WHERE id=?",template);
+        }
         jdbc.update("DELETE FROM app_users WHERE id=?", learner);
       });
     }
@@ -534,7 +539,7 @@ class BubbleInteractionIntegrationTest {
     assertEquals(1,observations.path("observations").get(1).path("response").asInt());
     assertEquals("not_requested",observations.path("modelStatus").asText());
     assertTrue(observations.path("mastery").isNull());
-    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL",Integer.class));
+    assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?",Integer.class,accounts.byEmail("bubble.logs@example.test").id()));
   }
   @Test void rejectsChangedMetadataEventsGapsAndImpossibleCompletionsAtomically() throws Exception {
     String token=register("bubble.invalid"); UUID id=UUID.randomUUID();

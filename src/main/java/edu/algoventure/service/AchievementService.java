@@ -1,6 +1,8 @@
 package edu.algoventure.service;
 
 import edu.algoventure.domain.game.AchievementCatalog;
+import edu.algoventure.cache.VersionedCache;
+import org.springframework.transaction.annotation.Transactional;
 import edu.algoventure.domain.game.AchievementCatalog.Definition;
 import edu.algoventure.dto.response.AchievementRuleResponse;
 import edu.algoventure.dto.response.GameStateResponse;
@@ -35,13 +37,15 @@ public class AchievementService {
 
     private final JdbcTemplate jdbc;
     private final CatalogService catalog;
+    private final VersionedCache cache;
 
+    @Transactional(readOnly=true)
     public Map<String, Boolean> availability() {
-        return jdbc.query("select achievement_id, enabled from achievement_availability", rows -> {
+        return cache.map("achievements","availability",Boolean.class, () -> jdbc.query("select achievement_id, enabled from achievement_availability", rows -> {
             var states = new HashMap<String, Boolean>();
             while (rows.next()) states.put(rows.getString("achievement_id"), rows.getBoolean("enabled"));
-            return states;
-        });
+            return Map.copyOf(states);
+        }));
     }
 
     public List<AchievementRuleResponse> rules() {

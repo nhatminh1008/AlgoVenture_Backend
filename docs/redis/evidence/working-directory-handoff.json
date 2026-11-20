@@ -1,0 +1,25 @@
+{
+  "backendFilesCopied": 60,
+  "unityFilesCopied": 2,
+  "portalSourceChanged": false,
+  "backendOriginalHead": "c6af543626fe5cd20be39199b844535d27453e63",
+  "unityOriginalHead": "bb58f96997b138c4e25b1427f9f72d238204c0aa",
+  "protectedFilesUnchanged": [
+    {
+      "file": "D:\\A CAPSTONE\\Backend\\.env",
+      "sha256": "119d96dbc2381f57c030dbe8109b1119a10f7d562681f2cb710cd16d29c6a3ff"
+    },
+    {
+      "file": "D:\\A CAPSTONE\\Backend\\.env.local",
+      "sha256": "310c4db89aab827d1ce7c69a10f3c5df8c4904e1db9102852849f8986e2df6c8"
+    },
+    {
+      "file": "D:\\A CAPSTONE\\Unity\\AlgoVenture_Unity\\.vsconfig",
+      "sha256": "f24445f4481f74f7653a375e2f618e50d608b14fdacee794fcab51b8d447351c"
+    }
+  ],
+  "originalDatabaseAccessed": false,
+  "repairRun": false,
+  "committed": false,
+  "pushed": false
+}

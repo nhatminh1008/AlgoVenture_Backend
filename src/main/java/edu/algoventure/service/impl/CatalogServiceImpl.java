@@ -6,6 +6,7 @@ import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.model.Algorithm;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.service.CatalogService;
+import edu.algoventure.cache.VersionedCache;
 
 import java.io.IOException;
 import java.util.*;
@@ -18,6 +19,7 @@ public class CatalogServiceImpl implements CatalogService {
     private final ObjectMapper json;
     private final AlgorithmRepository algorithms;
     private final JsonNode topics;
+    private final VersionedCache cache;
 
     // Old combined assignments require all three current operations. Keep their stored IDs/history.
     public static List<String> currentLessons(String id) {
@@ -28,9 +30,10 @@ public class CatalogServiceImpl implements CatalogService {
         };
     }
 
-    public CatalogServiceImpl(ObjectMapper json, AlgorithmRepository algorithms) throws IOException {
+    public CatalogServiceImpl(ObjectMapper json, AlgorithmRepository algorithms, VersionedCache cache) throws IOException {
         this.json = json;
         this.algorithms = algorithms;
+        this.cache = cache;
         try (var input = new ClassPathResource("curriculum.json").getInputStream()) {
             this.topics = json.readTree(input);
         }
@@ -45,6 +48,10 @@ public class CatalogServiceImpl implements CatalogService {
 
     @Override
     public JsonNode algorithmTopics() {
+        return cache.value("algorithms","topics",JsonNode.class,this::loadAlgorithmTopics);
+    }
+
+    private JsonNode loadAlgorithmTopics() {
         Map<String, Algorithm> lessonsById = new HashMap<>();
         algorithms.findCurrent(AlgorithmStatus.RETIRED).forEach(lesson -> lessonsById.put(lesson.getId(), lesson));
 

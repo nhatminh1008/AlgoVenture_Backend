@@ -5,3 +5,7 @@ target/
 *.log
 .idea/
 *.iml
+
+# Local environment credentials; keep only the shared template.
+.env.*
+!.env.example

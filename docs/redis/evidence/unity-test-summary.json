@@ -1,0 +1,49 @@
+{
+  "editMode": {
+    "result": "Passed",
+    "total": "321",
+    "passed": "321",
+    "failed": "0",
+    "skipped": "0",
+    "inconclusive": "0",
+    "skippedCases": []
+  },
+  "playMode": {
+    "result": "Skipped:Ignored",
+    "total": "52",
+    "passed": "42",
+    "failed": "0",
+    "skipped": "10",
+    "inconclusive": "0",
+    "skippedCases": [
+      "AlgoVenture.Tests.AccountVerificationTests.GuestBubbleProgressAndLogsOnlyFollowNewRegistration",
+      "AlgoVenture.Tests.AccountVerificationTests.RealBackendRegistersResetsAndReopensTheSameAccountProgress",
+      "AlgoVenture.Tests.AdaptivePracticeServerTests.ChallengeFeedbackOpensDemoAndPersonalAiReplayAfterGrading",
+      "AlgoVenture.Tests.AdaptivePracticeServerTests.MinigameHistoryFlowsThroughRealSimpleKtToPlayableRecommendationAndTelemetry",
+      "AlgoVenture.Tests.AdaptivePracticeServerTests.ResultReplayAndReloadedNotificationOpenTheSameSavedSimpleKtExercise",
+      "AlgoVenture.Tests.AllLessonsServerTests.EveryLessonSavesAndUnlocksItsSuccessor",
+      "AlgoVenture.Tests.ClassroomQuizServerTests.PublishedQuizSubmitsAndRetriesWhileDraftAndClosedQuizzesAreUnavailable",
+      "AlgoVenture.Tests.LinkedConstructionHighlightTests.CorrectPaletteRendersTheReferenceGreenAndPreservesInkAndTransparency",
+      "AlgoVenture.Tests.LinkedConstructionServerTests.AcceptedConstructionProofUnlocksNextForAllThreeStages",
+      "AlgoVenture.Tests.LinkedConstructionServerTests.AllActiveRolesCanSignInAndPlayAndLearnerRestoresProgress"
+    ]
+  },
+  "redisHealthy": {
+    "result": "Passed",
+    "total": "1",
+    "passed": "1",
+    "failed": "0",
+    "skipped": "0",
+    "inconclusive": "0",
+    "skippedCases": []
+  },
+  "redisOutage": {
+    "result": "Passed",
+    "total": "1",
+    "passed": "1",
+    "failed": "0",
+    "skipped": "0",
+    "inconclusive": "0",
+    "skippedCases": []
+  }
+}

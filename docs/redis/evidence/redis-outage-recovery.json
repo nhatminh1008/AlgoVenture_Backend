@@ -1,0 +1,21 @@
+{
+  "redis": "8.0.5",
+  "redisPort": 63791,
+  "postgresPort": 55571,
+  "database": "algoventure_redis_unity",
+  "before": {
+    "completions": 3,
+    "outboxPending": 0
+  },
+  "during": {
+    "completions": 4,
+    "outboxPending": 1
+  },
+  "recovered": {
+    "completions": 4,
+    "outboxPending": 0
+  },
+  "healthWhileDown": "UP",
+  "recoveredRankingPoints": 100.0,
+  "autoRecoveredWithoutBackendRestart": true
+}

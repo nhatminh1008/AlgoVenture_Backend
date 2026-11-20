@@ -320,3 +320,9 @@ export TEST_DB_PASSWORD='your-test-database-password'
 ```
 
 Test profile không dùng cấu hình PostgreSQL portable của IDE. Nếu muốn build JAR để chạy API mà chưa chuẩn bị database test, dùng `.\mvnw.cmd -DskipTests clean package` (Windows) hoặc `./mvnw -DskipTests clean package` (macOS/Linux); sau đó `java -jar target/algoventure-api-0.1.0.jar`. Bỏ qua test khi đóng gói không thay thế bước `verify` trước khi gửi thay đổi lên GitHub.
+
+
+## Redis tùy chọn
+Redis leaderboard và shared configuration cache được bật bằng REDIS_ENABLED, mặc định tắt. PostgreSQL giữ dữ liệu chính thức, role/status và xác minh gameplay. Không cần Redis để chạy chế độ mặc định.
+
+Xem [cấu hình và vận hành](docs/redis/REDIS_OPERATIONS.md), [audit](docs/redis/ALGOVENTURE_REDIS_ARCHITECTURE_AUDIT.md) và [báo cáo triển khai](docs/redis/ALGOVENTURE_REDIS_IMPLEMENTATION_REPORT.md). Chạy migration V49 và kiểm thử trên bản sao trước khi nâng database có dữ liệu. Không đưa .env hoặc credential Redis vào Git.

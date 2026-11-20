@@ -1,0 +1,17 @@
+{
+  "phase" : "baseline-analyzed",
+  "players" : 1000,
+  "requests" : 160,
+  "threads" : 16,
+  "averageMs" : 566.4561025,
+  "p50Ms" : 542.5503,
+  "p95Ms" : 773.0543,
+  "p99Ms" : 895.9268,
+  "requestsPerSecond" : 27.084481355627045,
+  "hibernatePreparedStatements" : 960,
+  "instrumentedJdbcQueries" : 0.0,
+  "totalMeasuredDbStatements" : 960.0,
+  "heapUsedBytes" : 259909872,
+  "completionRows" : 4697,
+  "explain" : [ "HashAggregate  (cost=155.20..165.20 rows=1000 width=33) (actual time=1.879..2.399 rows=4697.00 loops=1)", "  Group Key: user_id, lesson_id", "  Batches: 1  Memory Usage: 665kB", "  Buffers: shared hit=73", "  ->  Seq Scan on completion_records  (cost=0.00..119.97 rows=4697 width=33) (actual time=0.014..0.626 rows=4697.00 loops=1)", "        Filter: ((assignment_id IS NULL) AND award_recorded)", "        Buffers: shared hit=73", "Planning:", "  Buffers: shared hit=2", "Planning Time: 0.089 ms", "Execution Time: 2.633 ms" ]
+}

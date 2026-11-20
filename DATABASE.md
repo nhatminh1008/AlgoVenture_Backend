@@ -116,3 +116,7 @@ Trước khi nâng database đang sử dụng, tạo backup có thể phục h�
 Các regression test gồm `ConsolidationMigrationTest` (bảo toàn và từ chối dữ liệu mâu thuẫn), `AccountGameProfileIntegrationTest` (profile và SQL không tải ảnh khi auth), `ConsolidatedCompletionIntegrationTest`, `NormalizedAssignmentIntegrationTest`, cùng các test lịch sử Flyway từ schema cũ. Test dùng PostgreSQL riêng, không trỏ vào database đang sử dụng.
 
 Các báo cáo ERD/kiến trúc mô tả bản hợp nhất V24 cũ hoặc schema trước V28 là ảnh chụp hoặc đề xuất lịch sử. Không dùng số bảng, tên bảng hoặc đoạn SQL trong những báo cáo đó làm mô tả schema hiện hành.
+
+
+## Redis projection V49
+V49 thêm leaderboard_outbox (gộp dirty revision theo user), shared_cache_versions, sequence fencing và trigger transactional. Không chuyển điểm, sao, tiến độ, role/status hay xác thực sang Redis. Cache/reconciliation luôn lấy PostgreSQL làm chuẩn. Giữ lịch sử V1–V48 và dữ liệu cũ; không cần repair. Xem docs/redis/REDIS_OPERATIONS.md trước triển khai.
