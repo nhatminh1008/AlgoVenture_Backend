@@ -216,7 +216,8 @@ public class LearningLogServiceImpl implements LearningLogService {
             attempt.acknowledge(status, v.getEvents().size(), clientTimeScore);
             if (status == AttemptStatus.COMPLETED && chargedTiming && !paused && v.getActivity() == null
                     && issued.isPresent()) {
-                stageScores.record(issued.get(), v.getDifficulty().ordinal() + 1, lastElapsed, lastElapsed,
+                var challenge = issued.get();
+                stageScores.record(challenge, v.getDifficulty().ordinal() + 1, challenge.getTimeLimitSeconds(), lastElapsed, lastElapsed,
                         opportunity - 1, mistakes, true, receivedAt);
             }
         }
@@ -284,7 +285,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                 && challenge.getTimeLimitSeconds() != null && challenge.getTimeLimitSeconds() > 0
                 && upload.getActivity() == null).orElse(null);
         var stageReplay = scoringChallenge == null ? null
-                : new GameStageScores.Replay(upload.getDifficulty(), scoringChallenge.getTimeLimitSeconds());
+                : new GameStageScores.Replay(upload.getDifficulty(), scoringChallenge.getTimeLimitSeconds(), initialState);
         var evaluator = gameplayEvaluator.start(upload.getLessonId(), upload.getStage(), initialState, issued.isPresent());
         evaluator.checkReportedInput(upload.getInputSnapshot());
         var encoded = new ArrayList<String>();
@@ -342,7 +343,7 @@ public class LearningLogServiceImpl implements LearningLogService {
             attempt.acknowledge(status, encoded.size(), clientTimeScore);
             if (stageReplay != null) {
                 for (var score : stageReplay.cleared()) {
-                    if (score.eventIndex() >= old.size()) stageScores.record(scoringChallenge, score.number(), score.activeMs(),
+                    if (score.eventIndex() >= old.size()) stageScores.record(scoringChallenge, score.number(), score.limitSeconds(), score.activeMs(),
                             score.totalActiveMs(), score.moves(), score.mistakes(), score.terminal(), receivedAt);
                 }
             }

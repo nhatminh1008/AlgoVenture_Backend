@@ -1,5 +1,6 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.dto.response.LessonAttemptScore;
 import edu.algoventure.enums.GameDifficulty;
@@ -25,9 +26,8 @@ public class GameStageScores {
             "non_decision_action", "repeated_read_control");
     private final JdbcTemplate jdbc;
 
-    public void record(GameChallenge challenge, int stage, long activeMs, long totalActiveMs,
+    public void record(GameChallenge challenge, int stage, Integer limit, long activeMs, long totalActiveMs,
                        int moves, int mistakes, boolean terminal, Instant receivedAt) {
-        Integer limit = challenge.getTimeLimitSeconds();
         if (limit == null || limit <= 0 || challenge.getIssuedAt() == null || receivedAt.isBefore(challenge.getIssuedAt())) return;
         long wallMs = Duration.between(challenge.getIssuedAt(), receivedAt).toMillis();
         if (activeMs < 0 || totalActiveMs > wallMs + 1000) return;
@@ -67,21 +67,23 @@ public class GameStageScores {
         }, OffsetDateTime.ofInstant(since, ZoneOffset.UTC));
     }
 
-    public record Stage(int number, long activeMs, long totalActiveMs, int moves, int mistakes,
+    public record Stage(int number, int limitSeconds, long activeMs, long totalActiveMs, int moves, int mistakes,
                         boolean terminal, int eventIndex) {}
 
     // Uploads replay the whole immutable prefix. Only newly received boundaries may earn a row.
     public static class Replay {
         private final int difficultyStage;
         private final int limitSeconds;
+        private final JsonNode stageTimeLimits;
         private final List<Stage> cleared = new ArrayList<>();
         private long startedAt, finishedAt;
         private int moves, mistakes;
         private boolean valid, stageCleared;
 
-        public Replay(GameDifficulty difficulty, int limitSeconds) {
+        public Replay(GameDifficulty difficulty, int limitSeconds, JsonNode issuedInput) {
             difficultyStage = difficulty.ordinal() + 1;
             this.limitSeconds = limitSeconds;
+            stageTimeLimits = issuedInput.path("stageTimeLimits");
         }
 
         public void accept(String kind, Map<String, Object> grade, long activeMs, int elapsedMs, int index, boolean paused) {
@@ -107,13 +109,14 @@ public class GameStageScores {
                         return;
                     }
                     if (!stageCleared && grade.get("clearedStage") instanceof Integer number) {
+                        int stage = number == 0 ? difficultyStage : number;
+                        int limit = stageTimeLimits.path(stage - 1).asInt(limitSeconds);
                         long duration = activeMs - startedAt;
-                        if (LessonTiming.score(duration, limitSeconds, mistakes) < 0) {
+                        if (LessonTiming.score(duration, limit, mistakes) < 0) {
                             valid = false;
                             return;
                         }
-                        cleared.add(new Stage(number == 0 ? difficultyStage : number,
-                                duration, activeMs, moves, mistakes, terminal, index));
+                        cleared.add(new Stage(stage, limit, duration, activeMs, moves, mistakes, terminal, index));
                         finishedAt = activeMs;
                         stageCleared = true;
                     }

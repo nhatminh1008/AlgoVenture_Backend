@@ -262,6 +262,13 @@ class LearnerIntegrationTest {
     mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", outsider)
         .param("lessonId", "matrix").param("assignmentId", assignmentId)).andExpect(status().isNotFound());
 
+    fixtures.update("UPDATE algorithms SET config=? WHERE id='matrix'",
+        "{\"timeLimit\":300,\"timeLimitsByDifficulty\":{\"medium\":45}}");
+    mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", student)
+        .param("lessonId", "matrix").param("assignmentId", assignmentId).param("stageTimers", "true"))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(300))
+        .andExpect(jsonPath("$.stageTimeLimits").doesNotExist());
+
     var invalid = issuedMatrix(student, "matrix", assignmentId);
     var invalidId = invalid.completion().getClientAttemptId();
     Collections.swap(invalid.events(), 1, 2);
@@ -367,10 +374,11 @@ class LearnerIntegrationTest {
         Map.of("name", "Timed assignment", "description", "", "level", "basic"));
     postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
     var config = Map.of("input", List.of(2, 1), "timeLimitSeconds", 30, "difficulty", "easy");
+    var sortConfig = Map.of("input", List.of(2, 1), "timeLimitSeconds", 30, "difficulty", "easy", "sortOrder", "ascending");
     String assignment = postJson("/api/instructor/assignments", teacher,
         Map.of("classId", classroom.path("id").asText(), "title", "Two timed lessons", "description", "",
             "status", "Active", "due", "2099-12-01", "lessonIds", List.of("selection", "stack-push"),
-            "lessonConfigs", Map.of("selection", config, "stack-push", config))).path("id").asText();
+            "lessonConfigs", Map.of("selection", sortConfig, "stack-push", config))).path("id").asText();
     for (String lesson : List.of("selection", "stack-push")) {
       boolean sort = "selection".equals(lesson);
       String issuePath = "/api/game/me/" + (sort ? "sort" : "collection") + "-challenges";

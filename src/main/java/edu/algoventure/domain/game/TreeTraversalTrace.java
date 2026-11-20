@@ -25,7 +25,12 @@ public final class TreeTraversalTrace {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Board(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Round> rounds) {}
+                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Round> rounds,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
+        public Board(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes, List<Round> rounds) {
+            this(breadthFirst, flexibleWithinLevel, sizes, rounds, null);
+        }
+    }
 
     public static boolean supports(String lesson) {
         return "tree-dfs".equals(lesson) || "tree-bfs".equals(lesson);

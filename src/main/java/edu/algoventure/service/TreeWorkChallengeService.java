@@ -1,5 +1,6 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.TreeWorkTrace;
@@ -27,14 +28,16 @@ public class TreeWorkChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedTreeWork(String clientAttemptId, List<TreeWorkTrace.Round> rounds, int timeLimitSeconds) {
+    public record IssuedTreeWork(String clientAttemptId, List<TreeWorkTrace.Round> rounds, int timeLimitSeconds,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
     }
 
-    public record TreeWorkDeck(List<TreeWorkTrace.Round> rounds) {
+    public record TreeWorkDeck(List<TreeWorkTrace.Round> rounds,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
     }
 
     @Transactional
-    public IssuedTreeWork issue(Authentication auth, String lessonId, String assignmentId) {
+    public IssuedTreeWork issue(Authentication auth, String lessonId, String assignmentId, boolean stageTimers) {
         if (!TreeWorkTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -45,10 +48,11 @@ public class TreeWorkChallengeService {
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
-                ? time.intValue() : lessonConfig.timeLimitFor("hard");
+                ? time.intValue() : lessonConfig.timeLimit();
+        var stageTimeLimits = lessonConfig.mapStageTimeLimits(stageTimers, assignmentId);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard",
-                portal.encode(new TreeWorkDeck(rounds)), limit));
-        return new IssuedTreeWork(id, rounds, limit);
+                portal.encode(new TreeWorkDeck(rounds, stageTimeLimits)), limit));
+        return new IssuedTreeWork(id, rounds, limit, stageTimeLimits);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

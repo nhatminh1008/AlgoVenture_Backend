@@ -55,6 +55,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import db.migration.V9__Retire_combined_stack_queue;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -702,6 +703,37 @@ class SharedGameIntegrationTest {
     assertEquals(rule, rowWith(json.readTree(publicRules.getResponse().getContentAsString()), "id", "insertion"));
     mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token).param("lessonId", "insertion"))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(84));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"tree-bfs,tree-traversal", "bst-search,tree-work", "matrix-transpose,matrix"})
+  void mapCourseUsesOptionalStageTimersFromAdmin(String lesson, String endpoint) throws Exception {
+    var admin = loginAdmin();
+    String token = bearer(register("course-timing-" + lesson + "@example.test"));
+    String path = "/api/game/me/" + endpoint + "-challenges";
+    for (var overrides : List.of(Map.of("medium", 45), Map.of("easy", 55, "medium", 45, "hard", 30),
+        Map.<String, Integer>of())) {
+      var config = Map.of("timeLimit", 60, "timeLimitsByDifficulty", overrides,
+          "hintsAllowed", true, "prerequisites", List.of());
+      var saved = mvc.perform(put("/api/admin/algorithms/" + lesson).session(admin).with(csrf())
+          .contentType("application/json").content(body(Map.of("name", lesson, "difficulty", "Easy",
+              "status", "Published", "config", config)))).andExpect(status().isOk()).andReturn();
+      var row = rowWith(json.readTree(saved.getResponse().getContentAsString()), "id", lesson);
+      assertTrue(row.path("hasDifficultyTimeLimits").asBoolean());
+      assertTrue(row.path("hasMapStageTimeLimits").asBoolean());
+      assertFalse(row.path("hasDifficultyPresets").asBoolean());
+
+      var issuance = mvc.perform(post(path).header("Authorization", token).param("lessonId", lesson)
+          .param("client", "unity").param("includeNodes", "true").param("stageTimers", "true"))
+          .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(60));
+      if (overrides.isEmpty()) issuance.andExpect(jsonPath("$.stageTimeLimits").doesNotExist());
+      else {
+        var issued = json.readTree(issuance.andReturn().getResponse().getContentAsString());
+        var expected = List.of(overrides.getOrDefault("easy", 60), overrides.getOrDefault("medium", 60),
+            overrides.getOrDefault("hard", 60));
+        assertEquals(json.valueToTree(expected), issued.path("stageTimeLimits"));
+      }
+    }
   }
 
   @Test

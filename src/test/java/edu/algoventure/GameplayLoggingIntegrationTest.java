@@ -578,13 +578,21 @@ class GameplayLoggingIntegrationTest {
 
 
   @ParameterizedTest
-  @ValueSource(strings = {"tree-dfs", "tree-bfs"})
-  void randomizedTraversalUsesTheIssuedRuleAndScoresAllThreeStages(String lesson) throws Exception {
+  @CsvSource({"tree-dfs,0", "tree-bfs,0", "tree-dfs,45", "tree-bfs,15"})
+  void randomizedTraversalUsesTheIssuedRuleAndScoresEachStageAgainstItsClock(String lesson, int middleLimit) throws Exception {
     String token = register("randomized." + lesson + "@example.test");
     boolean bfs = lesson.equals("tree-bfs");
+    if (middleLimit > 0) {
+      fixtures.update("UPDATE algorithms SET config=? WHERE id=?", json.writeValueAsString(
+          Map.of("timeLimit", 60, "timeLimitsByDifficulty", Map.of("medium", middleLimit))), lesson);
+      mvc.perform(post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
+          .param("lessonId", lesson).param("client", "unity").param("includeNodes", "true"))
+          .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(60))
+          .andExpect(jsonPath("$.stageTimeLimits").doesNotExist());
+    }
     var response = mvc.perform(post("/api/game/me/tree-traversal-challenges")
         .header("Authorization", token).param("lessonId", lesson).param("client", "unity")
-        .param("includeNodes", "true").param("randomRules", "true"))
+        .param("includeNodes", "true").param("randomRules", "true").param("stageTimers", "true"))
         .andExpect(status().isCreated()).andReturn().getResponse();
     var issued = json.readTree(response.getContentAsString());
     UUID id = UUID.fromString(issued.path("clientAttemptId").asText());
@@ -592,8 +600,16 @@ class GameplayLoggingIntegrationTest {
     var rounds = issued.path("rounds");
     assertEquals(rounds, board.path("rounds"));
     assertFalse(issued.path("flexibleWithinLevel").asBoolean(true));
+    if (middleLimit > 0) {
+      assertEquals(json.valueToTree(List.of(60, middleLimit, 60)), issued.path("stageTimeLimits"));
+      assertEquals(issued.path("stageTimeLimits"), board.path("stageTimeLimits"));
+      fixtures.update("UPDATE algorithms SET config=? WHERE id=?", "{\"timeLimit\":300}", lesson);
+      fixtures.update("UPDATE game_challenges SET issued_at=CURRENT_TIMESTAMP - INTERVAL '2 minutes' WHERE id=?", id.toString());
+    }
 
+    int roundMs = middleLimit > 0 ? 16_000 : 0;
     var events = new ArrayList<Map<String, Object>>();
+    var proof = new ArrayList<Map<String, Object>>();
     events.add(lifecycle(1, "started"));
     for (int round = 0; round < 3; round++) {
       var plan = rounds.get(round);
@@ -612,22 +628,45 @@ class GameplayLoggingIntegrationTest {
       }
       assertEquals(size, board.path("sizes").get(round).asInt());
       if (round > 0) {
-        var advance = timedLifecycle(events.size() + 1, "stage", 0);
+        var advance = timedLifecycle(events.size() + 1, "stage", round * roundMs);
         advance.put("inputSnapshot", board.deepCopy().put("roundIndex", round));
         events.add(advance);
       }
       // A wrong node must stay in the raw log and not advance the verified prefix.
       events.add(action(events.size() + 1, "visit", visited.get(1), round, "rejected"));
-      for (int slot : visited) events.add(action(events.size() + 1, "visit", slot, round, "accepted"));
-      var finish = timedLifecycle(events.size() + 1, round == 2 ? "completed" : "stage_completed", 0);
+      for (int slot : visited) {
+        events.add(action(events.size() + 1, "visit", slot, round, "accepted"));
+        proof.add(Map.of("action", "visit", "index", slot, "target", round));
+      }
+      var finish = timedLifecycle(events.size() + 1, round == 2 ? "completed" : "stage_completed", (round + 1) * roundMs);
       finish.put("clientTimeScore", 950);
       events.add(finish);
+    }
+    int elapsed = 0;
+    for (var event : events) {
+      int active = event.get("details") instanceof Map<?, ?> details ? (int) details.get("activePlayMs") : 0;
+      elapsed = Math.max(elapsed, Math.max((int) event.get("elapsedMs"), active));
+      event.put("elapsedMs", elapsed);
     }
     var log = payload(lesson, board, events);
     log.put("difficulty", "hard");
     log.put("serverChallengeId", id);
     upload(token, id, log).andExpect(status().isOk());
-    for (int stage = 1; stage <= 3; stage++) assertEarned(id, stage, 950);
+    if (middleLimit == 15) {
+      assertEarned(id, 1, 683);
+      assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM game_stage_scores WHERE client_attempt_id=?",
+          Integer.class, id.toString()));
+      mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+          .contentType("application/json").content(json.writeValueAsString(Map.of(
+              "clientAttemptId", id, "lessonId", lesson, "stage", 1, "actions", proof))))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.message").value("Máy chủ chưa xác minh hoàn thành đủ ba chặng trong thời gian đã cấp."));
+    } else {
+      for (int stage = 1; stage <= 3; stage++) {
+        int points = middleLimit == 0 ? 950 : stage == 2 ? 600 : 683;
+        assertEarned(id, stage, points);
+      }
+    }
     var all = read(token, id, "").path("events");
     var decisions = StreamSupport.stream(all.spliterator(), false)
         .filter(item -> "action".equals(item.path("event").path("kind").asText())).toList();
@@ -745,7 +784,7 @@ class GameplayLoggingIntegrationTest {
   private void assertEarned(UUID id, int stage, int expected) {
     assertEquals(expected, fixtures.scalar("SELECT time_score FROM game_stage_scores WHERE client_attempt_id=? AND stage=?",
         Integer.class, id.toString(), stage));
-    assertEquals(3, fixtures.scalar("SELECT stars FROM game_stage_scores WHERE client_attempt_id=? AND stage=?",
+    assertEquals(LessonTiming.starsForScore(expected), fixtures.scalar("SELECT stars FROM game_stage_scores WHERE client_attempt_id=? AND stage=?",
         Integer.class, id.toString(), stage));
   }
 

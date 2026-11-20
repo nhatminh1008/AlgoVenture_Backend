@@ -6,6 +6,7 @@ import edu.algoventure.domain.game.SortOrder;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.GraphTrace;
@@ -121,6 +122,13 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
       throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian.");
     boolean legacyResult = attempt == null || attempt.getClientTimeScore() == null;
     LessonAttemptScore score = stageScores.terminal(userId, attemptId).orElse(null);
+    if (score == null && assignmentId == null && LessonConfiguration.hasCourseStageTimeLimits(lessonId)
+        && challenges.findById(attemptId)
+            .filter(row -> userId.equals(row.getUserId()) && lessonId.equals(row.getLessonId()) && row.getAssignmentId() == null)
+            .map(row -> portal.decode(row.getInputJson(), JsonNode.class).path("stageTimeLimits").isArray())
+            .orElse(false)) {
+      throw ApplicationException.validationFailed("Máy chủ chưa xác minh hoàn thành đủ ba chặng trong thời gian đã cấp.");
+    }
     if (score == null && legacyResult && !"insertion".equals(lessonId)) {
       score = officialScores.calculate(userId, request, submittedAt).orElse(null);
     }

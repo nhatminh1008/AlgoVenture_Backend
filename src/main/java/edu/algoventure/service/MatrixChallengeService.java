@@ -1,5 +1,6 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.MatrixTrace;
@@ -28,14 +29,16 @@ public class MatrixChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
-    public record IssuedMatrixChallenge(String clientAttemptId, List<MatrixTrace.Board> boards, int timeLimitSeconds) {
+    public record IssuedMatrixChallenge(String clientAttemptId, List<MatrixTrace.Board> boards, int timeLimitSeconds,
+                                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
     }
 
-    private record MatrixDeck(List<MatrixTrace.Board> boards) {
+    private record MatrixDeck(List<MatrixTrace.Board> boards,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
     }
 
     @Transactional
-    public IssuedMatrixChallenge issue(Authentication authentication, String lessonId, String assignmentId) {
+    public IssuedMatrixChallenge issue(Authentication authentication, String lessonId, String assignmentId, boolean stageTimers) {
         if (!MatrixTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -46,10 +49,11 @@ public class MatrixChallengeService {
         String attemptId = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
-                ? time.intValue() : lessonConfig.timeLimitFor(GameDifficulty.EASY.value());
+                ? time.intValue() : lessonConfig.timeLimit();
+        var stageTimeLimits = lessonConfig.mapStageTimeLimits(stageTimers, assignmentId);
         challenges.save(new GameChallenge(attemptId, userId, lessonId, assignmentId,
-                GameDifficulty.EASY.value(), portal.encode(new MatrixDeck(boards)), limit));
-        return new IssuedMatrixChallenge(attemptId, boards, limit);
+                GameDifficulty.EASY.value(), portal.encode(new MatrixDeck(boards, stageTimeLimits)), limit));
+        return new IssuedMatrixChallenge(attemptId, boards, limit, stageTimeLimits);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

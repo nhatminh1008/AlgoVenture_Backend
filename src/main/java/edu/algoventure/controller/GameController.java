@@ -186,26 +186,29 @@ public class GameController {
     public ResponseEntity<TreeTraversalChallengeService.IssuedTreeTraversal> issueTreeTraversal(Authentication authentication,
             @RequestParam String lessonId, @RequestParam String client, @RequestParam(required = false) String assignmentId,
             @RequestParam(defaultValue = "false") boolean includeNodes,
-            @RequestParam(defaultValue = "false") boolean randomRules) {
+            @RequestParam(defaultValue = "false") boolean randomRules,
+            @RequestParam(defaultValue = "false") boolean stageTimers) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes, randomRules));
+                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes, randomRules, stageTimers));
     }
 
     // Cấp đề thử thách thao tác trên cây.
     @PostMapping("/me/tree-work-challenges")
     public ResponseEntity<TreeWorkChallengeService.IssuedTreeWork> issueTreeWork(Authentication authentication,
-                                                                                 @RequestParam String lessonId, @RequestParam(required = false) String assignmentId) {
+            @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
+            @RequestParam(defaultValue = "false") boolean stageTimers) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(treeWork.issue(authentication, lessonId, assignmentId));
+                .body(treeWork.issue(authentication, lessonId, assignmentId, stageTimers));
     }
 
     // Cấp đề thử thách ma trận cho người chơi.
     @PostMapping("/me/matrix-challenges")
     public ResponseEntity<MatrixChallengeService.IssuedMatrixChallenge> issueMatrixChallenge(
             Authentication authentication, @RequestParam String lessonId,
-            @RequestParam(required = false) String assignmentId) {
+            @RequestParam(required = false) String assignmentId,
+            @RequestParam(defaultValue = "false") boolean stageTimers) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(matrixChallenges.issue(authentication, lessonId, assignmentId));
+                .body(matrixChallenges.issue(authentication, lessonId, assignmentId, stageTimers));
     }
 
     // Lấy chương trình học hiển thị trong game.

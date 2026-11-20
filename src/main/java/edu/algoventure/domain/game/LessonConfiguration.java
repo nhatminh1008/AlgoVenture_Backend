@@ -50,8 +50,17 @@ public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, b
         return timeLimitsByDifficulty.getOrDefault(difficulty, timeLimit);
     }
 
+    public List<Integer> mapStageTimeLimits(boolean stageTimers, String assignmentId) {
+        if (!stageTimers || assignmentId != null || timeLimitsByDifficulty.isEmpty()) return null;
+        return List.of(timeLimitFor("easy"), timeLimitFor("medium"), timeLimitFor("hard"));
+    }
+
+    public static boolean hasCourseStageTimeLimits(String id) {
+        return TreeTraversalTrace.supports(id) || TreeWorkTrace.supports(id) || MatrixTrace.supports(id);
+    }
+
     public static boolean hasDifficultyTimeLimits(String id) {
-        return DIFFICULTY_PRESETS.contains(id) || STAGED_DIFFICULTIES.contains(id);
+        return DIFFICULTY_PRESETS.contains(id) || STAGED_DIFFICULTIES.contains(id) || hasCourseStageTimeLimits(id);
     }
 
     public static boolean hasDifficultyPresets(String id) {
