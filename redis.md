@@ -14,7 +14,7 @@ Backend có 3 xung đột: GameServiceImpl, LegacyFlywayIntegrationTest và Flyw
 
 GitHub đã phát hành V48__store_verified_stage_scores.sql. Migration Redis chưa phát hành được chuyển sang V49__redis_projection_outbox.sql, không sửa V48 hoặc checksum lịch sử. Mọi migration/test chỉ chạy trên PostgreSQL riêng. Thay đổi local Neon, .env, .env.local và .vsconfig không đưa vào commit.
 
-Nhánh xuất bản của cả ba repo: origin/dev. Chưa merge Redis vào main. Các file Redis đã bàn giao trước pull được giữ bằng stash riêng trong Backend; không xóa stash hoặc reset công việc local.
+Bản Redis từ origin/dev đã được duyệt hợp nhất vào origin/main ngày 20/11/2026 cho cả ba repo. Code được giữ nguyên so với các commit dev đã nghiệm thu; lần hợp nhất chỉ bổ sung cập nhật trạng thái trong redis.md. Các JSON publish ghi lại lần kiểm thử trên dev và tiếp tục áp dụng cho cùng code trên main. Các file Redis đã bàn giao trước pull được giữ bằng stash riêng trong Backend; không xóa stash hoặc reset công việc local.
 
 ## 2. Công thức điểm: theo main mới nhất
 
