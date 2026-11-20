@@ -146,9 +146,10 @@ public class GameController {
     @PostMapping("/me/collection-challenges")
     public ResponseEntity<CollectionChallengeResponse> issueCollectionChallenge(Authentication authentication,
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
-            @RequestParam(required = false) String difficulty) {
+            @RequestParam(required = false) String difficulty, @RequestParam(defaultValue = "false") boolean positioning,
+            @RequestParam(defaultValue = "false") boolean ordering) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty));
+                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty, positioning, ordering));
     }
 
     // Cấp đề thử thách đồ thị cho người chơi.
@@ -156,9 +157,10 @@ public class GameController {
     public ResponseEntity<GraphChallengeService.IssuedGraphChallenge> issueGraphChallenge(Authentication authentication,
                                                                                           @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
                                                                                           @RequestParam String client, @RequestParam int level,
-                                                                                          @RequestParam(defaultValue = "false") boolean randomInput) {
+                                                                                          @RequestParam(defaultValue = "false") boolean randomInput,
+                                                                                          @RequestParam(defaultValue = "false") boolean manualDiscovery) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput));
+                .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput, manualDiscovery));
     }
 
     // Cấp đề thử thách sắp xếp cho người chơi.
@@ -183,9 +185,10 @@ public class GameController {
     @PostMapping("/me/tree-traversal-challenges")
     public ResponseEntity<TreeTraversalChallengeService.IssuedTreeTraversal> issueTreeTraversal(Authentication authentication,
             @RequestParam String lessonId, @RequestParam String client, @RequestParam(required = false) String assignmentId,
-            @RequestParam(defaultValue = "false") boolean includeNodes) {
+            @RequestParam(defaultValue = "false") boolean includeNodes,
+            @RequestParam(defaultValue = "false") boolean randomRules) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes));
+                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes, randomRules));
     }
 
     // Cấp đề thử thách thao tác trên cây.

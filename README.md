@@ -325,4 +325,4 @@ Test profile không dùng cấu hình PostgreSQL portable của IDE. Nếu muố
 ## Redis tùy chọn
 Redis leaderboard và shared configuration cache được bật bằng REDIS_ENABLED, mặc định tắt. PostgreSQL giữ dữ liệu chính thức, role/status và xác minh gameplay. Không cần Redis để chạy chế độ mặc định.
 
-Xem [cấu hình và vận hành](docs/redis/REDIS_OPERATIONS.md), [audit](docs/redis/ALGOVENTURE_REDIS_ARCHITECTURE_AUDIT.md) và [báo cáo triển khai](docs/redis/ALGOVENTURE_REDIS_IMPLEMENTATION_REPORT.md). Chạy migration V49 và kiểm thử trên bản sao trước khi nâng database có dữ liệu. Không đưa .env hoặc credential Redis vào Git.
+Xem [báo cáo và luồng Redis hiện hành](redis.md), [cấu hình và vận hành](docs/redis/REDIS_OPERATIONS.md), [audit](docs/redis/ALGOVENTURE_REDIS_ARCHITECTURE_AUDIT.md) và [báo cáo triển khai](docs/redis/ALGOVENTURE_REDIS_IMPLEMENTATION_REPORT.md). Chạy migration V49 và kiểm thử trên bản sao trước khi nâng database có dữ liệu. Không đưa .env hoặc credential Redis vào Git.

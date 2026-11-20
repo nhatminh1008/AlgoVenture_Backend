@@ -7,7 +7,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import edu.algoventure.cache.*;
+import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.leaderboard.*;
+import edu.algoventure.service.GameStageScores;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -39,6 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 class RedisLeaderboardIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired LeaderboardSource source;
+    @Autowired GameStageScores officialScores;
     @Autowired LeaderboardProjection projection;
     @Autowired LeaderboardRedisStore store;
     @Autowired LeaderboardService boards;
@@ -62,6 +65,7 @@ class RedisLeaderboardIntegrationTest {
     @AfterEach
     void after() {
         jdbc.update("delete from completion_records where user_id like ?", prefix + "%");
+        jdbc.update("delete from learning_attempts where user_id like ?", prefix + "%");
         jdbc.update("delete from app_users where id like ?", prefix + "%");
         jdbc.update("delete from leaderboard_outbox where user_id like ?", prefix + "%");
         availability.success();
@@ -83,15 +87,37 @@ values (?,?,?,'unused',2,0,0,now(),nextval('app_users_game_id_seq'),?,'fox')
     }
 
     void complete(String id, String lesson, int stage, Instant at) {
+        stageScore(id, lesson, stage, 100, at, true, UUID.randomUUID().toString());
+    }
+
+    void stageScore(
+            String id,
+            String lesson,
+            int stage,
+            int points,
+            Instant at,
+            boolean ranked,
+            String attempt) {
         jdbc.update(
-                """
-insert into completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
-values (?,?,?,?,?,true,false) on conflict do nothing
-""",
-                UUID.randomUUID().toString(),
+                "INSERT INTO"
+                    + " learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,status)"
+                    + " VALUES (?,?,?,'{}',?,'completed') ON CONFLICT DO NOTHING",
                 id,
+                attempt,
+                lesson,
+                Timestamp.from(at));
+        jdbc.update(
+                "INSERT INTO"
+                    + " game_stage_scores(user_id,client_attempt_id,lesson_id,stage,time_score,stars,"
+                    + "valid_moves,verified_errors,terminal,ranked,earned_at) VALUES"
+                    + " (?,?,?,?,?,?,1,0,true,?,?) ON CONFLICT DO NOTHING",
+                id,
+                attempt,
                 lesson,
                 stage,
+                points,
+                LessonTiming.starsForScore(points),
+                ranked,
                 Timestamp.from(at));
     }
 
@@ -125,16 +151,98 @@ values (?,?,?,?,?,true,false) on conflict do nothing
     }
 
     @Test
-    void linkedNeedsThreeStagesAndWeeklyUsesLastStage() {
-        String id = player("linked");
+    void verifiedStageBestsFollowCurrentMainAndFilterWeekBeforeMaximum() {
+        String id = player("stages");
         Instant monday = LeaderboardPeriod.start(Instant.now());
-        complete(id, "linked-list", 1, monday.minusSeconds(60));
-        complete(id, "linked-list", 2, monday.plusSeconds(30));
-        assertEquals(0, source.player(id, Instant.now()).allTime());
-        complete(id, "linked-list", 3, monday.plusSeconds(60));
-        assertEquals(100, source.player(id, Instant.now()).weekly());
+        stageScore(
+                id,
+                "linked-list",
+                1,
+                900,
+                monday.minusSeconds(60),
+                true,
+                UUID.randomUUID().toString());
+        stageScore(
+                id,
+                "linked-list",
+                2,
+                600,
+                monday.plusSeconds(30),
+                true,
+                UUID.randomUUID().toString());
+        assertEquals(1500, source.player(id, Instant.now()).allTime());
+        assertEquals(600, source.player(id, Instant.now()).weekly());
+        stageScore(
+                id,
+                "linked-list",
+                3,
+                800,
+                monday.plusSeconds(60),
+                true,
+                UUID.randomUUID().toString());
+        stageScore(
+                id,
+                "linked-list",
+                1,
+                100,
+                monday.plusSeconds(60),
+                true,
+                UUID.randomUUID().toString());
+        stageScore(
+                id,
+                "linked-list",
+                2,
+                200,
+                monday.plusSeconds(60),
+                true,
+                UUID.randomUUID().toString());
+        stageScore(
+                id,
+                "linked-list",
+                2,
+                1000,
+                monday.plusSeconds(60),
+                false,
+                UUID.randomUUID().toString());
+        assertEquals(2300, source.player(id, Instant.now()).allTime());
+        assertEquals(1500, source.player(id, Instant.now()).weekly());
+        assertEquals(
+                officialScores.leaderboard(Instant.EPOCH).get(id),
+                source.player(id, Instant.now()).allTime());
+        assertEquals(
+                officialScores.leaderboard(monday).get(id),
+                source.player(id, Instant.now()).weekly());
         assertTrue(projection.reconcile());
-        assertEquals(100, store.read(id, "weekly", Instant.now()).getPlayer().getScore());
+        assertEquals(1500, store.read(id, "weekly", Instant.now()).getPlayer().getScore());
+    }
+
+    @Test
+    void replayedStageAndNewPersonalBestNeverAddTheSameStageTwice() {
+        String id = player("best");
+        String attempt = UUID.randomUUID().toString();
+        stageScore(id, "linear", 1, 700, Instant.now(), true, attempt);
+        stageScore(id, "linear", 1, 700, Instant.now(), true, attempt);
+        stageScore(id, "linear", 1, 500, Instant.now(), true, UUID.randomUUID().toString());
+        assertTrue(projection.reconcile());
+        assertEquals(700, boards.get(id, "all-time").getPlayer().getScore());
+        stageScore(id, "linear", 1, 900, Instant.now(), true, UUID.randomUUID().toString());
+        drain();
+        assertEquals(900, boards.get(id, "all-time").getPlayer().getScore());
+        jdbc.update("DELETE FROM game_stage_scores WHERE user_id=? AND time_score=900", id);
+        drain();
+        assertEquals(700, boards.get(id, "all-time").getPlayer().getScore());
+    }
+
+    @Test
+    void historicalCompletionWithoutVerifiedStageScoreDoesNotInventRankingPoints() {
+        String id = player("legacy");
+        jdbc.update(
+                "INSERT INTO"
+                    + " completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)"
+                    + " VALUES (?,?, 'linear',1,now(),true,false)",
+                UUID.randomUUID().toString(),
+                id);
+        assertEquals(0, source.player(id, Instant.now()).allTime());
     }
 
     @Test

@@ -119,4 +119,4 @@ Các báo cáo ERD/kiến trúc mô tả bản hợp nhất V24 cũ hoặc schem
 
 
 ## Redis projection V49
-V49 thêm leaderboard_outbox (gộp dirty revision theo user), shared_cache_versions, sequence fencing và trigger transactional. Không chuyển điểm, sao, tiến độ, role/status hay xác thực sang Redis. Cache/reconciliation luôn lấy PostgreSQL làm chuẩn. Giữ lịch sử V1–V48 và dữ liệu cũ; không cần repair. Xem docs/redis/REDIS_OPERATIONS.md trước triển khai.
+V49 thêm leaderboard_outbox (gộp dirty revision theo user), shared_cache_versions, sequence fencing và trigger transactional trên game_stage_scores và app_users. Không chuyển điểm, sao, tiến độ, role/status hay xác thực sang Redis. Cache/reconciliation luôn lấy PostgreSQL làm chuẩn. Giữ lịch sử V1–V48 và dữ liệu cũ; không cần repair. Xem docs/redis/REDIS_OPERATIONS.md trước triển khai.

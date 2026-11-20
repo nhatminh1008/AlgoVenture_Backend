@@ -1,3 +1,5 @@
+> Bản ghi trước khi pull ngày 20/11/2026, dựa trên c6af543 và quy tắc ranking cũ. Không dùng số liệu/công thức này làm nghiệm thu bản tích hợp mới. Xem ../../redis.md và evidence/publish-summary.json cho bản hiện hành.
+
 # Baseline trước Redis
 Đo code gốc c6af543 trước sửa application source, PostgreSQL 18 riêng loopback:55571, 1.000 learner và 4.697 completion tổng hợp. MockMvc chạy qua security/controller/service/JPA thật. 10 warm-up, 160 request/16 threads, Hikari test tối đa 4 kết nối. Không có HTTP socket/TLS, không đại diện production hay 2.000 concurrent.
 

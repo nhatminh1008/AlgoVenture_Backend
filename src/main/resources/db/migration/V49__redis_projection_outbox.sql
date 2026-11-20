@@ -13,13 +13,13 @@ CREATE FUNCTION mark_leaderboard_dirty(uid VARCHAR) RETURNS void LANGUAGE sql SE
 $$;
 CREATE FUNCTION enqueue_leaderboard_change() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
-    IF TG_TABLE_NAME = 'completion_records' THEN
-        IF TG_OP <> 'INSERT' AND OLD.assignment_id IS NULL AND OLD.award_recorded THEN
+    IF TG_TABLE_NAME = 'game_stage_scores' THEN
+        IF TG_OP <> 'INSERT' AND OLD.ranked THEN
             PERFORM mark_leaderboard_dirty(OLD.user_id);
         END IF;
-        IF TG_OP <> 'DELETE' AND NEW.assignment_id IS NULL AND NEW.award_recorded
-           AND (TG_OP <> 'UPDATE' OR ROW(NEW.user_id,NEW.lesson_id,NEW.stage,NEW.completed_at,NEW.assignment_id,NEW.award_recorded)
-                IS DISTINCT FROM ROW(OLD.user_id,OLD.lesson_id,OLD.stage,OLD.completed_at,OLD.assignment_id,OLD.award_recorded)) THEN
+        IF TG_OP <> 'DELETE' AND NEW.ranked
+           AND (TG_OP <> 'UPDATE' OR ROW(NEW.user_id,NEW.lesson_id,NEW.stage,NEW.time_score,NEW.earned_at,NEW.ranked)
+                IS DISTINCT FROM ROW(OLD.user_id,OLD.lesson_id,OLD.stage,OLD.time_score,OLD.earned_at,OLD.ranked)) THEN
             PERFORM mark_leaderboard_dirty(NEW.user_id);
         END IF;
     ELSE
@@ -34,8 +34,8 @@ BEGIN
     END IF;
     RETURN NULL;
 END $$;
-CREATE TRIGGER leaderboard_completion_change AFTER INSERT OR UPDATE OR DELETE
-    ON completion_records FOR EACH ROW EXECUTE FUNCTION enqueue_leaderboard_change();
+CREATE TRIGGER leaderboard_stage_score_change AFTER INSERT OR UPDATE OR DELETE
+    ON game_stage_scores FOR EACH ROW EXECUTE FUNCTION enqueue_leaderboard_change();
 CREATE TRIGGER leaderboard_account_change AFTER INSERT OR UPDATE OR DELETE
     ON app_users FOR EACH ROW EXECUTE FUNCTION enqueue_leaderboard_change();
 CREATE TABLE shared_cache_versions (

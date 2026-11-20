@@ -27,7 +27,7 @@ public class GameplayEventRequest {
     @Min(1)
     private int sequence;
     @NotNull
-    @Pattern(regexp = "started|stage|action|pause|resume|completed|abandoned|timed_out")
+    @Pattern(regexp = "started|stage|stage_completed|action|pause|resume|completed|abandoned|timed_out")
     private String kind;
     @NotNull
     private Instant occurredAt;

@@ -9,10 +9,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.model.GameChallenge;
 import edu.algoventure.domain.game.GraphTrace;
+import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.AccountService;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +24,7 @@ import java.util.UUID;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -98,6 +102,174 @@ class GameplayLoggingIntegrationTest {
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({"1,medium", "2,hard"})
+  void manualBfsPersistsQueueDecisionsAndVerifiedStageScore(int level, String difficulty) throws Exception {
+    var token = register("manual.bfs." + difficulty + "@example.test");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "bfs").param("client", "unity").param("level", Integer.toString(level))
+        .param("randomInput", "true").param("manualDiscovery", "true")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var input = issued.path("graph");
+    assertTrue(input.path("manualDiscovery").asBoolean());
+    assertEquals(input, json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson()));
+
+    var board = json.treeToValue(input, GraphTrace.Board.class);
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    var discovered = new HashSet<Integer>();
+    var queue = new ArrayDeque<Integer>();
+    discovered.add(0);
+    queue.add(0);
+    while (!queue.isEmpty()) {
+      int vertex = queue.removeFirst();
+      events.add(action(events.size() + 1, "visit", vertex, null, "accepted"));
+      if (vertex == 0) events.add(action(events.size() + 1, "enqueue", 0, null, "rejected"));
+      var neighbors = board.edges().stream().filter(edge -> edge.from() == vertex || edge.to() == vertex)
+          .map(edge -> edge.from() == vertex ? edge.to() : edge.from()).sorted(Comparator.reverseOrder()).toList();
+      for (int neighbor : neighbors) {
+        if (!discovered.add(neighbor)) continue;
+        queue.addLast(neighbor);
+        events.add(action(events.size() + 1, "enqueue", neighbor, null, "accepted"));
+      }
+    }
+    events.add(timedLifecycle(events.size() + 1, "completed", 0));
+    var body = payload("bfs", input, events);
+    body.put("difficulty", difficulty);
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isOk());
+
+    var rows = read(token, id, "").path("events");
+    for (int index = 1; index < rows.size() - 1; index++) {
+      var evaluation = rows.get(index).path("evaluation");
+      assertTrue(evaluation.path("inputVerified").asBoolean());
+      assertTrue(evaluation.path("clientOutcomeMatches").asBoolean());
+      assertEquals(index != 2, evaluation.path("correct").asBoolean());
+    }
+    assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEarned(id, level + 1, 950);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"1,medium", "2,hard"})
+  void manualDfsPersistsBacktracksAndVerifiedStageScore(int level, String difficulty) throws Exception {
+    var token = register("manual.dfs." + difficulty + "@example.test");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "dfs").param("client", "unity").param("level", Integer.toString(level))
+        .param("randomInput", "true").param("manualDiscovery", "true")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var input = issued.path("graph");
+    assertTrue(input.path("manualDiscovery").asBoolean());
+    assertEquals(input, json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson()));
+
+    var board = json.treeToValue(input, GraphTrace.Board.class);
+    int size = level == 1 ? 5 : 7;
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    events.add(action(2, "visit", 0, null, "accepted"));
+    events.add(action(3, "backtrack", 0, null, "rejected"));
+    var path = new ArrayDeque<Integer>();
+    var seen = new HashSet<Integer>();
+    path.add(0);
+    seen.add(0);
+    int backtracks = 0;
+    while (seen.size() < size) {
+      int vertex = path.getLast();
+      var next = board.edges().stream().filter(edge -> edge.from() == vertex || edge.to() == vertex)
+          .map(edge -> edge.from() == vertex ? edge.to() : edge.from()).filter(neighbor -> !seen.contains(neighbor))
+          .max(Comparator.naturalOrder());
+      if (next.isPresent()) {
+        events.add(action(events.size() + 1, "visit", next.get(), null, "accepted"));
+        path.addLast(next.get());
+        seen.add(next.get());
+      } else {
+        events.add(action(events.size() + 1, "backtrack", path.removeLast(), null, "accepted"));
+        backtracks++;
+      }
+    }
+    assertTrue(backtracks > 0);
+    events.add(timedLifecycle(events.size() + 1, "completed", 0));
+    var body = payload("dfs", input, events);
+    body.put("difficulty", difficulty);
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isOk());
+
+    var rows = read(token, id, "").path("events");
+    for (int index = 1; index < rows.size() - 1; index++) {
+      var row = rows.get(index);
+      var evaluation = row.path("evaluation");
+      assertEquals(events.get(index).get("action"), row.path("event").path("action").asText());
+      assertTrue(evaluation.path("inputVerified").asBoolean());
+      assertTrue(evaluation.path("clientOutcomeMatches").asBoolean());
+      assertEquals(index != 2, evaluation.path("correct").asBoolean());
+    }
+    assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEarned(id, level + 1, 950);
+  }
+
+  @Test void overBudgetRoadDraftKeepsActionsAndEarnsTimeScoreAfterRemovingExtraRoads() throws Exception {
+    var token = register("roads.draft.score@example.test");
+    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "graph-basics").param("client", "web").param("level", "0")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+    int limit = issued.path("timeLimitSeconds").asInt();
+    fixtures.update("UPDATE game_challenges SET issued_at=issued_at-(? * interval '1 second') WHERE id=?",
+        limit / 2 + 1, id.toString());
+    var input = json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    var builds = List.of(6, 7, 0, 2, 5, 9); // AE, BE, then the four roads in the final network
+    for (int edge : builds) events.add(action(events.size() + 1, "build", edge, null, "accepted"));
+    var removeBE = action(events.size() + 1, "build", 7, null, "undone");
+    removeBE.put("details", Map.of("gesture", "remove"));
+    events.add(removeBE); // Still above the budget.
+    var body = payload("graph-basics", input, events);
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isOk());
+    assertRankedScore(token, "all-time", 0);
+
+    var removeAE = action(events.size() + 1, "build", 6, null, "undone");
+    removeAE.put("details", Map.of("gesture", "remove"));
+    events.add(removeAE);
+    int activeMs = limit * 250;
+    int expectedScore = LessonTiming.score(activeMs, limit, 0);
+    var finish = timedLifecycle(events.size() + 1, "completed", activeMs);
+    finish.put("elapsedMs", activeMs);
+    finish.put("clientTimeScore", expectedScore);
+    events.add(finish);
+    upload(token, id, body).andExpect(status().isOk());
+    upload(token, id, body).andExpect(status().isOk());
+
+    var saved = read(token, id, "").path("events");
+    assertEquals(events.size(), saved.size());
+    for (int index = 0; index < builds.size(); index++) {
+      var row = saved.get(index + 1);
+      assertEquals(builds.get(index).intValue(), row.path("event").path("index").asInt());
+      assertEquals("accepted", row.path("event").path("clientOutcome").asText());
+      assertTrue(row.path("evaluation").path("correct").asBoolean());
+      assertTrue(row.path("evaluation").path("clientOutcomeMatches").asBoolean());
+    }
+    for (int index = 1 + builds.size(); index < saved.size() - 1; index++) {
+      var row = saved.get(index);
+      assertEquals(events.get(index).get("index"), row.path("event").path("index").asInt());
+      assertEquals("undone", row.path("event").path("clientOutcome").asText());
+      assertEquals("remove", row.path("event").path("details").path("gesture").asText());
+      assertTrue(row.path("evaluation").path("stateChanged").asBoolean());
+    }
+    assertTrue(saved.get(saved.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEquals(expectedScore, fixtures.scalar("SELECT time_score FROM game_stage_scores WHERE client_attempt_id=?",
+        Integer.class, id.toString()));
+    assertEquals(2, fixtures.scalar("SELECT stars FROM game_stage_scores WHERE client_attempt_id=?",
+        Integer.class, id.toString()));
+    assertEquals(0, fixtures.scalar("SELECT verified_errors FROM game_stage_scores WHERE client_attempt_id=?",
+        Integer.class, id.toString()));
+    assertRankedScore(token, "all-time", expectedScore);
+  }
+
   @Test void sortAndSearchIssueAndStoreBoardsForEveryDifficulty() throws Exception {
     String token = register("issued.sort.search@example.test");
     var counts = Map.of("selection", List.of(5, 7, 8), "insertion", List.of(5, 6, 8),
@@ -135,34 +307,51 @@ class GameplayLoggingIntegrationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"tree-dfs", "tree-bfs"})
-  void unityTreeTraversalIssuesValuesForAllRoundsAndChecksReportedBoards(String lesson) throws Exception {
-    String token = register("issued." + lesson + "@example.test");
+  @CsvSource({"tree-dfs,false", "tree-bfs,false", "tree-bfs,true"})
+  void unityTreeTraversalIssuesValuesForAllRoundsAndChecksReportedBoards(String lesson, boolean legacy) throws Exception {
+    String token = register("issued." + lesson + (legacy ? ".legacy" : "") + "@example.test");
     var request = post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
         .param("lessonId", lesson).param("client", "unity").param("includeNodes", "true");
     var issued = json.readTree(mvc.perform(request).andExpect(status().isCreated())
         .andReturn().getResponse().getContentAsString());
     var id = UUID.fromString(issued.path("clientAttemptId").asText());
-    var board = json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var stored = challenges.findById(id.toString()).orElseThrow();
+    var board = (ObjectNode) json.readTree(stored.getInputJson());
+    assertFalse(issued.path("flexibleWithinLevel").asBoolean(true));
+    assertFalse(board.path("flexibleWithinLevel").asBoolean(true));
+    if (legacy) {
+      id = UUID.randomUUID();
+      board.put("flexibleWithinLevel", true);
+      challenges.saveAndFlush(new GameChallenge(id.toString(), stored.getUserId(), lesson, null,
+          "hard", json.writeValueAsString(board), stored.getTimeLimitSeconds()));
+    }
     var rounds = issued.path("rounds");
     var sizes = board.path("sizes");
     assertEquals(3, rounds.size());
     assertEquals(rounds, board.path("rounds"));
     boolean bfs = "tree-bfs".equals(lesson);
-    var visits = bfs ? List.of(List.of(0, 2, 1), List.of(0, 2, 1, 4, 3), List.of(0, 2, 1, 6, 5, 4, 3))
+    var visits = legacy ? List.of(List.of(0, 2, 1), List.of(0, 2, 1, 4, 3), List.of(0, 2, 1, 6, 5, 4, 3))
+        : bfs ? List.of(List.of(0, 1, 2), List.of(0, 1, 2, 3, 4), List.of(0, 1, 2, 3, 4, 5, 6))
         : List.of(List.of(0, 1, 3, 4, 2, 5, 6), List.of(3, 1, 4, 0, 5, 2, 6), List.of(3, 4, 1, 5, 6, 2, 0));
     var events = new ArrayList<Map<String, Object>>();
+    var rejected = new HashSet<Integer>();
     JsonNode initial = null;
     for (int round = 0; round < 3; round++) {
       var nodes = rounds.get(round).path("nodes");
       assertEquals(sizes.get(round).asInt(), nodes.size());
       var snapshot = json.valueToTree(Map.of("roundIndex", round, "nodes", nodes, "rounds", rounds,
-          "sizes", sizes, "breadthFirst", bfs, "flexibleWithinLevel", bfs));
+          "sizes", sizes, "breadthFirst", bfs, "flexibleWithinLevel", legacy));
       if (round == 0) initial = snapshot;
       var stage = lifecycle(events.size() + 1, round == 0 ? "started" : "stage");
       stage.put("inputSnapshot", snapshot);
       events.add(stage);
-      for (int slot : visits.get(round)) events.add(action(events.size() + 1, "visit", slot, round, "accepted"));
+      for (int slot : visits.get(round)) {
+        if (bfs && !legacy && (slot == 1 || round == 2 && slot == 3)) {
+          rejected.add(events.size());
+          events.add(action(events.size() + 1, "visit", slot == 1 ? 2 : 5, round, "accepted"));
+        }
+        events.add(action(events.size() + 1, "visit", slot, round, "accepted"));
+      }
     }
     events.add(lifecycle(events.size() + 1, "completed"));
     var body = payload(lesson, initial, events);
@@ -171,6 +360,14 @@ class GameplayLoggingIntegrationTest {
     upload(token, id, body).andExpect(status().isOk());
     var rows = read(token, id, "").path("events");
     assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    if (bfs && !legacy) assertEquals(4, rejected.size());
+    for (int index = 0; index < events.size(); index++) {
+      if (!"action".equals(events.get(index).get("kind"))) continue;
+      var evaluation = rows.get(index).path("evaluation");
+      assertTrue(evaluation.path("serverVerified").asBoolean());
+      assertTrue(evaluation.path("correct").isBoolean());
+      assertEquals(!rejected.contains(index), evaluation.path("correct").asBoolean());
+    }
 
     ObjectNode wrong = initial.deepCopy();
     ((ObjectNode) wrong.get("nodes")).put("0", 0);
@@ -376,6 +573,185 @@ class GameplayLoggingIntegrationTest {
     upload(token, id, body).andExpect(status().isConflict());
     body.put("events", List.of(lifecycle(2, "abandoned")));
     upload(token, UUID.randomUUID(), body).andExpect(status().isBadRequest());
+  }
+
+
+
+  @ParameterizedTest
+  @ValueSource(strings = {"tree-dfs", "tree-bfs"})
+  void randomizedTraversalUsesTheIssuedRuleAndScoresAllThreeStages(String lesson) throws Exception {
+    String token = register("randomized." + lesson + "@example.test");
+    boolean bfs = lesson.equals("tree-bfs");
+    var response = mvc.perform(post("/api/game/me/tree-traversal-challenges")
+        .header("Authorization", token).param("lessonId", lesson).param("client", "unity")
+        .param("includeNodes", "true").param("randomRules", "true"))
+        .andExpect(status().isCreated()).andReturn().getResponse();
+    var issued = json.readTree(response.getContentAsString());
+    UUID id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var board = (ObjectNode) json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var rounds = issued.path("rounds");
+    assertEquals(rounds, board.path("rounds"));
+    assertFalse(issued.path("flexibleWithinLevel").asBoolean(true));
+
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    for (int round = 0; round < 3; round++) {
+      var plan = rounds.get(round);
+      String rule = plan.path("order").asText();
+      assertTrue((bfs ? List.of("left-first", "right-first") : List.of("preorder", "inorder", "postorder")).contains(rule));
+      var nodes = plan.path("nodes");
+      int size = nodes.size();
+      assertTrue(size >= 5 + round * 3 && size <= 7 + round * 3);
+      var visited = new ArrayList<Integer>();
+      traversedSlots(nodes, 0, bfs ? "preorder" : rule, visited);
+      assertEquals(size, visited.size());
+      if (bfs) {
+        // Numeric slot ordering within a level follows the issued left/right rule.
+        visited.sort(java.util.Comparator.<Integer>comparingInt(slot -> 31 - Integer.numberOfLeadingZeros(slot + 1))
+            .thenComparingInt(slot -> "right-first".equals(rule) ? -slot : slot));
+      }
+      assertEquals(size, board.path("sizes").get(round).asInt());
+      if (round > 0) {
+        var advance = timedLifecycle(events.size() + 1, "stage", 0);
+        advance.put("inputSnapshot", board.deepCopy().put("roundIndex", round));
+        events.add(advance);
+      }
+      // A wrong node must stay in the raw log and not advance the verified prefix.
+      events.add(action(events.size() + 1, "visit", visited.get(1), round, "rejected"));
+      for (int slot : visited) events.add(action(events.size() + 1, "visit", slot, round, "accepted"));
+      var finish = timedLifecycle(events.size() + 1, round == 2 ? "completed" : "stage_completed", 0);
+      finish.put("clientTimeScore", 950);
+      events.add(finish);
+    }
+    var log = payload(lesson, board, events);
+    log.put("difficulty", "hard");
+    log.put("serverChallengeId", id);
+    upload(token, id, log).andExpect(status().isOk());
+    for (int stage = 1; stage <= 3; stage++) assertEarned(id, stage, 950);
+    var all = read(token, id, "").path("events");
+    var decisions = StreamSupport.stream(all.spliterator(), false)
+        .filter(item -> "action".equals(item.path("event").path("kind").asText())).toList();
+    assertEquals(board.path("sizes").get(0).asInt() + board.path("sizes").get(1).asInt()
+        + board.path("sizes").get(2).asInt() + 3, decisions.size());
+    for (var item : decisions) {
+      var evaluation = item.path("evaluation");
+      var context = evaluation.path("treeTraversal");
+      int stage = context.path("stage").asInt();
+      assertTrue(stage >= 1 && stage <= 3);
+      assertEquals(rounds.get(stage - 1).path("order"), context.path("order"));
+      assertEquals(board.path("sizes").get(stage - 1), context.path("nodeCount"));
+      assertTrue(evaluation.path("clientOutcomeMatches").asBoolean());
+    }
+  }
+
+  private void traversedSlots(JsonNode nodes, int slot, String order, List<Integer> result) {
+    if (!nodes.has(Integer.toString(slot))) return;
+    if ("preorder".equals(order)) result.add(slot);
+    traversedSlots(nodes, 2 * slot + 1, order, result);
+    if ("inorder".equals(order)) result.add(slot);
+    traversedSlots(nodes, 2 * slot + 2, order, result);
+    if ("postorder".equals(order)) result.add(slot);
+  }
+
+  @Test void leaderboardSumsOnlyTheBestVerifiedClockScorePerDifficulty() throws Exception {
+    var token = register("ranked.stage.clocks@example.test");
+    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
+    var first = completeLinearForRanking(token, "easy", 1);
+    var improved = completeLinearForRanking(token, "easy", 0);
+    var slowerReplay = completeLinearForRanking(token, "easy", 2);
+    var medium = completeLinearForRanking(token, "medium", 1);
+    var hard = completeLinearForRanking(token, "hard", 0);
+
+    assertEarned(first, 1, 950);
+    assertEarned(improved, 1, 1000);
+    assertEarned(slowerReplay, 1, 850);
+    assertEarned(medium, 2, 950);
+    assertEarned(hard, 3, 1000);
+    assertRankedScore(token, "weekly", 2950);
+    assertRankedScore(token, "all-time", 2950);
+
+    fixtures.update("UPDATE game_stage_scores SET earned_at=earned_at-INTERVAL '14 days' WHERE client_attempt_id=?", improved.toString());
+    assertRankedScore(token, "weekly", 2900);
+    assertRankedScore(token, "all-time", 2950);
+  }
+
+  @Test void aVerifiedTreeStageCountsBeforeFinishingTheCourseAndSurvivesExit() throws Exception {
+    var token = register("ranked.tree.stages@example.test");
+    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/tree-traversal-challenges")
+        .header("Authorization", token).param("lessonId", "tree-bfs").param("client", "unity")
+        .param("includeNodes", "true")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    UUID id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var snapshot = json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    // Claiming a completed stage before traversing any nodes earns no points.
+    events.add(timedLifecycle(2, "stage_completed", 0));
+    var log = payload("tree-bfs", snapshot, events);
+    log.put("difficulty", "hard");
+    log.put("serverChallengeId", id);
+    upload(token, id, log).andExpect(status().isOk());
+    assertRankedScore(token, "all-time", 0);
+
+    for (int slot = 0; slot < 3; slot++) events.add(action(events.size() + 1, "visit", slot, 0, "accepted"));
+    events.add(timedLifecycle(events.size() + 1, "stage_completed", 0));
+    upload(token, id, log).andExpect(status().isOk());
+    upload(token, id, log).andExpect(status().isOk());
+    assertEarned(id, 1, 1000);
+    assertRankedScore(token, "all-time", 1000);
+
+    var abandoned = lifecycle(events.size() + 1, "abandoned");
+    abandoned.put("reason", "leave");
+    events.add(abandoned);
+    upload(token, id, log).andExpect(status().isOk());
+    assertRankedScore(token, "all-time", 1000);
+    assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM game_stage_scores WHERE client_attempt_id=?",
+        Integer.class, id.toString()));
+  }
+
+  private UUID completeLinearForRanking(String token, String difficulty, int mistakes) throws Exception {
+    var issued = json.readTree(mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
+        .param("lessonId", "linear").param("difficulty", difficulty)).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    UUID id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var snapshot = json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    for (int attempt = 0; attempt < mistakes; attempt++) events.add(action(events.size() + 1, "scan", 1, null, "accepted"));
+    var values = snapshot.path("values");
+    for (int slot = 0; slot < values.size(); slot++) {
+      events.add(action(events.size() + 1, "scan", slot, null, "accepted"));
+      if (values.get(slot).equals(snapshot.path("target"))) {
+        events.add(action(events.size() + 1, "claim", slot, null, "accepted"));
+        break;
+      }
+    }
+    var finish = timedLifecycle(events.size() + 1, "completed", 0);
+    finish.put("clientTimeScore", 5);
+    events.add(finish);
+    var log = payload("linear", snapshot, events);
+    log.put("difficulty", difficulty);
+    log.put("serverChallengeId", id);
+    upload(token, id, log).andExpect(status().isOk());
+    return id;
+  }
+
+  private Map<String, Object> timedLifecycle(int sequence, String kind, int activeMs) {
+    var event = lifecycle(sequence, kind);
+    event.put("details", Map.of("activePlayMs", activeMs));
+    return event;
+  }
+
+  private void assertEarned(UUID id, int stage, int expected) {
+    assertEquals(expected, fixtures.scalar("SELECT time_score FROM game_stage_scores WHERE client_attempt_id=? AND stage=?",
+        Integer.class, id.toString(), stage));
+    assertEquals(3, fixtures.scalar("SELECT stars FROM game_stage_scores WHERE client_attempt_id=? AND stage=?",
+        Integer.class, id.toString(), stage));
+  }
+
+  private void assertRankedScore(String token, String period, int expected) throws Exception {
+    mvc.perform(get("/api/game/leaderboard").param("period", period).header("Authorization", token))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(expected));
   }
 
   private String register(String email) throws Exception {

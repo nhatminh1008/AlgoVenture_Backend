@@ -1,3 +1,5 @@
+> Bản ghi trước khi pull ngày 20/11/2026, dựa trên c6af543 và quy tắc ranking cũ. Không dùng số liệu/công thức này làm nghiệm thu bản tích hợp mới. Xem ../../redis.md và evidence/publish-summary.json cho bản hiện hành.
+
 # Audit hiệu năng AlgoVenture trước Redis
 PostgreSQL là nguồn chính. Audit source tại commit trong Git report; số tần suất dưới đây là call-site, không phải traffic production.
 

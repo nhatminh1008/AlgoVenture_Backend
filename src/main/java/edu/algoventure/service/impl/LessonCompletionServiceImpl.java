@@ -46,6 +46,7 @@ import edu.algoventure.service.GraphChallengeService;
 import edu.algoventure.service.SortChallengeService;
 import edu.algoventure.service.InsertionAttemptScores;
 import edu.algoventure.service.OfficialLessonScores;
+import edu.algoventure.service.GameStageScores;
 import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.LinkedRouteChallengeService;
@@ -87,6 +88,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final SortChallengeService sortChallenges;
   private final InsertionAttemptScores insertionScores;
   private final OfficialLessonScores officialScores;
+  private final GameStageScores stageScores;
   private final AchievementService achievements;
   private final GameStateService gameState;
   private final LinkedRouteChallengeService linkedRoutes;
@@ -113,11 +115,15 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     boolean unlocksMap = !searchChallenges.supports(lessonId)
         || searchChallenges.verify(userId, request) == GameDifficulty.HARD;
-    boolean timedOut = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
-        .filter(attempt -> lessonId.equals(attempt.getLessonId()) && attempt.getStatus() == AttemptStatus.TIMED_OUT)
-        .isPresent();
-    if (timedOut) throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian.");
-    LessonAttemptScore score = "insertion".equals(lessonId) ? null : officialScores.calculate(userId, request, submittedAt).orElse(null);
+    var attempt = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
+        .filter(row -> lessonId.equals(row.getLessonId())).orElse(null);
+    if (attempt != null && attempt.getStatus() == AttemptStatus.TIMED_OUT)
+      throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian.");
+    boolean legacyResult = attempt == null || attempt.getClientTimeScore() == null;
+    LessonAttemptScore score = stageScores.terminal(userId, attemptId).orElse(null);
+    if (score == null && legacyResult && !"insertion".equals(lessonId)) {
+      score = officialScores.calculate(userId, request, submittedAt).orElse(null);
+    }
     unlocksMap &= !CollectionTrace.supports(lessonId)
         || collectionChallenges.verify(userId, request, submittedAt, score != null && score.stars() > 0) == GameDifficulty.HARD
         || !CollectionMixedTrace.supports(lessonId);
@@ -125,7 +131,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (SortTrace.supports(lessonId)) {
       var verified = sortChallenges.verify(userId, request, submittedAt);
       unlocksMap = GameDifficulty.HARD.value().equals(verified.challenge().getDifficulty());
-      if ("insertion".equals(lessonId)) {
+      if ("insertion".equals(lessonId) && score == null && legacyResult) {
         score = insertionScores.calculate(userId, request, verified).orElse(null);
       }
       if (!verified.receivedBeforeDeadline() && (score == null || score.stars() == 0))

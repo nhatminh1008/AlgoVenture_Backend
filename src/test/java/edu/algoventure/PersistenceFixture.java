@@ -18,6 +18,19 @@ class PersistenceFixture {
   @PersistenceContext
   private EntityManager entityManager;
 
+    void stageScore(String user, String lesson, int stage, int points, java.time.OffsetDateTime earnedAt) {
+        String attempt = java.util.UUID.randomUUID().toString();
+        update("""
+                INSERT INTO learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status)
+                VALUES (?, ?, ?, '{}', ?, 'completed')
+                """, user, attempt, lesson, earnedAt);
+        update("""
+                INSERT INTO game_stage_scores(user_id, client_attempt_id, lesson_id, stage, time_score, stars,
+                                              valid_moves, verified_errors, terminal, ranked, earned_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, 0, true, true, ?)
+                """, user, attempt, lesson, stage, points, edu.algoventure.domain.game.LessonTiming.starsForScore(points), earnedAt);
+    }
+
   void update(String sql, Object... parameters) {
     entityManager.flush();
     nativeQuery(sql, parameters).executeUpdate();

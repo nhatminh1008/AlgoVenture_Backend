@@ -148,7 +148,8 @@ public class AchievementService {
                     exists (select 1 from quiz_attempts q where q.user_id = learner.id
                         and q.result::jsonb->'total' > '0'::jsonb
                         and q.result::jsonb->'total' = q.result::jsonb->'correctCount'),
-                    exists (select 1 from lesson_attempt_scores s where s.user_id = learner.id and s.stars = 3),
+                    (exists (select 1 from game_stage_scores s where s.user_id = learner.id and s.stars = 3)
+                        or exists (select 1 from lesson_attempt_scores s where s.user_id = learner.id and s.stars = 3)),
                     exists (select 1 from learning_attempts a where a.user_id = learner.id and a.lesson_id = 'bubble'
                         and a.status = 'completed' and a.metadata::jsonb->>'activity' = 'supplementary')
                 from learner

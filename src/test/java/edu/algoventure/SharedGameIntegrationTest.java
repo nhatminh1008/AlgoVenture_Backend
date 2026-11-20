@@ -1,6 +1,7 @@
 package edu.algoventure;
 
 import edu.algoventure.domain.game.CollectionMixedTrace;
+import edu.algoventure.domain.game.SortOrder;
 import edu.algoventure.enums.ClassroomLevel;
 import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.enums.GameDifficulty;
@@ -338,7 +339,7 @@ class SharedGameIntegrationTest {
     assertEquals(2, jdbc.queryForObject(
         "SELECT count(*) FROM accepted_attempts WHERE user_id=? AND lesson_id='insertion'", Integer.class, uid));
     mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(300));
+        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(0));
   }
 
   @Test void insertionEvidenceAndScoreAreScopedToOneIssuedAttempt() throws Exception {
@@ -944,7 +945,7 @@ class SharedGameIntegrationTest {
           .andExpect(jsonPath("$.entries[?(@.id == '" + id + "')]").isEmpty())
           .andExpect(jsonPath("$.player").doesNotExist());
       mvc.perform(get("/api/game/leaderboard").header("Authorization", learnerToken).param("period", period))
-          .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(100))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(0))
           .andExpect(jsonPath("$.entries[?(@.id == '" + id + "')]").isEmpty());
     }
     mvc.perform(get("/api/learner/classes").header("Authorization", token)).andExpect(status().isForbidden());
@@ -991,7 +992,7 @@ class SharedGameIntegrationTest {
       submitLinked(token, replay).andExpect(status().isOk());
       assertEquals(finalProgress, getState(token).path("lessonProgress").get(0));
     }
-    mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(100));
+    mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(0));
     String uid=fixtures.scalar("SELECT id FROM app_users WHERE email='construction.shared@example.test'",String.class);
     String teacher=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
     var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("Linked stages","", ClassroomLevel.BASIC));
@@ -1042,7 +1043,7 @@ class SharedGameIntegrationTest {
         .content(body(incomplete))).andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
         .content(body(search))).andExpect(status().isOk()).andExpect(jsonPath("$.linkedLevels['linked-search'][0]").value(1));
-    mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(200));
+    mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(0));
   }
 
   @Test void legacyLinkedProgressAndLeaderboardUseOnlyTheThreeRequiredStages() throws Exception {
@@ -1087,7 +1088,7 @@ class SharedGameIntegrationTest {
         OffsetDateTime.class, uid, lesson).toInstant());
     assertEquals(invalid.toInstant(), linkedStageAt(uid, lesson, 4));
     mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
-        .andExpect(jsonPath("$.player.score").value(100));
+        .andExpect(jsonPath("$.player.score").value(0));
   }
 
   @Test
@@ -1140,7 +1141,7 @@ class SharedGameIntegrationTest {
       assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=? AND lesson_id=? AND stage=3",
           Integer.class, uid, lesson));
       mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
-          .andExpect(jsonPath("$.player.score").value(100));
+          .andExpect(jsonPath("$.player.score").value(0));
     } finally {
       transaction.executeWithoutResult(status -> {
         jdbc.update("DELETE FROM player_achievements WHERE user_id=?", uid);
@@ -1251,7 +1252,7 @@ class SharedGameIntegrationTest {
         .atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
     assertEquals(activityDate.toString(), profile.path("practiceDays").get(0).asText());
     assertTrue(getState(other).path("completed").isEmpty());
-    mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(100));
+    mvc.perform(get("/api/game/leaderboard").header("Authorization",token).param("period","all-time")).andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(0));
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(Map.of("clientAttemptId",completion.get("clientAttemptId"),"lessonId","bubble","stage",1)))).andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(Map.of("clientAttemptId",UUID.randomUUID(),"lessonId","nonexistent","stage",1)))).andExpect(status().isNotFound());
   }
@@ -1279,7 +1280,7 @@ class SharedGameIntegrationTest {
     submitSearch(owner, binaryCompletion).andExpect(status().isOk()).andExpect(jsonPath("$.completed.binary").value(true));
     submitSearch(owner, binaryCompletion).andExpect(status().isOk());
     mvc.perform(get("/api/game/leaderboard").header("Authorization", owner).param("period", "all-time"))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(200));
+        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(0));
   }
 
   @Test void publishingAndUnpublishingAffectsNewAttemptsAndKeepsAcceptedProgress() throws Exception {
@@ -1345,7 +1346,7 @@ class SharedGameIntegrationTest {
     assertFalse(getState(peer).path("completed").path("binary").asBoolean());
   }
 
-  @Test void weeklyScoreUsesVietnamMondayAndTheTimeTheThirdRequiredStageWasRecorded() throws Exception {
+  @Test void weeklyScoreUsesVietnamMondayAndEachStageEarnedAt() throws Exception {
     var registration = register("weekly-boundary.shared@example.test");
     String uid = registration.path("userId").asText();
     String token = bearer(registration);
@@ -1359,13 +1360,16 @@ class SharedGameIntegrationTest {
     insertCompletionAt(uid, "linked-list", 2, beforeMonday);
     insertCompletionAt(uid, "linked-traversal", 1, monday);
 
-    expectScore(token, "weekly", 100);
-    expectScore(token, "all-time", 200);
+    expectScore(token, "weekly", 0);
+    expectScore(token, "all-time", 0);
     assertFalse(getState(token).path("completed").path("linked-list").asBoolean());
 
+    fixtures.stageScore(uid, "linear", 1, 900, beforeMonday);
+    fixtures.stageScore(uid, "binary", 2, 750, monday);
+    fixtures.stageScore(uid, "linked-list", 1, 850, monday);
+    expectScore(token, "weekly", 1600);
+    expectScore(token, "all-time", 2500);
     insertCompletionAt(uid, "linked-list", 3, monday);
-    expectScore(token, "weekly", 200);
-    expectScore(token, "all-time", 300);
     var state = getState(token);
     assertTrue(state.path("completed").path("linked-list").asBoolean());
     assertFalse(state.path("completed").path("linked-traversal").asBoolean());
@@ -1445,7 +1449,7 @@ class SharedGameIntegrationTest {
     submitSearch(token, claim).andExpect(status().isOk()).andExpect(jsonPath("$.completed.dijkstra").value(true));
     submitSearch(token, claim).andExpect(status().isOk());
     mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(400));
+        .andExpect(status().isOk()).andExpect(jsonPath("$.player.score").value(0));
   }
 
   private String graphChallenge(String token, String lesson, String client, int level) throws Exception {
@@ -1619,6 +1623,117 @@ class SharedGameIntegrationTest {
           .andExpect(status().isOk()).andExpect(jsonPath("$.predictionTarget").value("next_action"))
           .andExpect(jsonPath("$.observationCount").value(totalDecisions))
           .andExpect(jsonPath("$.knowledgeComponents[0].correctCount").value(totalDecisions - 3));
+    }
+  }
+
+  @Test void positioningRoundsReplayAReusableTrayAndAcceptMoreThan128Moves() throws Exception {
+    String token = bearer(register("collection-placement@example.test"));
+    for (String lesson : List.of("stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek")) {
+      var set = issueMapChallenge(token, "collection", lesson, "easy");
+      submitSearch(token, collectionCompletion(set, lesson)).andExpect(status().isOk());
+    }
+    for (String lesson : List.of("stack-mixed", "queue-mixed")) {
+      boolean queue = lesson.startsWith("queue-");
+      String add = queue ? "enqueue" : "push";
+      String remove = queue ? "dequeue" : "pop";
+      for (var difficulty : List.of(GameDifficulty.EASY, GameDifficulty.MEDIUM)) {
+        var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+            .param("lessonId", lesson).param("difficulty", difficulty.value()).param("positioning", "true"))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String id = issued.path("clientAttemptId").asText();
+        var goal = json.treeToValue(issued.get("goal"), CollectionMixedTrace.Goal.class);
+        assertTrue(CollectionMixedTrace.validGoal(queue, difficulty, goal));
+        var proof = Map.<String, Object>of("clientAttemptId", id, "lessonId", lesson, "stage", 1);
+        submitSearch(token, proof).andExpect(status().isBadRequest());
+
+        int initial = CollectionMixedTrace.initialGoalCards(difficulty);
+        int end = queue ? 0 : initial - 1;
+        var snapshot = Map.of("input", issued.path("input"), "difficulty", difficulty.value(), "goal", goal);
+        var events = json.createArrayNode();
+        String now = Instant.now().toString();
+        insertionEvent(events, now, "started").set("inputSnapshot", json.valueToTree(snapshot));
+        insertionEvent(events, now, "action").put("action", "check").put("index", goal.cardIndex()).put("clientOutcome", "rejected");
+        for (int i = 0; i < 130; i++)
+          insertionEvent(events, now, "action").put("action", "peek").put("index", end);
+        for (int i = 0; i < initial; i++)
+          insertionEvent(events, now, "action").put("action", remove).put("index", queue ? i : initial - 1 - i);
+        int required = goal.cardIndex() == initial ? initial + 1 : initial;
+        var order = new ArrayList<Integer>();
+        for (int i = 0; i < required; i++) if (i != goal.cardIndex()) order.add(i);
+        order.add(queue ? goal.position() : required - 1 - goal.position(), goal.cardIndex());
+        for (int card : order)
+          insertionEvent(events, now, "action").put("action", add).put("index", card);
+        insertionEvent(events, now, "action").put("action", "check").put("index", goal.cardIndex());
+        insertionEvent(events, now, "completed").put("clientTimeScore", 950)
+            .putObject("details").put("activePlayMs", 10);
+        ObjectNode log = json.valueToTree(Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", lesson,
+            "difficulty", difficulty.value(), "mode", "play", "source", "map", "stage", 1,
+            "startedAt", now, "serverChallengeId", id, "inputSnapshot", snapshot));
+        log.set("events", events);
+        mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
+            .header("Authorization", token).contentType("application/json").content(body(log)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").value(950));
+        submitSearch(token, proof).andExpect(status().isOk())
+            .andExpect(jsonPath("$.attemptScore.timeScore").value(950))
+            .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(1));
+        assertFalse(getState(token).path("completed").path(lesson).asBoolean());
+      }
+      mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+          .param("lessonId", lesson).param("difficulty", "hard").param("positioning", "true"))
+          .andExpect(status().isCreated()).andExpect(jsonPath("$.goal").doesNotExist());
+    }
+  }
+
+  @Test void mixedCollectionOrderingIsIssuedReplayedAndSavedFromOperations() throws Exception {
+    String token = bearer(register("collection-ordering@example.test"));
+    for (String lesson : List.of("stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek")) {
+      var set = issueMapChallenge(token, "collection", lesson, "easy");
+      submitSearch(token, collectionCompletion(set, lesson)).andExpect(status().isOk());
+    }
+    for (String lesson : List.of("stack-mixed", "queue-mixed")) {
+      boolean queue = lesson.startsWith("queue-");
+      for (var difficulty : GameDifficulty.values()) {
+        var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+            .param("lessonId", lesson).param("difficulty", difficulty.value()).param("ordering", "true"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.goal").doesNotExist())
+            .andReturn().getResponse().getContentAsString());
+        String id = issued.path("clientAttemptId").asText();
+        String order = issued.path("sortOrder").asText();
+        assertTrue(List.of("ascending", "descending").contains(order));
+        var values = SortOrder.values(issued);
+        assertTrue(CollectionMixedTrace.validInput(values, difficulty));
+        assertFalse(CollectionMixedTrace.inOrder(queue, values, order));
+        int size = values.size();
+        var proof = Map.<String, Object>of("clientAttemptId", id, "lessonId", lesson, "stage", 1);
+        submitSearch(token, proof).andExpect(status().isBadRequest());
+
+        var snapshot = Map.of("input", values, "difficulty", difficulty.value(), "sortOrder", order);
+        var events = json.createArrayNode();
+        String now = Instant.now().toString();
+        insertionEvent(events, now, "started").set("inputSnapshot", json.valueToTree(snapshot));
+        String add = queue ? "enqueue" : "push", remove = queue ? "dequeue" : "pop";
+        insertionEvent(events, now, "action").put("action", add).put("index", 0).put("clientOutcome", "rejected");
+        for (int i = 0; i < size; i++)
+          insertionEvent(events, now, "action").put("action", remove).put("index", queue ? i : size - 1 - i);
+        boolean increasing = queue != "descending".equals(order);
+        var sorted = java.util.stream.IntStream.range(0, size).boxed()
+            .sorted(java.util.Comparator.comparingInt(card -> increasing ? values.get(card) : -values.get(card))).toList();
+        for (int card : sorted)
+          insertionEvent(events, now, "action").put("action", add).put("index", card);
+        insertionEvent(events, now, "completed").put("clientTimeScore", 950)
+            .putObject("details").put("activePlayMs", 10);
+        ObjectNode log = json.valueToTree(Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", lesson,
+            "difficulty", difficulty.value(), "mode", "play", "source", "map", "stage", 1,
+            "startedAt", now, "serverChallengeId", id, "inputSnapshot", snapshot));
+        log.set("events", events);
+        mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
+            .header("Authorization", token).contentType("application/json").content(body(log)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.clientTimeScore").value(950));
+        submitSearch(token, proof).andExpect(status().isOk())
+            .andExpect(jsonPath("$.attemptScore.timeScore").value(950))
+            .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(1))
+            .andExpect(jsonPath("$.attemptScore.validMoves").value(2 * size));
+      }
     }
   }
 

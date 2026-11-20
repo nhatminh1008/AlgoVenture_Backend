@@ -1,5 +1,6 @@
 package edu.algoventure.domain.game;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.algoventure.dto.request.GameplayActionRequest;
 
 import java.security.SecureRandom;
@@ -28,7 +29,11 @@ public final class GraphTrace {
         }
     }
 
-    public record Board(List<Edge> edges, int budget) {
+    public record Board(List<Edge> edges, int budget,
+                        @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean manualDiscovery) {
+        public Board(List<Edge> edges, int budget) {
+            this(edges, budget, false);
+        }
     }
 
     private GraphTrace() {
@@ -36,6 +41,10 @@ public final class GraphTrace {
 
     public static boolean supports(String lessonId) {
         return LESSONS.contains(lessonId);
+    }
+
+    public static boolean supportsManualDiscovery(String lessonId) {
+        return "bfs".equals(lessonId) || "dfs".equals(lessonId);
     }
 
     public static Board board(String lessonId, int level) {
@@ -61,33 +70,45 @@ public final class GraphTrace {
     }
 
     public static Board generate(String lesson, int level) {
+        return generate(lesson, level, false);
+    }
+
+    public static Board generate(String lesson, int level, boolean manualDiscovery) {
         Board shape = board(lesson, level);
         boolean roads = "graph-basics".equals(lesson);
         boolean weighted = "dijkstra".equals(lesson);
-        boolean avoidDirectGoal = weighted && level < 2;
         var labels = new ArrayList<>(vertexIds(shape));
         labels.remove(Integer.valueOf(0));
         Collections.shuffle(labels, RANDOM);
-        if (avoidDirectGoal) {
+        // A leaf attached only to A guarantees a branch change on every manual DFS board.
+        int leaf = manualDiscovery && "dfs".equals(lesson) ? labels.removeLast() : -1;
+        if (weighted) {
             labels.remove(Integer.valueOf(6));
             labels.add(6);
         }
         labels.addFirst(0);
         var selected = new ArrayList<Edge>();
         var used = new HashSet<Integer>();
+        int[] treeDistances = new int[7];
         for (int i = 1; i < labels.size(); i++) {
             int vertex = labels.get(i);
-            int parent = labels.get(RANDOM.nextInt(avoidDirectGoal && vertex == 6 ? 1 : 0, i));
+            int parent = labels.get(RANDOM.nextInt(weighted && vertex == 6 ? 1 : 0, i));
             int weight = roads ? RANDOM.nextInt(1, 3) : weighted ? RANDOM.nextInt(1, 10) : 1;
+            treeDistances[vertex] = treeDistances[parent] + weight;
             var edge = new Edge(Math.min(vertex, parent), Math.max(vertex, parent), weight);
             selected.add(edge);
             used.add(edge.code());
         }
+        if (leaf >= 0) selected.add(new Edge(0, leaf, 1));
         var extras = new ArrayList<Edge>();
         for (int from : labels) {
             for (int to : labels) {
-                if (from >= to || avoidDirectGoal && from == 0 && to == 6) continue;
+                if (from >= to) continue;
+                boolean directGoal = weighted && from == 0 && to == 6;
+                if (directGoal && level < 2) continue;
                 int weight = roads ? RANDOM.nextInt(3, 13) : weighted ? RANDOM.nextInt(1, 10) : 1;
+                // The tree already gives a cheaper route to G through another vertex.
+                if (directGoal) weight = treeDistances[6] + RANDOM.nextInt(1, 4);
                 var edge = new Edge(from, to, weight);
                 if (!used.contains(edge.code())) extras.add(edge);
             }
@@ -95,11 +116,12 @@ public final class GraphTrace {
         Collections.shuffle(extras, RANDOM);
         selected.addAll(extras.subList(0, shape.edges().size() - selected.size()));
         selected.sort(Comparator.comparingInt(Edge::from).thenComparingInt(Edge::to));
-        return new Board(List.copyOf(selected), shape.budget());
+        return new Board(List.copyOf(selected), shape.budget(), manualDiscovery);
     }
 
     public static boolean validBoard(String lesson, Board board) {
-        if (board.edges() == null || board.edges().isEmpty() || board.edges().size() > 21) return false;
+        if (board.edges() == null || board.edges().isEmpty() || board.edges().size() > 21
+                || board.manualDiscovery() && !supportsManualDiscovery(lesson)) return false;
         var used = new HashSet<Integer>();
         boolean roads = "graph-basics".equals(lesson);
         boolean weighted = roads || "dijkstra".equals(lesson);
@@ -124,8 +146,11 @@ public final class GraphTrace {
     public static boolean verifies(String lessonId, Board board, List<GameplayActionRequest> actions) {
         if (actions == null || actions.isEmpty()) return false;
         return switch (lessonId) {
-            case "graph-basics" -> roads(board, actions);
-            case "bfs", "dfs" -> traversal(board, actions, "dfs".equals(lessonId));
+            case "graph-basics" -> roads(board, actions, true);
+            case "bfs" -> board.manualDiscovery() ? breadthFirstDiscovery(board, actions, true)
+                    : traversal(board, actions, false, true);
+            case "dfs" -> board.manualDiscovery() ? depthFirstDiscovery(board, actions, true)
+                    : traversal(board, actions, true, true);
             case "dijkstra" -> shortestPath(board, actions);
             default -> false;
         };
@@ -138,7 +163,10 @@ public final class GraphTrace {
         try {
             return switch (lessonId) {
                 case "graph-basics" -> roads(board, actions, false);
-                case "bfs", "dfs" -> traversal(board, actions, "dfs".equals(lessonId), false);
+                case "bfs" -> board.manualDiscovery() ? breadthFirstDiscovery(board, actions, false)
+                        : traversal(board, actions, false, false);
+                case "dfs" -> board.manualDiscovery() ? depthFirstDiscovery(board, actions, false)
+                        : traversal(board, actions, true, false);
                 case "dijkstra" -> shortestPath(board, actions, false);
                 default -> false;
             };
@@ -160,10 +188,6 @@ public final class GraphTrace {
         return seen;
     }
 
-    private static boolean roads(Board board, List<GameplayActionRequest> actions) {
-        return roads(board, actions, true);
-    }
-
     private static boolean roads(Board board, List<GameplayActionRequest> actions, boolean requireComplete) {
         var selected = new ArrayList<Edge>();
         int cost = 0;
@@ -172,9 +196,12 @@ public final class GraphTrace {
             var edge = board.edges().stream().filter(option -> option.code() == action.index()).findFirst().orElse(null);
             if (edge == null || selected.contains(edge)) return false;
             cost += edge.weight();
-            if (cost > board.budget()) return false;
             selected.add(edge);
         }
+        // Drafts may go over budget until the learner removes the extra roads.
+        if (!requireComplete) return true;
+        if (cost > board.budget()) return false;
+
         var reached = new HashSet<Integer>();
         var pending = new ArrayDeque<Integer>();
         reached.add(0);
@@ -186,11 +213,67 @@ public final class GraphTrace {
                 if (next >= 0 && reached.add(next)) pending.add(next);
             }
         }
-        return !requireComplete || reached.size() == vertices(board);
+        return reached.size() == vertices(board);
     }
 
-    private static boolean traversal(Board board, List<GameplayActionRequest> actions, boolean depthFirst) {
-        return traversal(board, actions, depthFirst, true);
+    private static boolean breadthFirstDiscovery(Board board, List<GameplayActionRequest> actions, boolean requireComplete) {
+        var waiting = new ArrayDeque<Integer>();
+        var discovered = new HashSet<Integer>();
+        var neighborsToEnqueue = new HashSet<Integer>();
+        waiting.add(0);
+        discovered.add(0);
+        int visited = 0;
+        int totalVertices = vertices(board);
+        for (var action : actions) {
+            if (action == null || action.index() == null || action.target() != null || visited == totalVertices) return false;
+            int vertex = action.index();
+            if ("enqueue".equals(action.action())) {
+                if (!neighborsToEnqueue.remove(vertex)) return false;
+                waiting.addLast(vertex);
+                discovered.add(vertex);
+            } else if ("visit".equals(action.action())) {
+                if (!neighborsToEnqueue.isEmpty() || waiting.isEmpty() || waiting.removeFirst() != vertex) return false;
+                visited++;
+                for (var edge : board.edges()) {
+                    int neighbor = edge.other(vertex);
+                    if (neighbor >= 0 && !discovered.contains(neighbor)) neighborsToEnqueue.add(neighbor);
+                }
+            } else return false;
+        }
+        return !requireComplete || visited == totalVertices;
+    }
+
+    private static boolean depthFirstDiscovery(Board board, List<GameplayActionRequest> actions, boolean requireComplete) {
+        var path = new ArrayDeque<Integer>();
+        var visited = new HashSet<Integer>();
+        int totalVertices = vertices(board);
+        for (var action : actions) {
+            if (action == null || action.index() == null || action.index() < 0 || action.target() != null || visited.size() == totalVertices)
+                return false;
+            int vertex = action.index();
+            if ("visit".equals(action.action())) {
+                if (path.isEmpty() ? vertex != 0 : !adjacent(board, path.getLast(), vertex)) return false;
+                if (!visited.add(vertex)) return false;
+                path.addLast(vertex);
+            } else if ("backtrack".equals(action.action())) {
+                if (path.size() <= 1 || path.getLast() != vertex || hasUnvisitedNeighbor(board, vertex, visited))
+                    return false;
+                path.removeLast();
+            } else return false;
+        }
+        return !requireComplete || visited.size() == totalVertices;
+    }
+
+    private static boolean adjacent(Board board, int from, int to) {
+        return from != to && board.edges().stream().anyMatch(edge -> edge.other(from) == to);
+    }
+
+    private static boolean hasUnvisitedNeighbor(Board board, int vertex, Set<Integer> visited) {
+        for (var edge : board.edges()) {
+            int next = edge.other(vertex);
+            if (next >= 0 && !visited.contains(next)) return true;
+        }
+        return false;
     }
 
     private static boolean traversal(Board board, List<GameplayActionRequest> actions, boolean depthFirst, boolean requireComplete) {

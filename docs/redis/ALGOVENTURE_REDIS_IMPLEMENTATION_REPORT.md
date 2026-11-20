@@ -1,3 +1,5 @@
+> Bản ghi trước khi pull ngày 20/11/2026, dựa trên c6af543 và quy tắc ranking cũ. Không dùng số liệu/công thức này làm nghiệm thu bản tích hợp mới. Xem ../../redis.md và evidence/publish-summary.json cho bản hiện hành.
+
 # Báo cáo triển khai Redis AlgoVenture
 Ngày 19–20/11/2026, Asia/Saigon. Đã triển khai và kiểm thử trong worktree/DB riêng; chưa commit hoặc push, chưa migrate DB gốc, chưa bật Redis trong .env thật.
 

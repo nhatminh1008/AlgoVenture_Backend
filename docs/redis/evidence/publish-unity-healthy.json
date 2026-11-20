@@ -1,0 +1,12 @@
+{
+  "lesson": "bubble",
+  "rankingPoints": 1000,
+  "Score": 1000,
+  "TimeScore": 1000,
+  "Stars": 3,
+  "progressRestored": true,
+  "scoreFieldMatchesBackend": true,
+  "numericGameplayScoreAvailable": true,
+  "starsRestored": true,
+  "freshClient": true
+}

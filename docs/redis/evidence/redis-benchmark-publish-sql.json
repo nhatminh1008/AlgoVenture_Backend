@@ -1,0 +1,22 @@
+{
+  "phase" : "publish-sql",
+  "players" : 1000,
+  "rankingModel" : "verified-stage-bests-v1",
+  "requests" : 160,
+  "threads" : 16,
+  "averageMs" : 230.1260175,
+  "p50Ms" : 217.7152,
+  "p95Ms" : 364.6166,
+  "p99Ms" : 469.5919,
+  "requestsPerSecond" : 67.81406079623795,
+  "hibernatePreparedStatements" : 640,
+  "instrumentedJdbcQueries" : 160.0,
+  "totalMeasuredDbStatements" : 800.0,
+  "leaderboardCacheHits" : 0.0,
+  "leaderboardCacheMisses" : 160.0,
+  "leaderboardCacheHitRate" : 0.0,
+  "heapUsedBytes" : 146645864,
+  "completionRows" : 4697,
+  "explain" : [ "HashAggregate  (cost=166.94..176.94 rows=1000 width=31) (actual time=3.184..3.995 rows=4697.00 loops=1)", "  Group Key: user_id, lesson_id, stage", "  Batches: 1  Memory Usage: 665kB", "  Buffers: shared hit=73", "  ->  Seq Scan on game_stage_scores  (cost=0.00..119.97 rows=4697 width=31) (actual time=0.024..0.980 rows=4697.00 loops=1)", "        Filter: ranked", "        Buffers: shared hit=73", "Planning Time: 0.181 ms", "Execution Time: 4.301 ms" ],
+  "sourceExplain" : [ "Hash Left Join  (cost=248.17..294.93 rows=998 width=80) (actual time=11.957..12.890 rows=1000.00 loops=1)", "  Hash Cond: ((u.id)::text = (s.user_id)::text)", "  Buffers: shared hit=99", "  CTE stage_bests", "    ->  HashAggregate  (cost=202.17..212.17 rows=1000 width=35) (actual time=3.977..5.897 rows=4697.00 loops=1)", "          Group Key: game_stage_scores.user_id, game_stage_scores.lesson_id, game_stage_scores.stage", "          Batches: 1  Memory Usage: 665kB", "          Buffers: shared hit=73", "          ->  Seq Scan on game_stage_scores  (cost=0.00..119.97 rows=4697 width=39) (actual time=0.012..1.096 rows=4697.00 loops=1)", "                Filter: ranked", "                Buffers: shared hit=73", "  CTE scores", "    ->  HashAggregate  (cost=27.50..29.50 rows=200 width=106) (actual time=10.761..11.050 rows=1000.00 loops=1)", "          Group Key: stage_bests.user_id", "          Batches: 1  Memory Usage: 201kB", "          Buffers: shared hit=73", "          ->  CTE Scan on stage_bests  (cost=0.00..20.00 rows=1000 width=98) (actual time=3.980..8.377 rows=4697.00 loops=1)", "                Storage: Memory  Maximum Storage: 358kB", "                Buffers: shared hit=73", "  ->  Seq Scan on app_users u  (cost=0.00..41.03 rows=998 width=64) (actual time=0.025..0.467 rows=1000.00 loops=1)", "        Filter: ((game_id IS NOT NULL) AND (role = 2) AND (status = 0))", "        Rows Removed by Filter: 2", "        Buffers: shared hit=26", "  ->  Hash  (cost=4.00..4.00 rows=200 width=106) (actual time=11.925..11.926 rows=1000.00 loops=1)", "        Buckets: 1024  Batches: 1  Memory Usage: 73kB", "        Buffers: shared hit=73", "        ->  CTE Scan on scores s  (cost=0.00..4.00 rows=200 width=106) (actual time=10.764..11.558 rows=1000.00 loops=1)", "              Storage: Memory  Maximum Storage: 79kB", "              Buffers: shared hit=73", "Planning Time: 0.367 ms", "Execution Time: 13.239 ms" ]
+}

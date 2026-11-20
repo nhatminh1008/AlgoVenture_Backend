@@ -1,0 +1,11 @@
+{
+  "tests": 474,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 3,
+  "skippedCases": [
+    "edu.algoventure.AdaptiveSimpleKtLiveIntegrationTest.serverGradedHistoryReachesRealSimpleKtAndRecommendationIsClosestToPointSeven",
+    "edu.algoventure.AdaptiveSimpleKtLiveIntegrationTest.gradedChallengeOffersPersonalBubbleReplayWithoutTouchingTheOfficialResult",
+    "edu.algoventure.RedisLeaderboardBenchmarkTest.benchmarkRealLeaderboardApiOnSyntheticData"
+  ]
+}

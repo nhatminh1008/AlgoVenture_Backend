@@ -34,7 +34,7 @@ public class GraphChallengeService {
 
     @Transactional
     public IssuedGraphChallenge issue(Authentication auth, String lessonId, String assignmentId, String client, int level,
-                                      boolean randomInput) {
+                                      boolean randomInput, boolean manualDiscovery) {
         if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -57,7 +57,8 @@ public class GraphChallengeService {
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
                 ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
-        var board = generated ? GraphTrace.generate(lessonId, level) : GraphTrace.board(lessonId, level);
+        boolean manual = manualDiscovery && generated && GraphTrace.supportsManualDiscovery(lessonId) && level > 0;
+        var board = generated ? GraphTrace.generate(lessonId, level, manual) : GraphTrace.board(lessonId, level);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit));
         return new IssuedGraphChallenge(id, limit, generated ? board : null);
     }

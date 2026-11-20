@@ -71,6 +71,23 @@ SELECT md5(u.id||a.id)::uuid::text,u.id,a.id,1,now(),true,false
  WHERE u.id LIKE 'redis-bench-%' AND a.id IN ('linear','binary','bubble','selection','insertion','merge','quick')
    AND abs(hashtext(u.id||a.id)::bigint)%3<>0
 """);
+        jdbc.update(
+                """
+INSERT INTO learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,status)
+SELECT user_id,id,lesson_id,'{}',completed_at,'completed' FROM completion_records
+WHERE user_id LIKE 'redis-bench-%'
+""");
+        jdbc.update(
+                """
+INSERT INTO game_stage_scores(user_id,client_attempt_id,lesson_id,stage,time_score,stars,
+valid_moves,verified_errors,terminal,ranked,earned_at)
+SELECT user_id,id,lesson_id,stage,points,CASE WHEN points>=800 THEN 3 WHEN points>=500 THEN 2 ELSE 1 END,
+1,0,true,true,completed_at
+FROM (SELECT *,100+(abs(hashtext(id)::bigint)%901)::int AS points FROM completion_records
+WHERE user_id LIKE 'redis-bench-%') fixture
+""");
+        jdbc.execute("ANALYZE learning_attempts");
+        jdbc.execute("ANALYZE game_stage_scores");
         // Bulk fixture creation bypasses autovacuum timing: use representative statistics in both
         // arms.
         jdbc.execute("ANALYZE app_users");
@@ -126,6 +143,7 @@ SELECT md5(u.id||a.id)::uuid::text,u.id,a.id,1,now(),true,false
                     "phase",
                     System.getenv().getOrDefault("ALGOVENTURE_BENCHMARK_PHASE", "baseline"));
             result.put("players", 1000);
+            result.put("rankingModel", "verified-stage-bests-v1");
             result.put("requests", times.size());
             result.put("threads", 16);
             result.put(
@@ -160,8 +178,8 @@ SELECT md5(u.id||a.id)::uuid::text,u.id,a.id,1,now(),true,false
                     jdbc.queryForList(
                             """
 EXPLAIN (ANALYZE,BUFFERS,FORMAT TEXT)
-SELECT user_id,lesson_id, min(completed_at) FROM completion_records
-WHERE assignment_id is null AND award_recorded GROUP BY user_id,lesson_id
+SELECT user_id,lesson_id,stage,max(time_score) FROM game_stage_scores
+WHERE ranked GROUP BY user_id,lesson_id,stage
 """,
                             String.class));
             var queryField = LeaderboardSource.class.getDeclaredField("QUERY");
@@ -179,6 +197,7 @@ WHERE assignment_id is null AND award_recorded GROUP BY user_id,lesson_id
             System.out.println("REDIS_BENCHMARK " + json.writeValueAsString(result));
         } finally {
             jdbc.update("delete from completion_records where user_id like 'redis-bench-%'");
+            jdbc.update("delete from learning_attempts where user_id like 'redis-bench-%'");
             jdbc.update("delete from app_users where id like 'redis-bench-%'");
             jdbc.update("delete from leaderboard_outbox where user_id like 'redis-bench-%'");
             if (context.containsBean("leaderboardProjection"))

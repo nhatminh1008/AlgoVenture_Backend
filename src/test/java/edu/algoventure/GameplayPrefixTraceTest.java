@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.domain.game.*;
 import edu.algoventure.dto.request.GameplayActionRequest;
+import edu.algoventure.enums.GameDifficulty;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -13,6 +15,68 @@ import org.junit.jupiter.api.Test;
 class GameplayPrefixTraceTest {
   private static GameplayActionRequest a(String kind, int index) { return new GameplayActionRequest(kind, index); }
   private static GameplayActionRequest a(String kind, int index, int target) { return new GameplayActionRequest(kind, index, target); }
+
+  @Test void everyAvailablePositioningGoalCanBeReachedAndChecked() {
+    for (boolean queue : new boolean[] {false, true}) {
+      String add = queue ? "enqueue" : "push";
+      String remove = queue ? "dequeue" : "pop";
+      for (var difficulty : List.of(GameDifficulty.EASY, GameDifficulty.MEDIUM)) {
+        int size = CollectionMixedTrace.inputSize(difficulty);
+        int initial = size - 1;
+        var outsidePositions = new ArrayList<Integer>();
+        for (int card = 0; card < size; card++) {
+          for (int position = 0; position < size; position++) {
+            var goal = new CollectionMixedTrace.Goal(card, position);
+            if (!CollectionMixedTrace.validGoal(queue, difficulty, goal)) continue;
+            if (card == initial) outsidePositions.add(position);
+            var state = new CollectionMixedTrace.Placement(queue, difficulty, goal);
+            assertFalse(state.apply(a("check", card)));
+            assertFalse(state.apply(a(add, 0)));
+            for (int i = 0; i < initial; i++)
+              assertTrue(state.apply(a(remove, queue ? i : initial - 1 - i)));
+            assertFalse(state.apply(a(remove, 0)));
+            int count = card == initial ? size : initial;
+            var order = new ArrayList<Integer>();
+            for (int i = 0; i < count; i++) if (i != card) order.add(i);
+            order.add(queue ? position : count - 1 - position, card);
+            for (int id : order) assertTrue(state.apply(a(add, id)));
+            assertTrue(state.apply(a("check", card)));
+            assertTrue(state.finished());
+            assertFalse(state.apply(a("peek", card)));
+          }
+        }
+        assertEquals(difficulty == GameDifficulty.EASY ? List.of(0, size - 1)
+            : java.util.stream.IntStream.range(0, size).boxed().toList(), outsidePositions);
+      }
+    }
+  }
+
+  @Test void orderingRoundsFinishAutomaticallyOnlyWhenTheFullDeckIsSorted() {
+    for (boolean queue : new boolean[] {false, true}) {
+      String add = queue ? "enqueue" : "push", remove = queue ? "dequeue" : "pop";
+      for (String order : List.of("ascending", "descending")) {
+        boolean increasing = queue != "descending".equals(order);
+        for (var values : List.of(List.of(12, 1, 17, 10), List.of(8, 4, 13, 6, 2, 15), List.of(12, 1, 17, 10, 9, 7, 5, 14))) {
+          var state = new CollectionMixedTrace.Placement(queue, values, order);
+          int size = values.size();
+          int end = queue ? 0 : size - 1;
+          assertFalse(state.apply(a("check", end)));
+          assertFalse(state.apply(a(add, end)));
+          assertFalse(state.apply(a(remove, queue ? 1 : 0)));
+          for (int i = 0; i < size; i++) assertTrue(state.apply(a(remove, queue ? i : size - 1 - i)));
+          var sorted = java.util.stream.IntStream.range(0, size).boxed()
+              .sorted(java.util.Comparator.comparingInt(id -> increasing ? values.get(id) : -values.get(id))).toList();
+          for (int id : sorted) {
+            assertFalse(state.finished());
+            assertTrue(state.apply(a(add, id)));
+          }
+          assertEquals(sorted, state.cards());
+          assertTrue(state.finished());
+          assertFalse(state.apply(a("peek", sorted.get(end))));
+        }
+      }
+    }
+  }
 
   @Test void matrixGraphRequiresRealBacktracksAndFinishesAtTheGoal() {
     var input = new ObjectMapper().valueToTree(Map.of("rows", 3, "columns", 3, "phase", "traverse",
@@ -101,6 +165,97 @@ class GameplayPrefixTraceTest {
     });
     assertFalse(GraphTrace.validatePrefix("dijkstra", GraphTrace.board("dijkstra", 0), List.of(a("settle", 0), a("settle", 1))));
     assertFalse(GraphTrace.validatePrefix("bfs", GraphTrace.board("bfs", 0), List.of(a("visit", 0), a("visit", 2))));
+  }
+
+  @Test void manualBfsAcceptsEitherNeighborOrderAndEnforcesDiscoveryAndFifo() {
+    var preset = GraphTrace.board("bfs", 0);
+    var board = new GraphTrace.Board(preset.edges(), 0, true);
+    var leftFirst = List.of(a("visit", 0), a("enqueue", 1), a("enqueue", 2), a("visit", 1),
+        a("enqueue", 3), a("visit", 2), a("visit", 3));
+    var rightFirst = List.of(a("visit", 0), a("enqueue", 2), a("enqueue", 1), a("visit", 2),
+        a("visit", 1), a("enqueue", 3), a("visit", 3));
+    for (var moves : List.of(leftFirst, rightFirst)) {
+      assertTrue(GraphTrace.verifies("bfs", board, moves));
+      for (int step = 0; step < moves.size(); step++)
+        assertTrue(GraphTrace.validatePrefix("bfs", board, moves.subList(0, step)));
+    }
+    assertFalse(GraphTrace.validatePrefix("bfs", board, List.of(a("enqueue", 1))));
+    assertFalse(GraphTrace.validatePrefix("bfs", board, List.of(a("visit", 0), a("enqueue", 3))));
+    assertFalse(GraphTrace.validatePrefix("bfs", board, List.of(a("visit", 0), a("enqueue", 1), a("enqueue", 1))));
+    assertFalse(GraphTrace.validatePrefix("bfs", board, List.of(a("visit", 0), a("enqueue", 1), a("visit", 1))));
+    assertFalse(GraphTrace.validatePrefix("bfs", board,
+        List.of(a("visit", 0), a("enqueue", 1), a("enqueue", 2), a("visit", 2))));
+    assertFalse(GraphTrace.verifies("bfs", board, leftFirst.subList(0, leftFirst.size() - 1)));
+    assertFalse(GraphTrace.verifies("bfs", preset, leftFirst));
+  }
+
+  @Test void manualDfsAcceptsEitherBranchAndVerifiesEveryBacktrack() {
+    var preset = GraphTrace.board("bfs", 0);
+    var board = new GraphTrace.Board(preset.edges(), 0, true);
+    var leftFirst = List.of(a("visit", 0), a("visit", 1), a("visit", 3),
+        a("backtrack", 3), a("backtrack", 1), a("visit", 2));
+    var rightFirst = List.of(a("visit", 0), a("visit", 2), a("backtrack", 2), a("visit", 1), a("visit", 3));
+    for (var moves : List.of(leftFirst, rightFirst)) {
+      assertTrue(GraphTrace.verifies("dfs", board, moves));
+      for (int step = 0; step < moves.size(); step++)
+        assertTrue(GraphTrace.validatePrefix("dfs", board, moves.subList(0, step)));
+    }
+    assertFalse(GraphTrace.validatePrefix("dfs", board, List.of(a("visit", 1))));
+    assertFalse(GraphTrace.validatePrefix("dfs", board, List.of(a("visit", 0), a("visit", 3))));
+    assertFalse(GraphTrace.validatePrefix("dfs", board, List.of(a("visit", 0), a("backtrack", 0))));
+    assertFalse(GraphTrace.validatePrefix("dfs", board, List.of(a("visit", 0), a("visit", 1), a("backtrack", 1))));
+    assertFalse(GraphTrace.validatePrefix("dfs", board, List.of(a("visit", 0), a("visit", 1), a("visit", 0))));
+    assertFalse(GraphTrace.validatePrefix("dfs", board,
+        List.of(a("visit", 0), a("visit", 1), a("visit", 3), a("backtrack", 1))));
+    assertFalse(GraphTrace.verifies("dfs", board, leftFirst.subList(0, leftFirst.size() - 1)));
+    assertFalse(GraphTrace.verifies("dfs", preset, leftFirst));
+  }
+
+  @Test void generatedManualDfsAlwaysHasAnotherBranchAtA() {
+    for (int level : List.of(1, 2)) {
+      for (int sample = 0; sample < 120; sample++) {
+        var board = GraphTrace.generate("dfs", level, true);
+        assertTrue(GraphTrace.validBoard("dfs", board));
+        assertEquals(GraphTrace.board("dfs", level).edges().size(), board.edges().size());
+        var fromA = board.edges().stream().filter(edge -> edge.from() == 0).toList();
+        assertTrue(fromA.size() >= 2);
+        assertTrue(fromA.stream().anyMatch(edge -> board.edges().stream()
+            .filter(other -> other.from() == edge.to() || other.to() == edge.to()).count() == 1));
+      }
+    }
+  }
+
+  @Test void overBudgetRoadsAreValidDraftsButCannotFinish() {
+    var board = GraphTrace.board("graph-basics", 0);
+    var draft = List.of(a("build", 6), a("build", 0), a("build", 2), a("build", 5), a("build", 9));
+    assertTrue(GraphTrace.validatePrefix("graph-basics", board, draft));
+    assertFalse(GraphTrace.verifies("graph-basics", board, draft));
+    assertTrue(GraphTrace.verifies("graph-basics", board, draft.subList(1, draft.size())));
+    assertFalse(GraphTrace.validatePrefix("graph-basics", board, List.of(a("build", 6), a("build", 6))));
+  }
+
+  @Test void generatedHardDijkstraHasAStrictlyCheaperIndirectRoute() {
+    for (int sample = 0; sample < 250; sample++) {
+      var board = GraphTrace.generate("dijkstra", 2);
+      assertTrue(GraphTrace.validBoard("dijkstra", board));
+      assertEquals(10, board.edges().size());
+      int[] distance = new int[7];
+      Arrays.fill(distance, 1000);
+      distance[0] = 0;
+      int direct = 1000;
+      for (int pass = 0; pass < distance.length - 1; pass++) {
+        for (var edge : board.edges()) {
+          int from = edge.from(), to = edge.to(), weight = edge.weight();
+          if (from == 0 && to == 6) {
+            direct = weight;
+            continue;
+          }
+          distance[to] = Math.min(distance[to], distance[from] + weight);
+          distance[from] = Math.min(distance[from], distance[to] + weight);
+        }
+      }
+      assertTrue(distance[6] < direct, "G must have a strictly cheaper route with an intermediate vertex: " + board);
+    }
   }
 
   @Test void linkedPrefixesRetainOrderingAndReachabilityRules() {

@@ -24,7 +24,7 @@ Khi Redis tắt/down, outbox gộp tối đa một hàng/người cần đồng 
 
 ## Nhất quán và giới hạn
 
-Completion và dirty outbox commit cùng transaction. Worker/rebuild dùng PostgreSQL advisory transaction lock để serialize trên nhiều instance trong cùng DB. Worker chỉ ack đúng revision đã đọc; revision mới phát sinh trong khi đang xử lý không bị xóa.
+Điểm chặng đã xác minh (game_stage_scores) và dirty outbox commit cùng transaction. Worker/rebuild dùng PostgreSQL advisory transaction lock để serialize trên nhiều instance trong cùng DB. Worker chỉ ack đúng revision đã đọc; revision mới phát sinh trong khi đang xử lý không bị xóa.
 
 Redis dùng ZADD tổng điểm tuyệt đối, không ZINCRBY. Sequence fencing chặn gói cũ đến trễ. GET leaderboard lookup dirty row của người gọi theo primary key và đồng bộ riêng người đó khi cần, giữ read-your-writes. Top chung có độ trễ worker mặc định khoảng 1s, lâu hơn khi backlog; PostgreSQL và Redis không phải giao dịch đồng bộ.
 
@@ -65,3 +65,6 @@ Luôn dùng PostgreSQL test mới riêng qua TEST_DB_URL, TEST_DB_USER, TEST_DB_
 Benchmark opt-in: ALGOVENTURE_BENCHMARK=true, ALGOVENTURE_BENCHMARK_PHASE=<tên>, chạy RedisLeaderboardBenchmarkTest. Tạo/xóa fixture redis-bench-*, tuyệt đối không dùng DB thật. Đo 160 request/16 threads qua MockMvc, không đo đường truyền HTTP/TLS hay 2.000 concurrent. JSON target có histogram, số statement Hibernate/JDBC và EXPLAIN; không commit log chứa token.
 
 Unity RedisBackendContractTests cần ALGOVENTURE_REDIS_TEST_API trỏ Backend loopback trên DB riêng, bật leaderboard, Publish Bubble và legacy registration chỉ ở fixture. Ca này chơi gameplay thật, nộp bài, đọc bảng xếp hạng, đăng xuất, đăng nhập client mới và xác minh dữ liệu từ Backend. Không dùng Gmail/Google hoặc secret của người dùng.
+
+## Đồng bộ main ngày 20/11/2026
+V48__store_verified_stage_scores.sql giữ nguyên từ GitHub; Redis là V49 chưa phát hành trước lần tích hợp này. Ranking hiện hành cộng MAX(time_score) cho từng user/lesson/stage có ranked=true, lọc earned_at theo kỳ trước MAX. Không lấy completion cũ để tạo điểm 100 hoặc backfill điểm chưa được xác minh. Outbox theo thay đổi game_stage_scores và hồ sơ/role/status, không theo completion đơn thuần. Không thêm ngưỡng phải đủ 3 chặng cho rank vì main hiện ghi nhận từng chặng; điều kiện hoàn thành bài vẫn do gameplay service xác minh riêng.

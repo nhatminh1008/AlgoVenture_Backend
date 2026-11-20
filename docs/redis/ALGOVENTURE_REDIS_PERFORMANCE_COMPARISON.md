@@ -1,3 +1,5 @@
+> Bản ghi trước khi pull ngày 20/11/2026, dựa trên c6af543 và quy tắc ranking cũ. Không dùng số liệu/công thức này làm nghiệm thu bản tích hợp mới. Xem ../../redis.md và evidence/publish-summary.json cho bản hiện hành.
+
 # Đo hiệu năng Redis: kết quả và giới hạn
 
 Đo ngày 19–20/11/2026 trên máy local, PostgreSQL 18 và Redis 8.0.5 riêng. Mỗi nhánh dùng 1.000 Learner, 4.697 completion tổng hợp, 10 warm-up, 160 request/16 threads, Hikari tối đa 4 connection. Baseline main và bản mới đều ANALYZE fixture trước đo. Request đi qua MockMvc + Security + controller + service + PostgreSQL/Redis thật. Không đo HTTP socket, TLS, trình duyệt hoặc 2.000 người đồng thời.

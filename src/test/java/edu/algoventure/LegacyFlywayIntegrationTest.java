@@ -171,6 +171,7 @@ class LegacyFlywayIntegrationTest {
         assertEquals(beforeScoring, db.queryForList(
             "SELECT * FROM flyway_schema_history WHERE version IS NULL OR CAST(version AS numeric)<=41 ORDER BY installed_rank"));
         assertEquals(0, db.queryForObject("SELECT count(*) FROM lesson_attempt_scores", Integer.class));
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM game_stage_scores", Integer.class));
         assertEquals(before, consolidatedHistory());
         assertEquals(0, db.queryForObject("SELECT count(*) FROM learning_attempts WHERE client_time_score IS NOT NULL", Integer.class));
         assertEquals(CURRENT_LESSONS, db.queryForList("""
@@ -194,7 +195,9 @@ class LegacyFlywayIntegrationTest {
             new PracticeHistoryEntryResponse("linked-list", "2025-01-05T17:01:00Z"),
             new PracticeHistoryEntryResponse("tree-traversal", "2025-01-05T17:00:00Z"),
             new PracticeHistoryEntryResponse("linked-list", "2025-01-05T16:05:00Z")), state.getProfile().getHistory());
-        oldScore.forEach((period, score) -> assertEquals(score.longValue(), game.leaderboard(learner, period).getPlayer().getScore()));
+        for (String period : oldScore.keySet()) {
+          assertEquals(0L, game.leaderboard(learner, period).getPlayer().getScore());
+        }
         return null;
       });
     } finally {

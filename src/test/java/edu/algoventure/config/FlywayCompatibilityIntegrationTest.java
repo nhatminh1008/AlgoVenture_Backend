@@ -85,6 +85,7 @@ class FlywayCompatibilityIntegrationTest {
       assertTrue(pendingMigrations>=14);
       assertEquals(pendingMigrations, upgrade.migrate().migrationsExecuted);
       assertEquals("V49__redis_projection_outbox.sql",historyRow(schema,"49").get("script"));
+      assertEquals("V48__store_verified_stage_scores.sql",historyRow(schema,"48").get("script"));
       upgrade.validate();
       assertEquals(assignmentMigration, historyRow(schema, "34"));
       assertEquals("V39__add_lesson_scoring_versions.sql", historyRow(schema, "39").get("script"));

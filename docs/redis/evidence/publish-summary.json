@@ -1,0 +1,123 @@
+{
+  "date": "2026-11-20",
+  "branch": "origin/dev",
+  "backendUpstream": "dfac2302c9c119b0e8d3a4928f7cc59d6a5cba3d",
+  "portalUpstream": "e2661fba24c86a16e16015b2b28ce6dbcd974953",
+  "unityUpstream": "b3f8a1304815cab78c85393f1304dccaaf0ce672",
+  "rankingModel": "verified-stage-bests-v1",
+  "redisMigration": "V49__redis_projection_outbox.sql",
+  "backend": {
+    "tests": 474,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 3,
+    "skippedCases": [
+      "edu.algoventure.AdaptiveSimpleKtLiveIntegrationTest.serverGradedHistoryReachesRealSimpleKtAndRecommendationIsClosestToPointSeven",
+      "edu.algoventure.AdaptiveSimpleKtLiveIntegrationTest.gradedChallengeOffersPersonalBubbleReplayWithoutTouchingTheOfficialResult",
+      "edu.algoventure.RedisLeaderboardBenchmarkTest.benchmarkRealLeaderboardApiOnSyntheticData"
+    ]
+  },
+  "portal": {
+    "build": 0,
+    "lint": 0,
+    "existingLintWarnings": 1,
+    "unitTestsPassed": 37,
+    "optInSkippedWithoutFixture": 1,
+    "liveContractPassed": 1
+  },
+  "unity": {
+    "editMode": {
+      "result": "Passed",
+      "total": "320",
+      "passed": "320",
+      "failed": "0",
+      "skipped": "0",
+      "skippedCases": []
+    },
+    "playMode": {
+      "result": "Skipped:Ignored",
+      "total": "59",
+      "passed": "48",
+      "failed": "0",
+      "skipped": "11",
+      "skippedCases": [
+        "AlgoVenture.Tests.AccountVerificationTests.GuestBubbleProgressAndLogsOnlyFollowNewRegistration",
+        "AlgoVenture.Tests.AccountVerificationTests.RealBackendRegistersResetsAndReopensTheSameAccountProgress",
+        "AlgoVenture.Tests.AdaptivePracticeServerTests.ChallengeFeedbackOpensDemoAndPersonalAiReplayAfterGrading",
+        "AlgoVenture.Tests.AdaptivePracticeServerTests.MinigameHistoryFlowsThroughRealSimpleKtToPlayableRecommendationAndTelemetry",
+        "AlgoVenture.Tests.AdaptivePracticeServerTests.ResultReplayAndReloadedNotificationOpenTheSameSavedSimpleKtExercise",
+        "AlgoVenture.Tests.AllLessonsServerTests.EveryLessonSavesAndUnlocksItsSuccessor",
+        "AlgoVenture.Tests.ClassroomQuizServerTests.PublishedQuizSubmitsAndRetriesWhileDraftAndClosedQuizzesAreUnavailable",
+        "AlgoVenture.Tests.LinkedConstructionHighlightTests.CorrectPaletteRendersTheReferenceGreenAndPreservesInkAndTransparency",
+        "AlgoVenture.Tests.LinkedConstructionServerTests.AcceptedConstructionProofUnlocksNextForAllThreeStages",
+        "AlgoVenture.Tests.LinkedConstructionServerTests.AllActiveRolesCanSignInAndPlayAndLearnerRestoresProgress",
+        "AlgoVenture.Tests.RedisBackendContractTests.LeaderboardAndSharedConfigurationKeepConfirmedProgressAfterNewClientLogin"
+      ]
+    },
+    "healthy": {
+      "result": "Passed",
+      "total": "1",
+      "passed": "1",
+      "failed": "0",
+      "skipped": "0",
+      "skippedCases": []
+    },
+    "redisDown": {
+      "result": "Passed",
+      "total": "1",
+      "passed": "1",
+      "failed": "0",
+      "skipped": "0",
+      "skippedCases": []
+    }
+  },
+  "unityResult": {
+    "lesson": "bubble",
+    "rankingPoints": 1000,
+    "Score": 1000,
+    "TimeScore": 1000,
+    "Stars": 3,
+    "progressRestored": true,
+    "scoreFieldMatchesBackend": true,
+    "numericGameplayScoreAvailable": true,
+    "starsRestored": true,
+    "freshClient": true
+  },
+  "outage": {
+    "before": {
+      "stageRows": 1,
+      "outbox": 0,
+      "completions": 1
+    },
+    "during": {
+      "stageRows": 2,
+      "outbox": 1,
+      "completions": 2
+    },
+    "after": {
+      "stageRows": 2,
+      "outbox": 0,
+      "completions": 2
+    },
+    "healthDuringOutage": "UP",
+    "recoveredRankingPoints": 1000.0,
+    "backendRestarted": false
+  },
+  "benchmark": {
+    "players": 1000,
+    "requests": 160,
+    "threads": 16,
+    "sqlAverageMs": 230.1260175,
+    "redisAverageMs": 188.89154249999999,
+    "sqlP95Ms": 364.6166,
+    "redisP95Ms": 373.0246,
+    "redisHits": 160.0,
+    "redisMisses": 0.0,
+    "p95ImprovementEstablished": false
+  },
+  "fixtureIssue": "First live fixture ran before seed transaction committed; setup SQL deadlocked/rolled back, leaderboard was disabled. Waited for committed seed, configured fixture, reran successfully; no production code weakened.",
+  "originalDatabaseAccessed": false,
+  "repairRun": false,
+  "protectedFilesUnchanged": true,
+  "defaultRedisEnabled": false
+}

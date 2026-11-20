@@ -1,0 +1,20 @@
+{
+  "before": {
+    "stageRows": 1,
+    "outbox": 0,
+    "completions": 1
+  },
+  "during": {
+    "stageRows": 2,
+    "outbox": 1,
+    "completions": 2
+  },
+  "after": {
+    "stageRows": 2,
+    "outbox": 0,
+    "completions": 2
+  },
+  "healthDuringOutage": "UP",
+  "recoveredRankingPoints": 1000.0,
+  "backendRestarted": false
+}
