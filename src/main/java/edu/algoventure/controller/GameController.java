@@ -187,9 +187,11 @@ public class GameController {
             @RequestParam String lessonId, @RequestParam String client, @RequestParam(required = false) String assignmentId,
             @RequestParam(defaultValue = "false") boolean includeNodes,
             @RequestParam(defaultValue = "false") boolean randomRules,
-            @RequestParam(defaultValue = "false") boolean stageTimers) {
+            @RequestParam(defaultValue = "false") boolean stageTimers,
+            @RequestParam(defaultValue = "0") int treeActionVersion) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes, randomRules, stageTimers));
+                .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes, randomRules,
+                        stageTimers, treeActionVersion));
     }
 
     // Cấp đề thử thách thao tác trên cây.

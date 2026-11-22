@@ -2,6 +2,7 @@ package edu.algoventure.domain.game;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.request.GameplayActionRequest;
 
 import java.util.ArrayDeque;
@@ -15,6 +16,7 @@ import java.util.function.IntPredicate;
 import java.util.stream.IntStream;
 
 public final class TreeTraversalTrace {
+    public static final int ACTION_VERSION = 1;
     private static final int SLOT_LIMIT = 15;
     private static final List<String> DFS_ORDERS = List.of("preorder", "inorder", "postorder");
     private static final List<String> BFS_ORDERS = List.of("left-first", "right-first");
@@ -26,10 +28,15 @@ public final class TreeTraversalTrace {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Board(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes,
                         @JsonInclude(JsonInclude.Include.NON_NULL) List<Round> rounds,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer treeActionVersion) {
         public Board(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes, List<Round> rounds) {
-            this(breadthFirst, flexibleWithinLevel, sizes, rounds, null);
+            this(breadthFirst, flexibleWithinLevel, sizes, rounds, null, null);
         }
+    }
+
+    public static boolean usesManualActions(JsonNode issued) {
+        return issued != null && issued.path("treeActionVersion").asInt() == ACTION_VERSION;
     }
 
     public static boolean supports(String lesson) {
@@ -92,9 +99,7 @@ public final class TreeTraversalTrace {
             int size = board.sizes().get(round);
             var plan = board.rounds() == null ? null : board.rounds().get(round);
             IntPredicate exists = plan == null ? slot -> slot >= 0 && slot < size : plan.nodes()::containsKey;
-            String order = plan == null || plan.order() == null
-                    ? (board.breadthFirst() ? BFS_ORDERS.getFirst() : DFS_ORDERS.get(actualRound))
-                    : plan.order();
+            String order = orderFor(board.breadthFirst(), plan, actualRound);
             var sequence = new ArrayList<Integer>();
             if (board.breadthFirst()) breadthFirst(exists, "right-first".equals(order), sequence);
             else depthFirst(0, exists, order, sequence);
@@ -110,6 +115,51 @@ public final class TreeTraversalTrace {
             }
         }
         return cursor == actions.size();
+    }
+
+    /** The expected input for one round. Rejected moves leave the next decision unchanged. */
+    public static List<GameplayActionRequest> roundActions(Board board, int round) {
+        var plan = board.rounds().get(round);
+        IntPredicate exists = plan.nodes()::containsKey;
+        var order = orderFor(board.breadthFirst(), plan, round);
+        var actions = new ArrayList<GameplayActionRequest>();
+        if (board.breadthFirst() || round == 0) {
+            var visits = new ArrayList<Integer>();
+            boolean rightFirst = "right-first".equals(order);
+            if (board.breadthFirst()) breadthFirst(exists, rightFirst, visits);
+            else depthFirst(0, exists, order, visits);
+            for (int slot : visits) {
+                actions.add(new GameplayActionRequest("visit", slot, round));
+                if (round == 0) continue;
+                addChild(rightFirst ? right(slot) : left(slot), exists, "enqueue", round, actions);
+                addChild(rightFirst ? left(slot) : right(slot), exists, "enqueue", round, actions);
+            }
+        } else {
+            manualDepthFirst(0, exists, order, round, actions);
+        }
+        return List.copyOf(actions);
+    }
+
+    private static String orderFor(boolean breadthFirst, Round plan, int round) {
+        if (plan != null && plan.order() != null) return plan.order();
+        return breadthFirst ? BFS_ORDERS.getFirst() : DFS_ORDERS.get(round);
+    }
+
+    private static void manualDepthFirst(int slot, IntPredicate exists, String order, int round,
+                                         List<GameplayActionRequest> actions) {
+        if (!exists.test(slot)) return;
+        actions.add(new GameplayActionRequest("preorder".equals(order) ? "visit" : "expand", slot, round));
+        addChild(right(slot), exists, "push", round, actions);
+        addChild(left(slot), exists, "push", round, actions);
+        manualDepthFirst(left(slot), exists, order, round, actions);
+        if ("inorder".equals(order)) actions.add(new GameplayActionRequest("visit", slot, round));
+        manualDepthFirst(right(slot), exists, order, round, actions);
+        if ("postorder".equals(order)) actions.add(new GameplayActionRequest("visit", slot, round));
+    }
+
+    private static void addChild(int slot, IntPredicate exists, String action, int round,
+                                 List<GameplayActionRequest> actions) {
+        if (exists.test(slot)) actions.add(new GameplayActionRequest(action, slot, round));
     }
 
     private static void breadthFirst(IntPredicate exists, boolean rightFirst, List<Integer> sequence) {

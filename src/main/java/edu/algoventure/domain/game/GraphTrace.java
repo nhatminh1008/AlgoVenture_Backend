@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Set;
 
 public final class GraphTrace {
+    public static final int ROAD_ACTION_VERSION = 1;
     private static final Set<String> LESSONS = Set.of("graph-basics", "bfs", "dfs", "dijkstra");
     private static final String FULL = "AB AC BD BE CE CF DE EG FG";
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -30,7 +31,12 @@ public final class GraphTrace {
     }
 
     public record Board(List<Edge> edges, int budget,
-                        @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean manualDiscovery) {
+                        @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean manualDiscovery,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer roadActionVersion) {
+        public Board(List<Edge> edges, int budget, boolean manualDiscovery) {
+            this(edges, budget, manualDiscovery, null);
+        }
+
         public Board(List<Edge> edges, int budget) {
             this(edges, budget, false);
         }

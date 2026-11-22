@@ -10,6 +10,7 @@ import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.GraphTrace;
+import edu.algoventure.domain.game.TreeTraversalTrace;
 import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.domain.game.TreeWorkTrace;
@@ -166,7 +167,10 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
         .filter(row -> userId.equals(row.getUserId()) && lesson.equals(row.getLessonId())
             && Objects.equals(request.getAssignmentId(), row.getAssignmentId())).orElse(null);
     if (challenge == null) return;
-    if (courseOnMap && portal.decode(challenge.getInputJson(), JsonNode.class).path("stageTimeLimits").isArray()) {
+    boolean treeTraversal = TreeTraversalTrace.supports(lesson);
+    JsonNode issuedInput = courseOnMap || treeTraversal ? portal.decode(challenge.getInputJson(), JsonNode.class) : null;
+    if ((courseOnMap && issuedInput.path("stageTimeLimits").isArray())
+        || (treeTraversal && TreeTraversalTrace.usesManualActions(issuedInput))) {
       if (status == null || status == AttemptStatus.IN_PROGRESS)
         throw ApplicationException.serviceUnavailable("Nhật ký các chặng đang chờ đồng bộ. Vui lòng thử lại.");
       throw ApplicationException.validationFailed("Máy chủ chưa xác minh hoàn thành đủ ba chặng trong thời gian đã cấp.");

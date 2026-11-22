@@ -37,6 +37,26 @@ class TreeTraversalTraceTest {
     }
 
     @ParameterizedTest
+    @CsvSource({
+        "preorder,visit0 push2 push1 visit1 push3 visit3 visit2 push6 visit6 push13 visit13",
+        "inorder,expand0 push2 push1 expand1 push3 expand3 visit3 visit1 visit0 expand2 push6 visit2 expand6 push13 expand13 visit13 visit6",
+        "postorder,expand0 push2 push1 expand1 push3 expand3 visit3 visit1 expand2 push6 expand6 push13 expand13 visit13 visit6 visit2 visit0",
+        "left-first,visit0 enqueue1 enqueue2 visit1 enqueue3 visit2 enqueue6 visit3 visit6 enqueue13 visit13",
+        "right-first,visit0 enqueue2 enqueue1 visit2 enqueue6 visit1 enqueue3 visit6 enqueue13 visit3 visit13"
+    })
+    void requiresTheManualGesturesInOrder(String rule, String gestures) {
+        var plan = new TreeTraversalTrace.Round(SPARSE, rule);
+        var board = new TreeTraversalTrace.Board(rule.endsWith("-first"), false, List.of(6, 6, 6),
+                List.of(plan, plan, plan));
+        var firstRound = TreeTraversalTrace.roundActions(board, 0);
+        assertEquals(SPARSE.size(), firstRound.size());
+        assertTrue(firstRound.stream().allMatch(action -> "visit".equals(action.action()) && action.target() == 0));
+        var manual = TreeTraversalTrace.roundActions(board, 1);
+        assertEquals(List.of(gestures.split(" ")), manual.stream().map(move -> move.action() + move.index()).toList());
+        assertTrue(manual.stream().allMatch(action -> action.target() == 1));
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void everyDifficultySamplesSizeTopologyAndRule(boolean bfs) {
         List<Set<Integer>> sizes = List.of(new HashSet<>(), new HashSet<>(), new HashSet<>());

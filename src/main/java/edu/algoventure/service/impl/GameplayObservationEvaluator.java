@@ -57,6 +57,10 @@ public class GameplayObservationEvaluator {
         private int matrixStage;
         private int treeStage = 1;
         private final String treeRounds;
+        private final boolean manualTreeActions;
+        private final List<List<GameplayActionRequest>> treeActions;
+        private final boolean ignoreDuplicateRoads;
+        private int treeStageStart;
         private boolean treeCourseValid = true;
         private boolean matrixCourseValid;
         private CollectionMixedTrace.Placement placement;
@@ -70,8 +74,17 @@ public class GameplayObservationEvaluator {
             this.serverInput = serverInput;
             treeRounds = TreeWorkTrace.supports(lesson) ? "rounds"
                     : TreeTraversalTrace.supports(lesson) ? "sizes" : null;
+            manualTreeActions = serverInput && TreeTraversalTrace.supports(lesson)
+                    && TreeTraversalTrace.usesManualActions(input);
+            ignoreDuplicateRoads = serverInput && "graph-basics".equals(lesson) && input != null
+                    && input.path("roadActionVersion").asInt() == GraphTrace.ROAD_ACTION_VERSION;
             matrixBoards = serverInput && MatrixTrace.supports(lesson) && input != null ? input.path("boards") : null;
             setInput(matrixBoards == null ? input : matrixBoards.path(0));
+            if (manualTreeActions && this.input != null && this.input.path("rounds").size() == 3) {
+                var board = json.convertValue(this.input, TreeTraversalTrace.Board.class);
+                treeActions = List.of(TreeTraversalTrace.roundActions(board, 0), TreeTraversalTrace.roundActions(board, 1),
+                        TreeTraversalTrace.roundActions(board, 2));
+            } else treeActions = List.of();
         }
 
         private void setInput(JsonNode snapshot) {
@@ -134,6 +147,7 @@ public class GameplayObservationEvaluator {
                         treeCourseValid = clearedStage == treeStage && treeStage < 3
                                 && next != null && next.path("roundIndex").asInt(-1) == treeStage;
                         treeStage++;
+                        treeStageStart = accepted.size();
                     }
                 }
                 if (MatrixTrace.supports(lesson)) checkMatrixStage(event);
@@ -173,7 +187,7 @@ public class GameplayObservationEvaluator {
             Integer index = integer(event.getIndex(), event.getDetails(), "index");
             Integer target = Set.of("selection", "insertion").contains(lesson) ? null
                     : integer(event.getTarget(), event.getDetails(), "target");
-            if (!MatrixTrace.supports(lesson)
+            if (!manualTreeActions && !MatrixTrace.supports(lesson)
                     && ("undone".equals(event.getClientOutcome()) || "undo".equals(event.getAction()))) {
                 int removed = -1;
                 for (int i = CollectionMixedTrace.supports(lesson) ? -1 : accepted.size() - 1; i >= 0; i--) {
@@ -203,6 +217,11 @@ public class GameplayObservationEvaluator {
                 return unavailable(result, "repeated_read_control");
 
             var action = new GameplayActionRequest(event.getAction(), index, target);
+            if (ignoreDuplicateRoads && "build".equals(action.action())
+                    && accepted.contains(action))
+                return unavailable(result, "non_decision_action");
+            if (manualTreeActions && (!treeCourseValid || treeStage > treeActions.size()))
+                return unavailable(result, "invalid_tree_stage");
             int traversalRound = input.path("roundIndex").asInt() + treeStage;
             var traversalPlan = TreeTraversalTrace.supports(lesson) ? input.path("rounds").path(traversalRound - 1) : null;
             String traversalOrder = traversalPlan == null ? null : traversalPlan.path("order").asText(null);
@@ -215,6 +234,10 @@ public class GameplayObservationEvaluator {
                 state = positionState;
                 prefixLength = placement.moves();
                 correct = placement.apply(action);
+            } else if (manualTreeActions) {
+                var expected = treeActions.get(treeStage - 1);
+                int decision = accepted.size() - treeStageStart;
+                correct = decision < expected.size() && expected.get(decision).equals(action);
             } else {
                 var next = new ArrayList<>(accepted);
                 next.add(action);
@@ -258,6 +281,9 @@ public class GameplayObservationEvaluator {
                 return matrixCourseValid && completionVerified() ? matrixStage : 0;
             if (treeRounds == null || !treeCourseValid || unavailable != null || input == null
                     || input.path(treeRounds).size() != 3 || input.path("roundIndex").asInt() != 0) return 0;
+            if (manualTreeActions)
+                return treeStage <= treeActions.size() && accepted.size() - treeStageStart == treeActions.get(treeStage - 1).size()
+                        ? treeStage : 0;
             if (TreeTraversalTrace.supports(lesson)) {
                 int required = 0;
                 for (int i = 0; i < treeStage; i++) required += input.path("sizes").get(i).intValue();
@@ -270,6 +296,7 @@ public class GameplayObservationEvaluator {
         }
 
         private boolean completionVerified() {
+            if (manualTreeActions) return clearedCourseStage() == 3;
             return unavailable == null && input != null
                     && (placement == null ? complete(lesson, stage, input, accepted) : placement.finished());
         }

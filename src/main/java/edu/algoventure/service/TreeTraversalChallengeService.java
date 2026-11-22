@@ -31,7 +31,8 @@ public class TreeTraversalChallengeService {
     public record IssuedTreeTraversal(String clientAttemptId, int timeLimitSeconds,
                                       @JsonInclude(JsonInclude.Include.NON_NULL) List<TreeTraversalTrace.Round> rounds,
                                       boolean flexibleWithinLevel,
-                                      @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
+                                      @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits,
+                                      @JsonInclude(JsonInclude.Include.NON_NULL) Integer treeActionVersion) {
     }
 
     public boolean supports(String lessonId) {
@@ -40,7 +41,8 @@ public class TreeTraversalChallengeService {
 
     @Transactional
     public IssuedTreeTraversal issue(Authentication auth, String lessonId, String client, String assignmentId,
-                                     boolean includeNodes, boolean randomRules, boolean stageTimers) {
+                                     boolean includeNodes, boolean randomRules, boolean stageTimers,
+                                     int requestedActionVersion) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -58,10 +60,12 @@ public class TreeTraversalChallengeService {
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
                 ? time.intValue() : lessonConfig.timeLimit();
         var stageTimeLimits = lessonConfig.mapStageTimeLimits(unity && includeNodes && stageTimers, assignmentId);
+        Integer actionVersion = unity && includeNodes && requestedActionVersion == TreeTraversalTrace.ACTION_VERSION
+                ? TreeTraversalTrace.ACTION_VERSION : null;
         var issuedBoard = new TreeTraversalTrace.Board(board.breadthFirst(), board.flexibleWithinLevel(), board.sizes(),
-                board.rounds(), stageTimeLimits);
+                board.rounds(), stageTimeLimits, actionVersion);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard", portal.encode(issuedBoard), limit));
-        return new IssuedTreeTraversal(id, limit, board.rounds(), board.flexibleWithinLevel(), stageTimeLimits);
+        return new IssuedTreeTraversal(id, limit, board.rounds(), board.flexibleWithinLevel(), stageTimeLimits, actionVersion);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

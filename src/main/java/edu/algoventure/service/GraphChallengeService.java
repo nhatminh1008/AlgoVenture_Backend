@@ -59,6 +59,8 @@ public class GraphChallengeService {
                 ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
         boolean manual = manualDiscovery && generated && GraphTrace.supportsManualDiscovery(lessonId) && level > 0;
         var board = generated ? GraphTrace.generate(lessonId, level, manual) : GraphTrace.board(lessonId, level);
+        if (!web && "graph-basics".equals(lessonId))
+            board = new GraphTrace.Board(board.edges(), board.budget(), board.manualDiscovery(), GraphTrace.ROAD_ACTION_VERSION);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit));
         return new IssuedGraphChallenge(id, limit, generated ? board : null);
     }

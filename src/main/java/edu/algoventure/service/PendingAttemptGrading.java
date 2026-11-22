@@ -61,6 +61,7 @@ public class PendingAttemptGrading {
         if ("insertion".equals(issued.lesson())) return finalizeInsertion(issued, metadata, events);
         if (!OfficialLessonResult.supports(issued.lesson()) || issued.config() == null
                 || issued.input().path("stageTimeLimits").isArray()
+                || TreeTraversalTrace.usesManualActions(issued.input())
                 || events.getLast().raw().hasNonNull("clientTimeScore")) return null;
         return legacyGrade(issued, metadata, events);
     }

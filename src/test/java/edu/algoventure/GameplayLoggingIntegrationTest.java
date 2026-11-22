@@ -12,6 +12,7 @@ import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.LinkedStructureTrace;
+import edu.algoventure.domain.game.TreeTraversalTrace;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.AccountService;
 import java.util.ArrayDeque;
@@ -706,6 +707,121 @@ class GameplayLoggingIntegrationTest {
       assertEquals(board.path("sizes").get(stage - 1), context.path("nodeCount"));
       assertTrue(evaluation.path("clientOutcomeMatches").asBoolean());
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"tree-dfs", "tree-bfs"})
+  void manualTreeGesturesCountTowardTheOfficialScore(String lesson) throws Exception {
+    boolean dfs = "tree-dfs".equals(lesson);
+    var token = register("manual." + lesson + "@example.test");
+    fixtures.update("UPDATE algorithms SET config=? WHERE id=?", "{\"timeLimit\":300}", lesson);
+    String issuedId = json.readTree(mvc.perform(post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
+        .param("lessonId", lesson).param("client", "unity").param("includeNodes", "true")
+        .param("treeActionVersion", "1"))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.treeActionVersion").value(1))
+        .andReturn().getResponse().getContentAsString()).path("clientAttemptId").asText();
+    UUID id = UUID.fromString(issuedId);
+    fixtures.update("UPDATE game_challenges SET issued_at=CURRENT_TIMESTAMP - INTERVAL '2 minutes' WHERE id=?", issuedId);
+    var challenge = challenges.findById(issuedId).orElseThrow();
+    var issued = (ObjectNode) json.readTree(challenge.getInputJson());
+    var board = json.treeToValue(issued, TreeTraversalTrace.Board.class);
+    var snapshot = issued.deepCopy();
+    snapshot.remove("treeActionVersion"); // Capability comes from the issued challenge, never the report.
+    var events = new ArrayList<Map<String, Object>>();
+    var proof = new ArrayList<Map<String, Object>>();
+    var rejectedSequences = new ArrayList<Integer>();
+    events.add(lifecycle(1, "started"));
+    var body = payload(lesson, snapshot, events);
+    body.put("serverChallengeId", id);
+    body.put("difficulty", "hard");
+    int points = dfs ? 53 : 850;
+    for (int round = 0; round < 3; round++) {
+      if (round > 0) {
+        var advance = timedLifecycle(events.size() + 1, "stage", 0);
+        advance.put("inputSnapshot", snapshot.deepCopy().put("roundIndex", round));
+        events.add(advance);
+      }
+      var wrong = round == 2 ? new LinkedHashMap<>(dfs ? Map.of("expand", 1, "push", 2, "visit", 1)
+          : Map.of("enqueue", 1, "visit", 1)) : new LinkedHashMap<String, Integer>();
+      if (round == 1) wrong.put(dfs ? "push" : "enqueue", 1);
+      for (var move : TreeTraversalTrace.roundActions(board, round)) {
+        Integer count = wrong.remove(move.action());
+        for (int i = 0; count != null && i < count; i++) {
+          int wrongSlot = move.index() == 0 ? 1 : 0;
+          rejectedSequences.add(events.size() + 1);
+          events.add(action(events.size() + 1, move.action(), wrongSlot, round, "rejected"));
+        }
+        events.add(action(events.size() + 1, move.action(), move.index(), round, "accepted"));
+        if ("visit".equals(move.action())) proof.add(Map.of("action", "visit", "index", move.index(), "target", round));
+      }
+      assertTrue(wrong.isEmpty());
+      int active = round == 2 && dfs ? 59_250 : 0;
+      var finish = timedLifecycle(events.size() + 1, round == 2 ? "completed" : "stage_completed", active);
+      finish.put("elapsedMs", Math.max(active, (int) finish.get("elapsedMs")));
+      finish.put("clientTimeScore", round == 0 ? 1000 : round == 1 ? 950 : points);
+      events.add(finish);
+      if (round == 1) upload(token, id, body).andExpect(status().isOk());
+    }
+    for (String prerequisite : LessonPrerequisites.requiredBefore(lesson)) {
+      fixtures.update("""
+          INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
+          VALUES (?,?,?,1,CURRENT_TIMESTAMP,true,false)
+          """, UUID.randomUUID().toString(), challenge.getUserId(), prerequisite);
+    }
+    String completion = json.writeValueAsString(Map.of("clientAttemptId", id, "lessonId", lesson,
+        "stage", 1, "actions", proof));
+    mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+        .contentType("application/json").content(completion)).andExpect(status().isServiceUnavailable());
+    upload(token, id, body).andExpect(status().isOk());
+    upload(token, id, body).andExpect(status().isOk());
+    assertEarned(id, 1, 1000);
+    assertEarned(id, 2, 950);
+    assertEarned(id, 3, points);
+    var saved = read(token, id, "").path("events");
+    for (int sequence : rejectedSequences) {
+      var grade = saved.get(sequence - 1).path("evaluation");
+      assertTrue(grade.path("serverVerified").asBoolean());
+      assertTrue(grade.path("clientOutcomeMatches").asBoolean());
+      assertFalse(grade.path("correct").asBoolean(true));
+    }
+    mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+        .contentType("application/json").content(completion)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.timeScore").value(points))
+        .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(dfs ? 4 : 2))
+        .andExpect(jsonPath("$.attemptScore.stars").value(dfs ? 1 : 3));
+  }
+
+  @Test void duplicateRoadsDoNotReduceTheOfficialGraphBasicsScore() throws Exception {
+    var token = register("roads.duplicate.score@example.test");
+    var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "graph-basics").param("client", "unity").param("level", "2"))
+        .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    UUID id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var board = (ObjectNode) json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    assertEquals(1, board.remove("roadActionVersion").asInt());
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    events.add(action(2, "build", 0, null, "accepted")); // AB
+    for (int i = 0; i < 4; i++) events.add(action(events.size() + 1, "build", 0, null, "rejected"));
+    var remove = action(events.size() + 1, "build", 0, null, "undone");
+    remove.put("details", Map.of("gesture", "remove"));
+    events.add(remove);
+    var roads = List.of(0, 1, 8, 9, 19, 20);
+    for (int road : roads) events.add(action(events.size() + 1, "build", road, null, "accepted"));
+    var finish = timedLifecycle(events.size() + 1, "completed", 0);
+    finish.put("clientTimeScore", 1000);
+    events.add(finish);
+    var body = payload("graph-basics", board, events);
+    body.put("serverChallengeId", id);
+    body.put("difficulty", "hard");
+    upload(token, id, body).andExpect(status().isOk());
+    var completion = json.writeValueAsString(Map.of("clientAttemptId", id, "lessonId", "graph-basics", "stage", 1,
+        "actions", roads.stream().map(road -> Map.of("action", "build", "index", road)).toList()));
+    mvc.perform(post("/api/game/me/completions").header("Authorization", token)
+        .contentType("application/json").content(completion)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.attemptScore.timeScore").value(1000))
+        .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(0))
+        .andExpect(jsonPath("$.attemptScore.stars").value(3));
   }
 
   private void traversedSlots(JsonNode nodes, int slot, String order, List<Integer> result) {
