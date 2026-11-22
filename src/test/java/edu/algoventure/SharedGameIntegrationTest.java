@@ -759,6 +759,128 @@ class SharedGameIntegrationTest {
         .andReturn().getResponse().getContentAsString());
   }
 
+  @Test void mapCourseAcceptsOnlyVerifiedStagesAndCompletesTheLessonOnce() throws Exception {
+    String email = "map-course-verified@example.test";
+    String owner = bearer(register(email));
+    String other = bearer(register("map-course-other@example.test"));
+    String uid = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
+    var one = matrixMapStage(owner, 1);
+    var parallel = matrixMapStage(owner, 1);
+    assertNotEquals(one.path("clientAttemptId"), parallel.path("clientAttemptId"));
+    assertEquals(one.path("boards"), parallel.path("boards"));
+    JsonNode board = one.path("boards").get(0);
+    submitMapStage(owner, one, 2).andExpect(status().isBadRequest());
+    submitMapStage(owner, one, 1).andExpect(status().isServiceUnavailable());
+    uploadMapMatrix(owner, one, 2, board, "completed").andExpect(status().isBadRequest());
+    uploadMapMatrix(other, one, 1, board, "completed").andExpect(status().isNotFound());
+    uploadMapMatrix(owner, parallel, 1, board, "timed_out").andExpect(status().isOk());
+    submitMapStage(owner, parallel, 1).andExpect(status().isBadRequest());
+    matrixMapStage(owner, 1);
+
+    uploadMapMatrix(owner, one, 1, board, "completed").andExpect(status().isOk());
+    assertEquals(0, getState(owner).path("mapCourseStages").path("matrix").asInt());
+    for (int i = 0; i < 2; i++) {
+      submitMapStage(owner, one, 1).andExpect(status().isOk())
+          .andExpect(jsonPath("$.mapCourseStages.matrix").value(1))
+          .andExpect(jsonPath("$.attemptScore.timeScore").isNumber());
+    }
+    assertFalse(getState(owner).path("completed").path("matrix").asBoolean());
+
+    var two = matrixMapStage(owner, 2);
+    uploadMapMatrix(owner, two, 2, two.path("boards").get(1), "completed").andExpect(status().isOk());
+    submitMapStage(owner, two, 2).andExpect(status().isOk())
+        .andExpect(jsonPath("$.mapCourseStages.matrix").value(2));
+    assertFalse(getState(owner).path("completed").path("matrix").asBoolean());
+    var three = matrixMapStage(owner, 3);
+    assertEquals(6, three.path("previousValidMoves").asInt());
+    uploadMapMatrix(owner, three, 3, three.path("boards").get(2), "completed").andExpect(status().isOk());
+    for (int i = 0; i < 2; i++) {
+      submitMapStage(owner, three, 3).andExpect(status().isOk())
+          .andExpect(jsonPath("$.completed.matrix").value(true))
+          .andExpect(jsonPath("$.attemptScore.timeScore").isNumber());
+    }
+    assertEquals(1, jdbc.queryForObject(
+        "SELECT count(*) FROM completion_records WHERE user_id=? AND lesson_id='matrix' AND assignment_id IS NULL",
+        Integer.class, uid));
+    assertEquals(List.of(1, 2, 3), jdbc.queryForList(
+        "SELECT stage FROM game_stage_scores WHERE user_id=? AND lesson_id='matrix' AND ranked ORDER BY stage",
+        Integer.class, uid));
+    matrixMapStage(owner, 1);
+  }
+
+  @Test void verifiedLegacyMatrixStagesResumeWithoutClaimingTheWholeLesson() throws Exception {
+    String token = bearer(register("map-course-upgrade@example.test"));
+    var legacy = json.readTree(mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", token)
+        .param("lessonId", "matrix").param("stageTimers", "true")).andExpect(status().isCreated())
+        .andExpect(jsonPath("$.mapStage").doesNotExist()).andReturn().getResponse().getContentAsString());
+    String now = Instant.now().toString();
+    var boards = legacy.path("boards");
+    var events = json.createArrayNode();
+    insertionEvent(events, now, "started").set("inputSnapshot", boards.get(0));
+    addMatrixActions(events, now, boards.get(0));
+    insertionEvent(events, now, "stage_completed").putObject("details").put("activePlayMs", 40);
+    var advance = insertionEvent(events, now, "stage");
+    advance.set("inputSnapshot", boards.get(1));
+    advance.putObject("details").put("activePlayMs", 40);
+    addMatrixActions(events, now, boards.get(1));
+    insertionEvent(events, now, "stage_completed").putObject("details").put("activePlayMs", 80);
+    insertionEvent(events, now, "abandoned");
+    uploadMatrixEvents(token, legacy, 1, boards.get(0), events, now).andExpect(status().isOk());
+
+    var resumed = matrixMapStage(token, 3);
+    assertEquals(6, resumed.path("previousValidMoves").asInt());
+    assertFalse(getState(token).path("completed").path("matrix").asBoolean());
+    uploadMapMatrix(token, resumed, 3, resumed.path("boards").get(2), "completed").andExpect(status().isOk());
+    submitMapStage(token, resumed, 3).andExpect(status().isOk()).andExpect(jsonPath("$.completed.matrix").value(true));
+  }
+
+  private JsonNode matrixMapStage(String token, int stage) throws Exception {
+    return json.readTree(mvc.perform(post("/api/game/me/map-course-challenges").header("Authorization", token)
+        .param("lessonId", "matrix")).andExpect(status().isCreated()).andExpect(jsonPath("$.mapStage").value(stage))
+        .andReturn().getResponse().getContentAsString());
+  }
+
+  private ResultActions submitMapStage(String token, JsonNode challenge, int stage) throws Exception {
+    return submitSearch(token, Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(),
+        "lessonId", "matrix", "stage", stage));
+  }
+
+  private ResultActions uploadMapMatrix(String token, JsonNode challenge, int stage, JsonNode board, String terminal) throws Exception {
+    String now = Instant.now().toString();
+    var events = json.createArrayNode();
+    insertionEvent(events, now, "started").set("inputSnapshot", board);
+    if ("completed".equals(terminal)) addMatrixActions(events, now, board);
+    insertionEvent(events, now, terminal).putObject("details").put("activePlayMs", 40);
+    return uploadMatrixEvents(token, challenge, stage, board, events, now);
+  }
+
+  private ResultActions uploadMatrixEvents(String token, JsonNode challenge, int stage, JsonNode board,
+      ArrayNode events, String now) throws Exception {
+    String id = challenge.path("clientAttemptId").asText();
+    ObjectNode log = json.valueToTree(Map.of(
+        "schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", "matrix", "difficulty", "easy",
+        "mode", "play", "source", "map", "stage", stage, "startedAt", now, "serverChallengeId", id, "inputSnapshot", board));
+    log.set("events", events);
+    return mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
+        .header("Authorization", token).contentType("application/json").content(body(log)));
+  }
+
+  private void addMatrixActions(ArrayNode events, String now, JsonNode board) {
+    switch (board.path("phase").asText()) {
+      case "locate" -> board.path("targets").forEach(target ->
+          insertionEvent(events, now, "action").put("action", "select").put("index", target.asInt()));
+      case "place" -> {
+        var holes = board.path("holes");
+        for (int card = 0; card < holes.size(); card++)
+          insertionEvent(events, now, "action").put("action", "place").put("index", card).put("target", holes.get(card).asInt());
+      }
+      default -> {
+        for (int cell = 0; cell < board.path("rows").asInt() * board.path("columns").asInt(); cell++)
+          insertionEvent(events, now, "action").put("action", "select").put("index", cell);
+      }
+    }
+  }
+
   // Historical scoring versions can still be replayed without making them editable again.
   private JsonNode seedLegacyInsertionScoring(MockHttpSession admin, List<Integer> thresholds, int points) throws Exception {
     return seedLegacyInsertionScoring(admin, thresholds, points, 25);
@@ -1751,6 +1873,7 @@ class SharedGameIntegrationTest {
     }
     for (String lesson : List.of("stack-mixed", "queue-mixed")) {
       int totalDecisions = 0;
+      var verifiedDifficulties = new HashSet<String>();
       for (GameDifficulty difficulty : GameDifficulty.values()) {
         var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
             .param("lessonId", lesson).param("difficulty", difficulty.value())).andExpect(status().isCreated())
@@ -1778,7 +1901,11 @@ class SharedGameIntegrationTest {
         var proof = Map.<String, Object>of("clientAttemptId", id, "lessonId", lesson, "stage", 1, "actions", solution);
         submitSearch(token, proof).andExpect(status().isOk())
             .andExpect(jsonPath("$.attemptScore.score").value(solution.size() * 100 - 25));
-        assertEquals(difficulty == GameDifficulty.HARD, getState(token).path("completed").path(lesson).asBoolean());
+        verifiedDifficulties.add(difficulty.value());
+        var state = getState(token);
+        assertEquals(difficulty == GameDifficulty.HARD, state.path("completed").path(lesson).asBoolean());
+        assertEquals(verifiedDifficulties, json.convertValue(state.path("mixedDifficulties").path(lesson),
+            new com.fasterxml.jackson.core.type.TypeReference<Set<String>>() {}));
       }
       mvc.perform(get("/api/game/me/knowledge-state").header("Authorization", token).param("lessonId", lesson))
           .andExpect(status().isOk()).andExpect(jsonPath("$.predictionTarget").value("next_action"))

@@ -33,4 +33,6 @@ public class GameStateResponse {
     @With
     @JsonInclude(JsonInclude.Include.NON_NULL)
     List<PlayerAchievement> newAchievements;
+    Map<String, List<String>> mixedDifficulties;
+    Map<String, Integer> mapCourseStages;
 }

@@ -87,7 +87,8 @@ public class GameServiceImpl implements GameService {
         var result = stateWithAchievements(user(auth));
         return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
                 result.getLessonProgress(), lessonRules(), leaderboardEnabled(), result.getBubbleDifficulties(),
-                result.getBubbleNextAction(), result.getSelectionStarted(), result.getGuestBubbleTrialId(), null, result.getAchievements(), null);
+                result.getBubbleNextAction(), result.getSelectionStarted(), result.getGuestBubbleTrialId(), null,
+                result.getAchievements(), null, result.getMixedDifficulties(), result.getMapCourseStages());
     }
 
     @Override

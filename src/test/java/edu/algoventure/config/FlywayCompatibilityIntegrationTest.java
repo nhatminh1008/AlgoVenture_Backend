@@ -117,8 +117,9 @@ class FlywayCompatibilityIntegrationTest {
           INSERT INTO %s.accepted_attempts(user_id,client_attempt_id,lesson_id,stage,receipt_recorded,provenance)
           VALUES ('learner','accepted','insertion',1,true,'receipt')
           """.formatted(schema));
-      var upgrade = latestFlyway(schema);
-      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      var finalizeScores = Flyway.configure().dataSource(dataSource).schemas(schema)
+          .table("custom_history").target("50").load();
+      assertEquals(1, finalizeScores.migrate().migrationsExecuted);
       assertEquals(750, db.queryForObject("SELECT time_score FROM " + schema
           + ".game_stage_scores WHERE client_attempt_id='late' AND terminal", Integer.class));
       assertEquals(240, db.queryForObject("SELECT (finalized_legacy_score::jsonb->>'score')::int FROM "
@@ -133,7 +134,16 @@ class FlywayCompatibilityIntegrationTest {
           + ".game_stage_scores WHERE client_attempt_id='linear-ready' AND terminal", Integer.class));
       assertEquals(0, db.queryForObject("SELECT count(*) FROM " + schema
           + ".game_stage_scores WHERE client_attempt_id='linear-invalid'", Integer.class));
-      assertEquals(0, upgrade.migrate().migrationsExecuted);
+      assertEquals(0, finalizeScores.migrate().migrationsExecuted);
+
+      var scoreTables = List.of("accepted_attempts", "game_stage_scores", "learning_attempts");
+      var originalScores = tableRows(schema, scoreTables);
+      var addMapCourses = Flyway.configure().dataSource(dataSource).schemas(schema)
+          .table("custom_history").target("51").load();
+      assertEquals(1, addMapCourses.migrate().migrationsExecuted);
+      assertTrue(tableExists(schema, "game_map_courses"));
+      assertEquals(originalScores, tableRows(schema, scoreTables));
+      assertEquals(0, addMapCourses.migrate().migrationsExecuted);
     } finally {
       db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }

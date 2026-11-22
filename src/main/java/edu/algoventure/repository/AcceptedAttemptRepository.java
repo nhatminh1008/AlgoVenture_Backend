@@ -27,4 +27,19 @@ public interface AcceptedAttemptRepository extends JpaRepository<AcceptedAttempt
           and receipt.assignment_id is null and challenge.assignment_id is null and receipt.receipt_recorded
       """, nativeQuery = true)
   List<String> findCompletedBubbleDifficulties(String userId);
+
+  interface MixedDifficulty {
+    String getLessonId();
+    String getDifficulty();
+  }
+
+  @Query(value = """
+      select distinct receipt.lesson_id as "lessonId", challenge.difficulty as difficulty
+      from accepted_attempts receipt
+      join game_challenges challenge on challenge.id = receipt.client_attempt_id
+          and challenge.user_id = receipt.user_id and challenge.lesson_id = receipt.lesson_id
+      where receipt.user_id = :userId and receipt.lesson_id in ('stack-mixed', 'queue-mixed')
+          and receipt.assignment_id is null and challenge.assignment_id is null and receipt.receipt_recorded
+      """, nativeQuery = true)
+  List<MixedDifficulty> findCompletedMapMixedDifficulties(String userId);
 }

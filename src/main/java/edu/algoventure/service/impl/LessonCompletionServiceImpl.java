@@ -54,6 +54,7 @@ import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
 import edu.algoventure.service.MatrixChallengeService;
+import edu.algoventure.service.MapCourseService;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -95,6 +96,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final TreeTraversalChallengeService treeTraversals;
   private final TreeWorkChallengeService treeWork;
   private final MatrixChallengeService matrixChallenges;
+  private final MapCourseService mapCourses;
 
   @Override
   public LessonAttemptScore complete(String userId, CompleteLessonRequest request) {
@@ -109,6 +111,12 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
     if (alreadyAccepted(userId, attemptId, lessonId, stage, assignmentId)) {
       return officialScores.find(userId, attemptId).orElse(null);
+    }
+    if (LessonConfiguration.hasCourseStageTimeLimits(lessonId)) {
+      var issued = challenges.findById(attemptId)
+          .filter(row -> userId.equals(row.getUserId()) && lessonId.equals(row.getLessonId())).orElse(null);
+      var mapStage = issued == null ? null : MapCourseService.stageOf(portal.decode(issued.getInputJson(), JsonNode.class));
+      if (mapStage != null) return completeMapCourseStage(userId, request, mapStage);
     }
 
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
@@ -156,6 +164,36 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     acceptedAttempts.saveAndFlush(receipt);
     if (score != null) officialScores.persist(userId, score);
     achievements.award(userId, gameState.state(userId), attemptId);
+    return score;
+  }
+
+  private LessonAttemptScore completeMapCourseStage(String userId, CompleteLessonRequest request,
+      MapCourseService.Stage stage) {
+    String attemptId = request.getClientAttemptId().toString();
+    String lessonId = request.getLessonId();
+    if (request.getAssignmentId() != null || stage.number() != request.getStage())
+      throw ApplicationException.validationFailed("Kết quả không khớp chặng bản đồ đã cấp.");
+    var attempt = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
+        .filter(row -> lessonId.equals(row.getLessonId())).orElse(null);
+    if (attempt == null || attempt.getStatus() == AttemptStatus.IN_PROGRESS)
+      throw ApplicationException.serviceUnavailable("Nhật ký chặng đang chờ đồng bộ. Vui lòng thử lại.");
+    if (attempt.getStatus() != AttemptStatus.COMPLETED)
+      throw ApplicationException.validationFailed("Lượt chơi chưa hoàn thành chặng.");
+    var terminal = new LearningInteractionId(userId, attemptId, attempt.getEventCount());
+    var evaluation = learningInteractions.findById(terminal).filter(row -> "completed".equals(row.getKind()))
+        .map(row -> portal.decode(row.getEvaluation(), JsonNode.class)).orElse(null);
+    var score = stageScores.terminal(userId, attemptId).orElse(null);
+    if (evaluation == null || !evaluation.path("completionVerified").asBoolean()
+        || evaluation.path("clearedStage").asInt() != stage.number() || score == null || score.stars() == 0)
+      throw ApplicationException.validationFailed("Máy chủ chưa xác minh thao tác và thời gian của chặng.");
+
+    requirePrerequisites(publishedLesson(lessonId), loadCompletion(userId));
+    boolean finished = mapCourses.accept(userId, lessonId, stage, score) && stage.number() == 3;
+    Instant completedAt = finished ? completeMapLesson(userId, lessonId, 1, true) : null;
+    acceptedAttempts.saveAndFlush(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage.number(),
+        null, finished ? portal.id() : null, completedAt));
+    officialScores.persist(userId, score);
+    if (finished) achievements.award(userId, gameState.state(userId), attemptId);
     return score;
   }
 

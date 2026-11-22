@@ -33,6 +33,7 @@ import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
 import edu.algoventure.service.MatrixChallengeService;
+import edu.algoventure.service.MapCourseService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
 import java.util.UUID;
@@ -60,6 +61,7 @@ public class GameController {
     private final TreeTraversalChallengeService treeTraversals;
     private final TreeWorkChallengeService treeWork;
     private final MatrixChallengeService matrixChallenges;
+    private final MapCourseService mapCourses;
 
     // Lấy trạng thái bật hoặc tắt của các tính năng trong game.
     @GetMapping("/features")
@@ -94,6 +96,12 @@ public class GameController {
     @GetMapping("/me/state")
     public ResponseEntity<GameStateResponse> getGameState(Authentication authentication) {
         return ResponseEntity.ok(gameService.state(authentication));
+    }
+
+    @PostMapping("/me/map-course-challenges")
+    public ResponseEntity<MapCourseService.Issued> issueMapCourse(Authentication authentication, @RequestParam String lessonId) {
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                .body(mapCourses.issue(gameService.user(authentication), lessonId));
     }
 
     // Cập nhật hồ sơ trong game của người chơi.

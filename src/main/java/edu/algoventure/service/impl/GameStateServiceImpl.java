@@ -18,10 +18,12 @@ import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
+import edu.algoventure.service.MapCourseService;
 
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import lombok.RequiredArgsConstructor;
@@ -32,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class GameStateServiceImpl implements GameStateService {
+  private final MapCourseService mapCourses;
   private final PortalService portal;
   private final AccountService users;
   private final AccountRepository accounts;
@@ -74,9 +77,13 @@ public class GameStateServiceImpl implements GameStateService {
       bubbleDifficulties = Stream.concat(bubbleDifficulties.stream(), guestTrial.difficulties().stream()).distinct().toList();
     if (completion.isComplete("bubble") && bubbleDifficulties.stream().noneMatch(level -> level.equals("easy") || level.equals("hard")))
       bubbleDifficulties = java.util.stream.Stream.concat(bubbleDifficulties.stream(), Stream.of("hard")).toList();
+    var mixedDifficulties = acceptedAttempts.findCompletedMapMixedDifficulties(uid).stream()
+        .collect(Collectors.groupingBy(AcceptedAttemptRepository.MixedDifficulty::getLessonId,
+            Collectors.mapping(AcceptedAttemptRepository.MixedDifficulty::getDifficulty, Collectors.toList())));
     return new GameStateResponse(profile, completion.completed(), linkedLevels, progressRows, null, null,
         bubbleDifficulties, bubbleNextActions.latest(uid),
         completion.isComplete("selection") || challenges.existsByUserIdAndLessonIdAndAssignmentIdIsNull(uid, "selection")
-            || learningAttempts.hasStartedSelectionOnMap(uid), guestTrial == null ? null : guestTrial.trialId(), null, null, null);
+            || learningAttempts.hasStartedSelectionOnMap(uid), guestTrial == null ? null : guestTrial.trialId(), null, null, null,
+        mixedDifficulties, mapCourses.stages(uid));
   }
 }

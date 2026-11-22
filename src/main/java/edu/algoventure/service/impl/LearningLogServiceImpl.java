@@ -33,6 +33,7 @@ import edu.algoventure.repository.LearningInteractionRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.LearningLogService;
+import edu.algoventure.service.MapCourseService;
 import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.PendingAttemptGrading;
@@ -281,6 +282,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         var issued = gameChallenges.findById(upload.getServerChallengeId() == null ? aid : upload.getServerChallengeId().toString());
         if (upload.getServerChallengeId() != null && issued.isEmpty()) throw new ResourceNotFoundException();
         JsonNode initialState = upload.getInputSnapshot();
+        MapCourseService.Stage mapStage = null;
         if (issued.isPresent()) {
             var challenge = issued.get();
             if (!uid.equals(challenge.getUserId())) throw new ResourceNotFoundException();
@@ -289,6 +291,11 @@ public class LearningLogServiceImpl implements LearningLogService {
                     || !Objects.equals(Objects.toString(upload.getAssignmentId(), null), challenge.getAssignmentId()))
                 throw ApplicationException.validationFailed("Nhật ký không khớp đề máy chủ đã cấp.");
             initialState = s.decode(challenge.getInputJson(), JsonNode.class);
+            mapStage = MapCourseService.stageOf(initialState);
+            if (mapStage != null && (upload.getStage() != mapStage.number() || upload.getSource() != PracticeSource.MAP
+                    || upload.getActivity() != null || !id.equals(upload.getServerChallengeId()))) {
+                throw ApplicationException.validationFailed("Nhật ký không khớp chặng bản đồ đã cấp.");
+            }
         }
         var scoringChallenge = issued.filter(challenge -> aid.equals(challenge.getId())
                 && challenge.getTimeLimitSeconds() != null && challenge.getTimeLimitSeconds() > 0
@@ -359,7 +366,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                             score.totalActiveMs(), score.moves(), score.mistakes(), score.terminal(), receivedAt);
                 }
             }
-            if (status == AttemptStatus.COMPLETED && (insertion || clientTimeScore == null)) {
+            if (mapStage == null && status == AttemptStatus.COMPLETED && (insertion || clientTimeScore == null)) {
                 issued.filter(challenge -> aid.equals(challenge.getId()) && upload.getActivity() == null)
                         .ifPresent(challenge -> finalizePendingScore(attempt, challenge, encoded, evaluations, oldRows, receivedAt));
             }
