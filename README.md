@@ -241,6 +241,8 @@ Tạo OAuth clients trong [Google Cloud](https://console.cloud.google.com/auth/c
 - **Portal** dùng client **Web application**. Điền `GOOGLE_PORTAL_CLIENT_ID` và `GOOGLE_PORTAL_CLIENT_SECRET` trong `.env`. Đăng ký Authorized redirect URI theo `PORTAL_URL` cộng với `/api/auth/google/callback`, hoặc giá trị `GOOGLE_PORTAL_REDIRECT_URI` nếu có ghi đè. Khi triển khai, dùng cùng origin HTTPS với Portal và chuyển tiếp `/api` tới Backend.
 - **Unity desktop** dùng client **Desktop app** với loopback trên cổng do Unity chọn. Đặt `GOOGLE_DESKTOP_CLIENT_ID` và `GOOGLE_DESKTOP_CLIENT_SECRET` ở backend. Unity mở trình duyệt mặc định và nhận callback qua `127.0.0.1`.
 
+Tên hiển thị trên màn hình Google lấy từ **Google Auth Platform → Branding → App name** của project sở hữu OAuth clients. Đặt tên là `AlgoVenture` cho project dành riêng cho ứng dụng. Nếu project cũ đang phục vụ ứng dụng khác, dùng project AlgoVenture và cấu hình lại cả client Web và Desktop. Giữ nguyên redirect URI của Portal và kiểm tra lại màn hình đăng nhập của cả hai nền tảng sau khi đổi.
+
 Sau khi cấu hình, khởi động lại backend. Giữ Client Secret trong biến môi trường hoặc file local đã được Git bỏ qua. Nút **Đăng nhập bằng Google** xuất hiện sau khi client tương ứng được cấu hình.
 
 Google ghép với tài khoản AlgoVenture đang hoạt động qua email đã được Google xác minh và quản lý, như Gmail hoặc Google Workspace. Backend lưu Google subject và dùng lại ID tài khoản, quyền và tiến độ. Portal dành cho Admin và Instructor.
@@ -321,6 +323,33 @@ export TEST_DB_PASSWORD='your-test-database-password'
 
 Test profile không dùng cấu hình PostgreSQL portable của IDE. Nếu muốn build JAR để chạy API mà chưa chuẩn bị database test, dùng `.\mvnw.cmd -DskipTests clean package` (Windows) hoặc `./mvnw -DskipTests clean package` (macOS/Linux); sau đó `java -jar target/algoventure-api-0.1.0.jar`. Bỏ qua test khi đóng gói không thay thế bước `verify` trước khi gửi thay đổi lên GitHub.
 
+
+## Nhật ký tương tác dành cho Admin
+
+Migration V52 tạo view `public.admin_interaction_log`. Portal đọc cùng view này qua `GET /api/admin/interaction-logs` và chỉ trả mã người chơi, ngày nhận UTC, bài học, loại sự kiện, số bước và đúng/sai nếu có. Khóa `GAMEPLAY_LOG_HMAC_KEY` cần ít nhất 32 byte ngẫu nhiên mã hóa Base64, dùng chung cho các backend của cùng môi trường và giữ trong nơi quản lý secret của backend. Khi khởi động với khóa, backend tạo mã cho dữ liệu cũ chưa có mã. Mã đã lưu được dùng lại khi người chơi gửi thêm log.
+
+Nếu nhóm vận hành cần cấp quyền đọc SQL cho người kiểm tra log, tạo một role riêng chỉ có quyền đọc view. Nhóm quản lý tài khoản SQL ngoài Portal, thông qua tài khoản đã được phân quyền trên PostgreSQL.
+
+```sql
+CREATE ROLE algoventure_log_reader NOLOGIN;
+GRANT USAGE ON SCHEMA public TO algoventure_log_reader;
+GRANT SELECT ON public.admin_interaction_log TO algoventure_log_reader;
+-- Thay your_log_reader_login bằng một login riêng dành cho người đọc log.
+GRANT algoventure_log_reader TO your_log_reader_login;
+```
+
+Kiểm tra hiệu lực quyền bằng login đọc log trước khi bàn giao. `SELECT` trên view phải thành công. `SELECT` trên `app_users`, `learning_attempts`, `learning_interactions` và `gameplay_log_player_codes` phải bị từ chối, kể cả khi xét các role kế thừa. Nếu dữ liệu nằm ở schema khác, thay `public` bằng schema đó.
+
+Khi xử lý sự cố, thành viên sở hữu DB tra bằng quyền vận hành nội bộ. Portal không có API tra danh tính hay chức năng cấp quyền đó.
+
+```sql
+SELECT account.id, account.name, account.email
+FROM public.gameplay_log_player_codes AS code
+JOIN public.app_users AS account ON account.id = code.user_id
+WHERE code.player_code = '<mã HMAC đầy đủ từ nhật ký>';
+```
+
+Bảng gameplay gốc tiếp tục phục vụ chấm điểm, kết quả theo tên của Instructor và pipeline training hiện tại.
 
 ## Redis tùy chọn
 Redis leaderboard và shared configuration cache được bật bằng REDIS_ENABLED, mặc định tắt. PostgreSQL giữ dữ liệu chính thức, role/status và xác minh gameplay. Không cần Redis để chạy chế độ mặc định.

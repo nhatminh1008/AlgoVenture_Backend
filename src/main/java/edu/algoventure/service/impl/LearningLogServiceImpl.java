@@ -31,6 +31,7 @@ import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.repository.LearningInteractionRepository;
 import edu.algoventure.service.AccountService;
+import edu.algoventure.service.AdminInteractionLog;
 import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.LearningLogService;
 import edu.algoventure.service.MapCourseService;
@@ -72,6 +73,7 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final GameDatabaseClock gameClock;
     private final GameStageScores stageScores;
     private final PendingAttemptGrading pendingScores;
+    private final AdminInteractionLog adminInteractionLog;
 
     public String owner(Authentication auth) {
         return users.byEmail(auth.getName()).id();
@@ -218,6 +220,7 @@ public class LearningLogServiceImpl implements LearningLogService {
             interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), receivedAt));
         }
         if (addsEvents) {
+            adminInteractionLog.registerPlayer(uid);
             attempt.acknowledge(status, v.getEvents().size(), clientTimeScore);
             if (status == AttemptStatus.COMPLETED && chargedTiming && !paused && v.getActivity() == null
                     && issued.isPresent()) {
@@ -359,6 +362,7 @@ public class LearningLogServiceImpl implements LearningLogService {
             interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), receivedAt));
         }
         if (addsEvents) {
+            adminInteractionLog.registerPlayer(uid);
             attempt.acknowledge(status, encoded.size(), clientTimeScore);
             if (stageReplay != null) {
                 for (var score : stageReplay.cleared()) {
