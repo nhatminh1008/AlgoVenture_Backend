@@ -71,16 +71,21 @@ public class ChallengeSetFeedbackService {
         return jdbc.query("""
                 with latest as (
                     select distinct on (a.lesson_id, coalesce(m.stage, 1))
-                           a.user_id, a.client_attempt_id, a.lesson_id, a.status, m.difficulty
+                           a.user_id, a.client_attempt_id, a.lesson_id, a.status, a.event_count, m.difficulty
                       from learning_attempts a
                       cross join lateral jsonb_to_record(a.metadata::jsonb)
                           as m(source text, "assignmentId" text, activity text, stage int, difficulty text)
                      where a.user_id = ? and m."assignmentId" = ? and m.source = 'classroom'
-                       and (m.activity is null or m.activity = 'minigame') and a.status in ('completed', 'timed_out')
-                     order by a.lesson_id, coalesce(m.stage, 1), a.received_at desc, a.client_attempt_id desc
+                       and (m.activity is null or m.activity = 'minigame')
+                     order by a.lesson_id, coalesce(m.stage, 1), a.started_at desc, a.client_attempt_id desc
                 )
-                select a.client_attempt_id, a.lesson_id, a.status, a.difficulty, graded.correct, graded.incorrect
+                select a.client_attempt_id, a.lesson_id, a.difficulty, graded.correct, graded.incorrect,
+                       a.status = 'timed_out' and terminal.kind = 'timed_out'
+                           and terminal.evaluation::jsonb->'attemptOutcome' @>
+                               '{"schemaVersion":1,"status":"timed_out","verified":true}'::jsonb as timed_out
                   from latest a
+                  join learning_interactions terminal on terminal.user_id = a.user_id
+                       and terminal.client_attempt_id = a.client_attempt_id and terminal.sequence_no = a.event_count
                   cross join lateral (
                       select count(*) filter (where e.correct) as correct,
                              count(*) filter (where not e.correct) as incorrect
@@ -90,9 +95,9 @@ public class ChallengeSetFeedbackService {
                        where i.user_id = a.user_id and i.client_attempt_id = a.client_attempt_id
                          and i.kind in ('move', 'action') and e."firstResponse"
                          and (e."serverVerified" or (a.lesson_id = 'bubble' and e."serverVerified" is null))
-                  ) graded
+                  ) graded where a.status in ('completed', 'timed_out')
                 """, (row, n) -> new Attempt(row.getString("client_attempt_id"), row.getString("lesson_id"),
-                row.getString("difficulty"), "timed_out".equals(row.getString("status")),
+                row.getString("difficulty"), row.getBoolean("timed_out"),
                 row.getInt("correct"), row.getInt("incorrect")), userId, assignmentId);
     }
 }

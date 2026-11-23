@@ -1,6 +1,7 @@
 package edu.algoventure.service.impl;
 
 import edu.algoventure.service.GameDatabaseClock;
+import edu.algoventure.service.AttemptOutcome;
 import edu.algoventure.service.GameStageScores;
 import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.SortOrder;
@@ -123,6 +124,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         var oldRows = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid);
         var old = oldRows.stream().map(LearningInteraction::getRawEvent).toList();
         boolean addsEvents = previous.isEmpty() || v.getEvents().size() > old.size();
+        Instant receivedAt = addsEvents ? gameClock.now() : null;
         int timeLimitMs = 300000;
         if (v.getAssignmentId() != null) {
             var item = s.learnerAssignment(uid, v.getAssignmentId().toString(), "bubble", addsEvents);
@@ -152,11 +154,13 @@ public class LearningLogServiceImpl implements LearningLogService {
         int lastElapsed = 0, opportunity = 1, mistakes = 0;
         boolean chargedTiming = v.getTimingRulesVersion() != null;
         boolean first = true, paused = false;
+        boolean pauseClockConsistent = true;
         for (int i = 0; i < v.getEvents().size(); i++) {
             var e = v.getEvents().get(i);
             validateClientTimeScore(e.getKind(), e.getClientTimeScore());
             if (e.getSequence() != i + 1 || !seen.add(e.getEventId()) || e.getElapsedMs() < lastElapsed || e.getElapsedMs() > timeLimitMs || status != AttemptStatus.IN_PROGRESS)
                 throw ApplicationException.validationFailed("Chuỗi sự kiện không liên tục, bị trùng hoặc đã kết thúc.");
+            if (paused && e.getElapsedMs() != lastElapsed) pauseClockConsistent = false;
             lastElapsed = e.getElapsedMs();
             boolean expired = chargedTiming ? LessonTiming.stars(lastElapsed, timeLimitMs, mistakes) == 0
                     : lastElapsed >= timeLimitMs;
@@ -211,10 +215,21 @@ public class LearningLogServiceImpl implements LearningLogService {
                     default -> throw ApplicationException.validationFailed("Sự kiện không hỗ trợ.");
                 }
             }
+            if (status != AttemptStatus.IN_PROGRESS) {
+                var outcome = AttemptOutcome.reported(status, "missing_issued_time_limit");
+                if (status != AttemptStatus.ABANDONED && issuedLimit != null) {
+                    if (!chargedTiming && status == AttemptStatus.COMPLETED && LessonTiming.stars(lastElapsed, timeLimitMs, mistakes) == 0)
+                        outcome = AttemptOutcome.reported(status, "unknown_timing_rules");
+                    else if (paused || !pauseClockConsistent
+                            || !GameStageScores.withinIssuedTime(issued.orElseThrow().getIssuedAt(), receivedAt, lastElapsed))
+                        outcome = AttemptOutcome.reported(status, "unverified_clock");
+                    else outcome = AttemptOutcome.verified(status);
+                }
+                evaluation.put("attemptOutcome", outcome);
+            }
             evaluations.add(evaluation);
         }
         var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, "bubble", metadata, v.getStartedAt())));
-        Instant receivedAt = addsEvents ? gameClock.now() : null;
         for (int i = old.size(); i < v.getEvents().size(); i++) {
             var e = v.getEvents().get(i);
             interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), receivedAt));
@@ -253,6 +268,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         if (upload.getActivity() != null) metadataValues.put("activity", upload.getActivity());
         if (upload.getExerciseId() != null) metadataValues.put("exerciseId", upload.getExerciseId());
         if (upload.getRecommendationId() != null) metadataValues.put("recommendationId", upload.getRecommendationId());
+        if (upload.getTimingRulesVersion() != null) metadataValues.put("timingRulesVersion", upload.getTimingRulesVersion());
         validateSnapshot(upload.getInputSnapshot());
         if (upload.getInputSnapshot() != null) metadataValues.put("inputSnapshot", upload.getInputSnapshot());
         if (upload.getServerChallengeId() != null)
@@ -275,6 +291,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         var oldRows = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid);
         var old = oldRows.stream().map(LearningInteraction::getRawEvent).toList();
         boolean addsEvents = previous.isEmpty() || upload.getEvents().size() > old.size();
+        Instant receivedAt = addsEvents ? gameClock.now() : null;
         if (upload.getAssignmentId() != null) {
             s.learnerAssignment(uid, upload.getAssignmentId().toString(), upload.getLessonId(), addsEvents);
         }
@@ -300,14 +317,13 @@ public class LearningLogServiceImpl implements LearningLogService {
                 throw ApplicationException.validationFailed("Nhật ký không khớp chặng bản đồ đã cấp.");
             }
         }
-        var scoringChallenge = issued.filter(challenge -> aid.equals(challenge.getId())
-                && challenge.getTimeLimitSeconds() != null && challenge.getTimeLimitSeconds() > 0
+        var replayChallenge = issued.filter(challenge -> challenge.getTimeLimitSeconds() != null && challenge.getTimeLimitSeconds() > 0
                 && upload.getActivity() == null).orElse(null);
         boolean insertion = "insertion".equals(upload.getLessonId());
         boolean currentInsertion = insertion && !upload.getEvents().isEmpty()
                 && upload.getEvents().getLast().getClientTimeScore() != null;
-        var stageReplay = scoringChallenge == null || currentInsertion ? null
-                : new GameStageScores.Replay(upload.getDifficulty(), scoringChallenge.getTimeLimitSeconds(), initialState);
+        var stageReplay = replayChallenge == null ? null
+                : new GameStageScores.Replay(upload.getDifficulty(), replayChallenge.getTimeLimitSeconds(), initialState);
         var evaluator = gameplayEvaluator.start(upload.getLessonId(), upload.getStage(), initialState, issued.isPresent());
         evaluator.checkReportedInput(upload.getInputSnapshot());
         var encoded = new ArrayList<String>();
@@ -348,15 +364,24 @@ public class LearningLogServiceImpl implements LearningLogService {
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");
             encoded.add(raw);
             var grade = evaluator.evaluate(event);
-            evaluations.add(s.encode(grade));
+            var active = event.getDetails() == null ? null : event.getDetails().get("activePlayMs");
+            long activeMs = active != null && active.isIntegralNumber() && active.canConvertToInt() ? active.longValue() : -1;
+            if (status != AttemptStatus.IN_PROGRESS) {
+                var outcome = AttemptOutcome.reported(status, "missing_issued_time_limit");
+                if (stageReplay != null && status != AttemptStatus.ABANDONED) {
+                    boolean matchesGoal = status == AttemptStatus.COMPLETED
+                            ? grade.containsKey("clearedStage") : evaluator.hasUnfinishedIssuedStage();
+                    outcome = stageReplay.terminalOutcome(status, upload.getTimingRulesVersion(), matchesGoal,
+                            paused, activeMs, elapsed, replayChallenge.getIssuedAt(), receivedAt);
+                }
+                grade.put("attemptOutcome", outcome);
+            }
             if (stageReplay != null) {
-                var active = event.getDetails() == null ? null : event.getDetails().get("activePlayMs");
-                long activeMs = active != null && active.isIntegralNumber() && active.canConvertToInt() ? active.longValue() : -1;
                 stageReplay.accept(event.getKind(), grade, activeMs, elapsed, index, paused);
             }
+            evaluations.add(s.encode(grade));
         }
         var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
-        Instant receivedAt = addsEvents ? gameClock.now() : null;
         for (int i = old.size(); i < encoded.size(); i++) {
             var event = upload.getEvents().get(i);
             interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), receivedAt));
@@ -364,9 +389,9 @@ public class LearningLogServiceImpl implements LearningLogService {
         if (addsEvents) {
             adminInteractionLog.registerPlayer(uid);
             attempt.acknowledge(status, encoded.size(), clientTimeScore);
-            if (stageReplay != null) {
+            if (stageReplay != null && aid.equals(replayChallenge.getId()) && !currentInsertion) {
                 for (var score : stageReplay.cleared()) {
-                    if (score.eventIndex() >= old.size()) stageScores.record(scoringChallenge, score.number(), score.limitSeconds(), score.activeMs(),
+                    if (score.eventIndex() >= old.size()) stageScores.record(replayChallenge, score.number(), score.limitSeconds(), score.activeMs(),
                             score.totalActiveMs(), score.moves(), score.mistakes(), score.terminal(), receivedAt);
                 }
             }

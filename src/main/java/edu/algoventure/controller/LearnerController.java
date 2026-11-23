@@ -4,6 +4,7 @@ import edu.algoventure.dto.response.LearnerClassResponse;
 import edu.algoventure.dto.response.LearnerAssignmentResponse;
 import edu.algoventure.dto.response.BubbleNextActionResponse;
 import edu.algoventure.dto.response.ChallengeSetFeedback;
+import edu.algoventure.dto.response.GameNotification;
 import edu.algoventure.dto.response.QuizSubmissionResponse;
 
 import java.util.List;
@@ -11,6 +12,7 @@ import java.util.List;
 import edu.algoventure.dto.request.JoinClassRequest;
 import edu.algoventure.dto.request.SubmitQuizRequest;
 
+import edu.algoventure.service.GameNotificationService;
 import edu.algoventure.service.LearnerService;
 import edu.algoventure.service.ChallengeSetFeedbackService;
 import jakarta.validation.Valid;
@@ -27,6 +29,13 @@ public class LearnerController {
 
     private final LearnerService learnerService;
     private final ChallengeSetFeedbackService challengeFeedback;
+
+    private final GameNotificationService notifications;
+
+    @GetMapping("/game-notifications")
+    public List<GameNotification> gameNotifications(Authentication authentication) {
+        return notifications.forLearner(authentication);
+    }
 
     // Lấy danh sách lớp mà sinh viên đã tham gia.
     @GetMapping("/classes")

@@ -311,6 +311,12 @@ public class GameplayObservationEvaluator {
             return complete(lesson, stage, throughStage, accepted) ? treeStage : 0;
         }
 
+        boolean hasUnfinishedIssuedStage() {
+            if (!serverInput || paused || unavailable != null || input == null || !treeCourseValid
+                    || matrixBoards != null && !matrixCourseValid) return false;
+            return !completionVerified() && clearedCourseStage() == 0;
+        }
+
         private boolean completionVerified() {
             if (mapStage > 0) {
                 if (unavailable != null || input == null || !treeCourseValid) return false;

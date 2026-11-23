@@ -148,6 +148,7 @@ class BubbleInteractionIntegrationTest {
     mvc.perform(get("/api/learner/assignments/"+assignment).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.lessonConfigs.bubble.timeLimitSeconds").value(60));
     var issued=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",token)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
     UUID id=UUID.fromString(issued.path("clientAttemptId").asText());
+    fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '2 seconds' WHERE id=?", id.toString());
     assertEquals(json.valueToTree(List.of(3,-1,2)),issued.path("input"));
     assertEquals("easy", issued.path("difficulty").asText());
     assertEquals(60, issued.path("timeLimitSeconds").asInt());
@@ -156,6 +157,8 @@ class BubbleInteractionIntegrationTest {
     events.add(event(events.size()+1,"completed",1000));
     var log=header(List.of(3,-1,2),events); log.put("source","classroom");log.put("assignmentId",assignment);
     upload(token,id,log).andExpect(status().isOk());
+    var outcome = read(token,id,"").path("events").get(events.size()-1).path("evaluation").path("attemptOutcome");
+    assertEquals("issued_completion_replay", outcome.path("evidence").asText());
     var claim=Map.of("clientAttemptId",id,"lessonId","bubble","stage",1,"assignmentId",assignment);
     var otherAssignment = assignments.save(owner, null, new SaveAssignmentRequest(c.getId(), "Other Bubble", "",
         AssignmentStatus.ACTIVE, LocalDate.now().plusDays(1), List.of("bubble")));
@@ -167,9 +170,12 @@ class BubbleInteractionIntegrationTest {
     assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?", Integer.class, uid));
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(json.writeValueAsString(Map.of("clientAttemptId",id,"lessonId","bubble","stage",1)))).andExpect(status().isBadRequest());
     var timeout=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",token)).andReturn().getResponse().getContentAsString());
+    UUID expiredId = UUID.fromString(timeout.path("clientAttemptId").asText());
+    fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '61 seconds' WHERE id=?", expiredId.toString());
     var end=event(1,"timed_out",60000);end.put("reason","timeout");
     var timeoutLog=header(List.of(3,-1,2),List.of(end));timeoutLog.put("source","classroom");timeoutLog.put("assignmentId",assignment);
-    upload(token,UUID.fromString(timeout.path("clientAttemptId").asText()),timeoutLog).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("timed_out"));
+    upload(token,expiredId,timeoutLog).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("timed_out"));
+    assertEquals("issued_timeout_replay", read(token,expiredId,"").path("events").get(0).path("evaluation").path("attemptOutcome").path("evidence").asText());
   }
 
   @Test void closedCustomBubbleRetainsAcceptedResultAndBlocksInFlightEvidence() throws Exception {

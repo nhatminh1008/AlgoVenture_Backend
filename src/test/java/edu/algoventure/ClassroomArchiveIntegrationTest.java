@@ -15,6 +15,8 @@ import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -183,6 +185,105 @@ class ClassroomArchiveIntegrationTest {
     mvc.perform(graphIssue(challenge, learner)).andExpect(status().isConflict());
     mvc.perform(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", outsider))
         .andExpect(status().isCreated());
+  }
+
+  @Test void classroomBellUsesOfficialAwardsAndTheLatestVerifiedAttempt() throws Exception {
+    String email = "bell-learner@example.test";
+    String token = register(email);
+    String outsider = register("bell-outsider@example.test");
+    String studentId = idOf(email);
+    var owner = login("instructor@algoventure.edu");
+    var classroom = read(write(post("/api/instructor/classes"), owner, classBody("Bell class")), 201);
+    read(payload(post("/api/learner/classes/join"), Map.of("code", classroom.path("inviteCode").asText()))
+        .header("Authorization", token), 201);
+    String cid = classroom.path("id").asText();
+    var task = new java.util.HashMap<>(challengeBody(cid, "Graph bell"));
+    task.put("lessonIds", List.of("graph-basics", "bubble"));
+    String assignment = read(write(post("/api/instructor/assignments"), owner, task), 201)
+        .path("id").asText();
+    var metadata = json.writeValueAsString(Map.of("source", "classroom", "mode", "play", "assignmentId", assignment));
+    String id = UUID.randomUUID().toString();
+    fixtures.update("""
+        insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status, event_count)
+        values (?, ?, 'graph-basics', ?, current_timestamp, 'timed_out', 1)
+        """, studentId, id, metadata);
+    fixtures.update("""
+        insert into learning_interactions(user_id, client_attempt_id, sequence_no, event_id, kind, occurred_at, raw_event, evaluation)
+        values (?, ?, 1, ?, 'timed_out', current_timestamp, '{}', '{}')
+        """, studentId, id, UUID.randomUUID().toString());
+    String path = "/api/learner/game-notifications";
+    String detail = "/api/learner/assignments/" + assignment + "/challenge-feedback";
+    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
+    assertEquals(0, read(get(detail).header("Authorization", token), 200).at("/lessons/0/timedOutStages").asInt(-1));
+    fixtures.update("""
+        update learning_interactions set evaluation='{"attemptOutcome":{"schemaVersion":1,"status":"timed_out","verified":true}}'
+        where user_id=? and client_attempt_id=?
+        """, studentId, id);
+    var advice = read(get(path).header("Authorization", token), 200);
+    assertEquals(1, advice.size());
+    assertEquals("lesson_timed_out", advice.get(0).path("kind").asText());
+    assertEquals("graph-basics", advice.get(0).path("lessonId").asText());
+    assertEquals(1, read(get(detail).header("Authorization", token), 200).at("/lessons/0/timedOutStages").asInt(-1));
+    assertEquals(0, read(get(path).header("Authorization", outsider), 200).size());
+    fixtures.update("update assignments set due = current_date - 2 where id=?", assignment);
+    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
+    fixtures.update("update assignments set due = current_date + 2 where id=?", assignment);
+    fixtures.update("""
+        insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status)
+        values (?, ?, 'graph-basics', ?, current_timestamp + interval '1 second', 'abandoned')
+        """, studentId, UUID.randomUUID().toString(), metadata);
+    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
+
+    var proof = graphProof(assignment, token);
+    submitGraph(proof, token).andExpect(status().isOk());
+    submitGraph(proof, token).andExpect(status().isOk());
+    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
+    fixtures.update("""
+        insert into completion_records(id, user_id, lesson_id, stage, assignment_id, completed_at, award_recorded, progress_recorded)
+        values (?, ?, 'bubble', 1, ?, current_timestamp, true, false)
+        """, UUID.randomUUID().toString(), studentId, assignment);
+    var praise = read(get(path).header("Authorization", token), 200);
+    assertEquals(1, praise.size());
+    assertEquals("assignment_completed", praise.get(0).path("kind").asText());
+    assertEquals(assignment, praise.get(0).path("assignmentId").asText());
+    assertEquals(cid, praise.get(0).path("classroomId").asText());
+    fixtures.update("update assignments set archived_at = current_timestamp where id=?", assignment);
+    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"bubble", "graph-basics"})
+  void bellShowsLatestVerifiedMapResultWithoutConfusingItWithAnAssignment(String lesson) throws Exception {
+    String email = "bell-map@example.test";
+    String token = register(email);
+    String user = idOf(email);
+    var issue = "bubble".equals(lesson) ? post("/api/game/me/bubble-challenges").param("difficulty", "easy")
+        : post("/api/game/me/graph-challenges").param("lessonId", lesson).param("client", "web").param("level", "0");
+    var issued = read(issue.header("Authorization", token), 201);
+    String id = issued.path("clientAttemptId").asText();
+    String meta = json.writeValueAsString(Map.of("source", "map", "mode", "play", "serverChallengeId", id));
+    fixtures.update("""
+        insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status, event_count)
+        values (?, ?, ?, ?, current_timestamp, 'completed', 1)
+        """, user, id, lesson, meta);
+    fixtures.update("""
+        insert into learning_interactions(user_id, client_attempt_id, sequence_no, event_id, kind, occurred_at, raw_event, evaluation)
+        values (?, ?, 1, ?, 'completed', current_timestamp, '{}',
+          '{"attemptOutcome":{"schemaVersion":1,"verified":true,"status":"completed"}}')
+        """, user, id, UUID.randomUUID().toString());
+    String path = "/api/learner/game-notifications";
+    var result = read(get(path).header("Authorization", token), 200);
+    assertEquals(1, result.size());
+    assertEquals("map_completed", result.get(0).path("kind").asText());
+    assertEquals(id, result.get(0).path("attemptId").asText());
+    assertEquals(lesson, result.get(0).path("lessonId").asText());
+    assertEquals(0, result.get(0).path("level").asInt(-1));
+    assertFalse(result.get(0).hasNonNull("assignmentId"));
+    fixtures.update("""
+        insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status)
+        values (?, ?, ?, ?, current_timestamp + interval '1 second', 'abandoned')
+        """, user, UUID.randomUUID().toString(), lesson, meta);
+    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
   }
 
   private String register(String email) throws Exception {

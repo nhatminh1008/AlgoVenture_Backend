@@ -58,6 +58,34 @@ class GameplayLoggingIntegrationTest {
   @Autowired AssignmentService assignments;
   @Autowired ClassroomService classrooms;
 
+  @Test void timeoutOutcomeReplaysErrorsOnAnIssuedRetryAndKeepsEarlyExitSeparate() throws Exception {
+    String token = register("replayed.timeout@example.test");
+    JsonNode issued = json.readTree(mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
+        .param("lessonId", "linear").param("difficulty", "easy")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    UUID challenge = UUID.fromString(issued.path("clientAttemptId").asText());
+    JsonNode snapshot = json.readTree(challenges.findById(challenge.toString()).orElseThrow().getInputJson());
+    for (String terminal : List.of("timed_out", "abandoned")) {
+      UUID retry = UUID.randomUUID();
+      var events = new ArrayList<Map<String, Object>>();
+      events.add(lifecycle(1, "started"));
+      var body = payload("linear", snapshot, events);
+      body.put("serverChallengeId", challenge);
+      body.put("timingRulesVersion", 1);
+      upload(token, retry, body).andExpect(status().isOk());
+      for (int i = 0; i < 5; i++) events.add(action(events.size() + 1, "scan", 1, null, "accepted"));
+      events.add(timedLifecycle(events.size() + 1, terminal, 0));
+      upload(token, retry, body).andExpect(status().isOk());
+      upload(token, retry, body).andExpect(status().isOk());
+      var readback = read(token, retry, "");
+      assertEquals(1, readback.path("metadata").path("timingRulesVersion").asInt());
+      var outcome = readback.path("events").get(events.size() - 1).path("evaluation").path("attemptOutcome");
+      assertEquals(terminal, outcome.path("status").asText());
+      assertEquals("timed_out".equals(terminal), outcome.path("verified").asBoolean());
+      assertEquals("timed_out".equals(terminal) ? "issued_timeout_replay" : "reported_abandonment", outcome.path("evidence").asText());
+    }
+  }
+
   @Test void generatedLinkedBoardsRetainTheExactNodesAndSupplyAtEveryStage() throws Exception {
     String token = register("generated.linked.boards@example.test");
     for (String lesson : List.of("linked-list", "linked-traversal", "linked-insertion", "linked-deletion", "linked-reversal")) {
@@ -149,6 +177,7 @@ class GameplayLoggingIntegrationTest {
     }
     events.add(timedLifecycle(events.size() + 1, "completed", 0));
     var body = payload("bfs", input, events);
+    body.put("timingRulesVersion", 1);
     body.put("difficulty", difficulty);
     body.put("serverChallengeId", id);
     upload(token, id, body).andExpect(status().isOk());
@@ -161,6 +190,7 @@ class GameplayLoggingIntegrationTest {
       assertEquals(index != 2, evaluation.path("correct").asBoolean());
     }
     assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEquals("issued_completion_replay", rows.get(rows.size() - 1).path("evaluation").path("attemptOutcome").path("evidence").asText());
     assertEarned(id, level + 1, 950);
   }
 
@@ -752,6 +782,7 @@ class GameplayLoggingIntegrationTest {
     var log = payload(lesson, board, events);
     log.put("difficulty", "hard");
     log.put("serverChallengeId", id);
+    log.put("timingRulesVersion", 1);
     String completion = json.writeValueAsString(Map.of("clientAttemptId", id, "lessonId", lesson,
         "stage", 1, "actions", proof));
     if (middleLimit == 0) {
@@ -763,6 +794,8 @@ class GameplayLoggingIntegrationTest {
         .andExpect(jsonPath("$.message").value(middleLimit == 0 ? "Lượt chơi đã hết thời gian."
             : "Nhật ký các chặng đang chờ đồng bộ. Vui lòng thử lại."));
     upload(token, id, log).andExpect(status().isOk());
+    var terminal = read(token, id, "").path("events").get(events.size() - 1).path("evaluation").path("attemptOutcome");
+    assertEquals(middleLimit != 15, terminal.path("verified").asBoolean());
     if (middleLimit == 15) {
       assertEarned(id, 1, 683);
       assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM game_stage_scores WHERE client_attempt_id=?",

@@ -3,6 +3,7 @@ package edu.algoventure.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.dto.response.LessonAttemptScore;
+import edu.algoventure.enums.AttemptStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.model.GameChallenge;
 import java.time.Duration;
@@ -35,10 +36,13 @@ public class GameStageScores {
     }
 
     static int verifiedScore(Instant issuedAt, Instant receivedAt, Integer limit, long activeMs, long totalActiveMs, int mistakes) {
-        if (limit == null || limit <= 0 || issuedAt == null || receivedAt.isBefore(issuedAt)) return -1;
-        long wallMs = Duration.between(issuedAt, receivedAt).toMillis();
-        if (activeMs < 0 || totalActiveMs > wallMs + 1000) return -1;
+        if (limit == null || limit <= 0 || activeMs < 0 || !withinIssuedTime(issuedAt, receivedAt, totalActiveMs)) return -1;
         return LessonTiming.score(activeMs, limit, mistakes);
+    }
+
+    public static boolean withinIssuedTime(Instant issuedAt, Instant receivedAt, long activeMs) {
+        return issuedAt != null && receivedAt != null && !receivedAt.isBefore(issuedAt) && activeMs >= 0
+                && activeMs <= Duration.between(issuedAt, receivedAt).toMillis() + 1000;
     }
 
     void store(String user, String attempt, String lesson, int stage, int points, int moves, int mistakes,
@@ -87,6 +91,9 @@ public class GameStageScores {
         private final JsonNode stageTimeLimits;
         private final List<Stage> cleared = new ArrayList<>();
         private long startedAt, finishedAt;
+        private long pauseStarted, pausedMs, stageStartedUnpausedMs;
+        private int currentStage;
+        private boolean outcomeBoundariesValid = true;
         private int moves, mistakes;
         private boolean valid, stageCleared;
 
@@ -94,11 +101,17 @@ public class GameStageScores {
             difficultyStage = difficulty.ordinal() + 1;
             this.limitSeconds = limitSeconds;
             stageTimeLimits = issuedInput.path("stageTimeLimits");
+            currentStage = issuedInput.path("mapStage").asInt(1);
         }
 
         public void accept(String kind, Map<String, Object> grade, long activeMs, int elapsedMs, int index, boolean paused) {
             switch (kind) {
-                case "started" -> valid = index == 0;
+                case "started" -> {
+                    valid = index == 0;
+                    stageStartedUnpausedMs = elapsedMs;
+                }
+                case "pause" -> pauseStarted = elapsedMs;
+                case "resume" -> pausedMs += elapsedMs - pauseStarted;
                 case "action" -> {
                     if (stageCleared) valid = false;
                     if (Boolean.TRUE.equals(grade.get("serverVerified")) && Boolean.TRUE.equals(grade.get("inputVerified"))) {
@@ -107,6 +120,11 @@ public class GameStageScores {
                     } else if (!CONTROLS.contains(grade.get("reason"))) valid = false;
                 }
                 case "stage_completed", "stage", "completed" -> {
+                    if (!"completed".equals(kind))
+                        outcomeBoundariesValid &= !paused && grade.get("clearedStage") instanceof Integer number
+                                && number == currentStage && number < 3 && validClock(activeMs, elapsedMs)
+                                && (!stageCleared || "stage".equals(kind) && activeMs == finishedAt)
+                                && LessonTiming.score(activeMs - startedAt, currentLimit(), mistakes) >= 0;
                     if (!valid || paused) return;
                     boolean terminal = "completed".equals(kind);
                     if ("stage".equals(kind) && !grade.containsKey("clearedStage")) {
@@ -132,12 +150,38 @@ public class GameStageScores {
                     }
                     if ("stage".equals(kind)) {
                         startedAt = activeMs;
+                        currentStage++;
+                        stageStartedUnpausedMs = (long) elapsedMs - pausedMs;
                         moves = mistakes = 0;
                         stageCleared = false;
                     }
                 }
                 default -> { }
             }
+        }
+
+        private int currentLimit() {
+            return stageTimeLimits.isArray() ? stageTimeLimits.path(currentStage - 1).asInt(0) : limitSeconds;
+        }
+
+        private boolean validClock(long activeMs, int elapsedMs) {
+            long unpausedElapsed = (long) elapsedMs - pausedMs;
+            return currentLimit() > 0 && activeMs >= startedAt && activeMs <= unpausedElapsed + 1000
+                    && activeMs - startedAt <= unpausedElapsed - stageStartedUnpausedMs + 1000;
+        }
+
+        /** Called before accepting the terminal, while the counters still describe the current stage. */
+        public AttemptOutcome terminalOutcome(AttemptStatus status, Integer timingVersion, boolean matchesGoal,
+                boolean paused, long activeMs, int elapsedMs, Instant issuedAt, Instant receivedAt) {
+            if (status == AttemptStatus.ABANDONED) return AttemptOutcome.reported(status, "reported_abandonment");
+            if (!Integer.valueOf(1).equals(timingVersion)) return AttemptOutcome.reported(status, "unknown_timing_rules");
+            if (!valid || !outcomeBoundariesValid || stageCleared || paused || !matchesGoal)
+                return AttemptOutcome.reported(status, "unverified_game_state");
+            if (!validClock(activeMs, elapsedMs) || !withinIssuedTime(issuedAt, receivedAt, activeMs))
+                return AttemptOutcome.reported(status, "unverified_clock");
+            boolean expired = LessonTiming.score(activeMs - startedAt, currentLimit(), mistakes) < 0;
+            return expired == (status == AttemptStatus.TIMED_OUT) ? AttemptOutcome.verified(status)
+                    : AttemptOutcome.reported(status, "clock_outcome_mismatch");
         }
 
         public List<Stage> cleared() {

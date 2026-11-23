@@ -1,0 +1,122 @@
+package edu.algoventure.service;
+
+import edu.algoventure.domain.ClassroomDeadline;
+import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.LessonConfiguration;
+import edu.algoventure.dto.response.GameNotification;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class GameNotificationService {
+    private final LearnerService learner;
+    private final JdbcTemplate jdbc;
+
+    @Transactional(readOnly = true)
+    public List<GameNotification> forLearner(Authentication auth) {
+        String userId = learner.user(auth);
+        var cards = new ArrayList<>(classroomCards(userId));
+        cards.addAll(latestMapResult(userId));
+        return cards;
+    }
+
+    private List<GameNotification> classroomCards(String userId) {
+        // Derive the current cards from official awards and the latest play. Repeated uploads
+        // or opening the bell on two devices cannot create a duplicate notification.
+        var now = Instant.now();
+        return jdbc.query("""
+                with assigned as (
+                    select a.id, a.class_id, t.title, a.due, l.algorithm_id as lesson,
+                           recipient.user_id, coalesce(c.award_recorded, false) as completed, c.completed_at
+                      from assignment_recipients recipient
+                      join assignments a on a.id = recipient.assignment_id
+                      join enrollments e on e.class_id = a.class_id and e.user_id = recipient.user_id
+                      join classrooms cl on cl.id = a.class_id
+                      join assignment_templates t on t.id = a.assignment_template_id
+                      join assignment_template_algorithms l on l.assignment_template_id = t.id
+                      left join completion_records c on c.assignment_id = a.id and c.user_id = recipient.user_id
+                           and c.lesson_id = l.algorithm_id
+                     where recipient.user_id = ? and a.status = 'Active'
+                       and a.archived_at is null and cl.archived_at is null
+                ), latest_play as (
+                    select distinct on (s.id, s.lesson) s.id, s.lesson, p.user_id, p.client_attempt_id,
+                           p.status, p.event_count, p.started_at
+                      from assigned s join learning_attempts p on p.user_id = s.user_id and p.lesson_id = s.lesson
+                       and p.metadata::jsonb->>'assignmentId' = s.id
+                     where not s.completed and p.metadata::jsonb->>'source' = 'classroom'
+                       and p.metadata::jsonb->>'mode' = 'play'
+                       and coalesce(p.metadata::jsonb->>'activity', 'minigame') = 'minigame'
+                     order by s.id, s.lesson, p.started_at desc, p.client_attempt_id desc
+                )
+                select class_id, id, title, due, null as lesson, 'assignment_completed' as kind, max(completed_at) as at
+                  from assigned group by class_id, id, title, due having bool_and(completed)
+                union all
+                select s.class_id, s.id, s.title, s.due, p.lesson, 'lesson_timed_out', event.occurred_at
+                  from latest_play p join assigned s on s.id = p.id and s.lesson = p.lesson
+                  join learning_interactions event on event.user_id = p.user_id
+                       and event.client_attempt_id = p.client_attempt_id and event.sequence_no = p.event_count
+                 where p.status = 'timed_out' and event.kind = 'timed_out'
+                   and event.evaluation::jsonb->'attemptOutcome' @>
+                       '{"schemaVersion":1,"status":"timed_out","verified":true}'::jsonb
+                order by at desc nulls last, id, lesson
+                """, (r, i) -> {
+            String kind = r.getString("kind");
+            if ("lesson_timed_out".equals(kind) && ClassroomDeadline.expired(r.getObject("due", LocalDate.class), now))
+                return null;
+            return new GameNotification(r.getString("class_id"), r.getString("id"), r.getString("title"),
+                    r.getString("lesson"), kind, null, null);
+        }, userId).stream().filter(Objects::nonNull).toList();
+    }
+
+    private List<GameNotification> latestMapResult(String userId) {
+        return jdbc.query("""
+                with latest as (
+                    select user_id, client_attempt_id, lesson_id, event_count, status, metadata::jsonb as meta
+                      from learning_attempts
+                     where user_id = ? and metadata::jsonb->>'source' = 'map'
+                       and metadata::jsonb->>'mode' = 'play' and metadata::jsonb->>'assignmentId' is null
+                       and coalesce(metadata::jsonb->>'activity', 'minigame') = 'minigame'
+                       and coalesce(metadata::jsonb->>'guestImported', 'false') = 'false'
+                     order by started_at desc, client_attempt_id desc limit 1
+                )
+                select p.client_attempt_id, p.lesson_id, p.status, g.difficulty, g.input_json::jsonb->>'mapStage' as map_stage
+                  from latest p join learning_interactions e on e.user_id = p.user_id
+                       and e.client_attempt_id = p.client_attempt_id and e.sequence_no = p.event_count
+                  join game_challenges g on g.id = coalesce(p.meta->>'serverChallengeId', p.client_attempt_id)
+                       and g.user_id = p.user_id and g.lesson_id = p.lesson_id and g.assignment_id is null
+                 where e.kind = p.status and p.status in ('completed','timed_out')
+                   and e.evaluation::jsonb->'attemptOutcome' @> '{"schemaVersion":1,"verified":true}'::jsonb
+                   and e.evaluation::jsonb#>>'{attemptOutcome,status}' = p.status
+                """, (r, i) -> new GameNotification(null, null, null, r.getString("lesson_id"),
+                "map_" + r.getString("status"), mapLevel(r.getString("lesson_id"), r.getString("map_stage"),
+                r.getString("difficulty")), r.getString("client_attempt_id")), userId);
+    }
+
+    private static Integer mapLevel(String lesson, String stage, String difficulty) {
+        if (LessonConfiguration.hasCourseStageTimeLimits(lesson)) {
+            // Older full-course attempts have no single stage to reopen.
+            return switch (Objects.toString(stage, "")) {
+                case "1" -> 0;
+                case "2" -> 1;
+                case "3" -> 2;
+                default -> null;
+            };
+        }
+        if (CollectionTrace.singleOperation(lesson)) return 0;
+        return switch (difficulty) {
+            case "easy" -> 0;
+            case "medium" -> 1;
+            case "hard" -> 2;
+            default -> null;
+        };
+    }
+}

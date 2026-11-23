@@ -59,6 +59,9 @@ public class UploadGameplayAttemptRequest {
     private int stage;
     @NotNull
     private Instant startedAt;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Min(1)
+    private Integer timingRulesVersion;
     @NotNull
     @Size(max = 10000)
     private List<@NotNull @Valid GameplayEventRequest> events;
