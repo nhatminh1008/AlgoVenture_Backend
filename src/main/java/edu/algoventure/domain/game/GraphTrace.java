@@ -15,6 +15,8 @@ import java.util.Set;
 
 public final class GraphTrace {
     public static final int ROAD_ACTION_VERSION = 1;
+    public static final int DFS_STACK_VERSION = 1;
+    public static final int DFS_UNIQUE_STACK_VERSION = 2;
     private static final Set<String> LESSONS = Set.of("graph-basics", "bfs", "dfs", "dijkstra");
     private static final String FULL = "AB AC BD BE CE CF DE EG FG";
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -32,7 +34,12 @@ public final class GraphTrace {
 
     public record Board(List<Edge> edges, int budget,
                         @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean manualDiscovery,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer roadActionVersion) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer roadActionVersion,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer dfsStackVersion) {
+        public Board(List<Edge> edges, int budget, boolean manualDiscovery, Integer roadActionVersion) {
+            this(edges, budget, manualDiscovery, roadActionVersion, null);
+        }
+
         public Board(List<Edge> edges, int budget, boolean manualDiscovery) {
             this(edges, budget, manualDiscovery, null);
         }
@@ -51,6 +58,10 @@ public final class GraphTrace {
 
     public static boolean supportsManualDiscovery(String lessonId) {
         return "bfs".equals(lessonId) || "dfs".equals(lessonId);
+    }
+
+    public static boolean supportsDfsStackVersion(int version) {
+        return version == DFS_STACK_VERSION || version == DFS_UNIQUE_STACK_VERSION;
     }
 
     public static Board board(String lessonId, int level) {
@@ -127,7 +138,9 @@ public final class GraphTrace {
 
     public static boolean validBoard(String lesson, Board board) {
         if (board.edges() == null || board.edges().isEmpty() || board.edges().size() > 21
-                || board.manualDiscovery() && !supportsManualDiscovery(lesson)) return false;
+                || board.manualDiscovery() && !supportsManualDiscovery(lesson)
+                || board.dfsStackVersion() != null && (!"dfs".equals(lesson)
+                    || !supportsDfsStackVersion(board.dfsStackVersion()))) return false;
         var used = new HashSet<Integer>();
         boolean roads = "graph-basics".equals(lesson);
         boolean weighted = roads || "dijkstra".equals(lesson);
@@ -155,8 +168,7 @@ public final class GraphTrace {
             case "graph-basics" -> roads(board, actions, true);
             case "bfs" -> board.manualDiscovery() ? breadthFirstDiscovery(board, actions, true)
                     : traversal(board, actions, false, true);
-            case "dfs" -> board.manualDiscovery() ? depthFirstDiscovery(board, actions, true)
-                    : traversal(board, actions, true, true);
+            case "dfs" -> depthFirst(board, actions, true);
             case "dijkstra" -> shortestPath(board, actions);
             default -> false;
         };
@@ -171,8 +183,7 @@ public final class GraphTrace {
                 case "graph-basics" -> roads(board, actions, false);
                 case "bfs" -> board.manualDiscovery() ? breadthFirstDiscovery(board, actions, false)
                         : traversal(board, actions, false, false);
-                case "dfs" -> board.manualDiscovery() ? depthFirstDiscovery(board, actions, false)
-                        : traversal(board, actions, true, false);
+                case "dfs" -> depthFirst(board, actions, false);
                 case "dijkstra" -> shortestPath(board, actions, false);
                 default -> false;
             };
@@ -247,6 +258,45 @@ public final class GraphTrace {
             } else return false;
         }
         return !requireComplete || visited == totalVertices;
+    }
+
+    private static boolean depthFirst(Board board, List<GameplayActionRequest> actions, boolean requireComplete) {
+        if (board.dfsStackVersion() == null)
+            return board.manualDiscovery() ? depthFirstDiscovery(board, actions, requireComplete)
+                    : traversal(board, actions, true, requireComplete);
+        if (!supportsDfsStackVersion(board.dfsStackVersion())) return false;
+
+        boolean uniqueStack = board.dfsStackVersion() == DFS_UNIQUE_STACK_VERSION;
+        var stack = new ArrayDeque<Integer>();
+        var visited = new HashSet<Integer>();
+        Set<Integer> discovered = uniqueStack ? new HashSet<>() : visited;
+        var candidates = new HashSet<Integer>();
+        int totalVertices = vertices(board);
+        stack.push(0);
+        if (uniqueStack) discovered.add(0);
+        for (var action : actions) {
+            if (action == null || action.index() == null || action.target() != null || visited.size() == totalVertices)
+                return false;
+            int vertex = action.index();
+            if ("push".equals(action.action())) {
+                if (!candidates.remove(vertex)) return false;
+                stack.push(vertex);
+                if (uniqueStack) discovered.add(vertex);
+            } else if ("visit".equals(action.action())) {
+                if (!candidates.isEmpty()) return false;
+                if (!uniqueStack) while (!stack.isEmpty() && visited.contains(stack.peek())) stack.pop();
+                if (stack.isEmpty() || stack.pop() != vertex || !visited.add(vertex)) return false;
+                var neighbors = board.edges().stream().map(edge -> edge.other(vertex))
+                    .filter(next -> next >= 0 && !discovered.contains(next))
+                    .sorted(Comparator.reverseOrder()).toList();
+                if (board.manualDiscovery()) candidates.addAll(neighbors);
+                else {
+                    neighbors.forEach(stack::push);
+                    if (uniqueStack) discovered.addAll(neighbors);
+                }
+            } else return false;
+        }
+        return !requireComplete || visited.size() == totalVertices;
     }
 
     private static boolean depthFirstDiscovery(Board board, List<GameplayActionRequest> actions, boolean requireComplete) {

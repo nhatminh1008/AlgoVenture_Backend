@@ -166,9 +166,12 @@ public class GameController {
                                                                                           @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
                                                                                           @RequestParam String client, @RequestParam int level,
                                                                                           @RequestParam(defaultValue = "false") boolean randomInput,
-                                                                                          @RequestParam(defaultValue = "false") boolean manualDiscovery) {
+                                                                                          @RequestParam(defaultValue = "false") boolean manualDiscovery,
+                                                                                          @RequestParam(defaultValue = "false") boolean dfsStack,
+                                                                                          @RequestParam(defaultValue = "1") int dfsStackVersion) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput, manualDiscovery));
+                .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput,
+                        manualDiscovery, dfsStack, dfsStackVersion));
     }
 
     // Cấp đề thử thách sắp xếp cho người chơi.

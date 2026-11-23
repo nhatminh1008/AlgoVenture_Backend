@@ -13,8 +13,17 @@ import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.domain.game.TreeTraversalTrace;
+import edu.algoventure.dto.request.AssignmentLessonConfigRequest;
+import edu.algoventure.dto.request.SaveAssignmentRequest;
+import edu.algoventure.dto.request.SaveClassroomRequest;
+import edu.algoventure.enums.AssignmentStatus;
+import edu.algoventure.enums.ClassroomLevel;
+import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.AccountService;
+import edu.algoventure.service.AssignmentService;
+import edu.algoventure.service.ClassroomService;
+import java.time.LocalDate;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -46,6 +55,8 @@ class GameplayLoggingIntegrationTest {
   @Autowired PersistenceFixture fixtures;
   @Autowired AccountService accounts;
   @Autowired GameChallengeRepository challenges;
+  @Autowired AssignmentService assignments;
+  @Autowired ClassroomService classrooms;
 
   @Test void generatedLinkedBoardsRetainTheExactNodesAndSupplyAtEveryStage() throws Exception {
     String token = register("generated.linked.boards@example.test");
@@ -209,6 +220,92 @@ class GameplayLoggingIntegrationTest {
     }
     assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
     assertEarned(id, level + 1, 950);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0,easy,2", "1,medium,2", "2,hard,2", "2,hard,1"})
+  void assignedDfsStackUsesIssuedDifficultyTimeAndVerifiedScore(int level, String difficulty, int version) throws Exception {
+    String email = "stack.dfs." + difficulty + "." + version + "@example.test";
+    String token = register(email);
+    String learner = accounts.byEmail(email).id();
+    String teacher = fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'", String.class);
+    String classroom = classrooms.save(teacher, null,
+        new SaveClassroomRequest("DFS Stack", "", ClassroomLevel.BASIC)).getId();
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", UUID.randomUUID().toString(), classroom, learner);
+    String assignment = assignments.save(teacher, null, new SaveAssignmentRequest(classroom, "DFS Stack", "",
+        AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("dfs"),
+        Map.of("dfs", new AssignmentLessonConfigRequest(80, GameDifficulty.fromValue(difficulty), null)))).getId();
+    var request = post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "dfs").param("client", "unity").param("randomInput", "true").param("dfsStack", "true")
+        .param("level", Integer.toString(level)).param("assignmentId", assignment);
+    boolean unique = version == GraphTrace.DFS_UNIQUE_STACK_VERSION;
+    if (unique) request.param("dfsStackVersion", Integer.toString(version));
+    var issued = json.readTree(mvc.perform(request).andExpect(status().isCreated())
+        .andExpect(jsonPath("$.timeLimitSeconds").value(80)).andReturn().getResponse().getContentAsString());
+    UUID id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var input = issued.path("graph");
+    assertEquals(version, input.path("dfsStackVersion").asInt());
+    assertEquals(level > 0, input.path("manualDiscovery").asBoolean());
+    var saved = challenges.findById(id.toString()).orElseThrow();
+    assertEquals(assignment, saved.getAssignmentId());
+    assertEquals(difficulty, saved.getDifficulty());
+    assertEquals(input, json.readTree(saved.getInputJson()));
+    fixtures.update("UPDATE game_challenges SET issued_at=issued_at-interval '10 seconds' WHERE id=?", id.toString());
+
+    var board = json.treeToValue(input, GraphTrace.Board.class);
+    var actions = new ArrayList<Map<String, Object>>();
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    var wrong = action(2, "visit", unique ? board.edges().getFirst().to() : 0, null, "rejected");
+    if (!unique) wrong.put("details", Map.of("gesture", "non_top_card"));
+    events.add(wrong);
+    var stack = new ArrayDeque<Integer>();
+    var visited = new HashSet<Integer>();
+    var discovered = new HashSet<Integer>();
+    stack.push(0);
+    discovered.add(0);
+    while (!stack.isEmpty()) {
+      int vertex = stack.pop();
+      if (!visited.add(vertex)) continue;
+      actions.add(Map.of("action", "visit", "index", vertex));
+      var neighbors = board.edges().stream().filter(edge -> edge.from() == vertex || edge.to() == vertex)
+          .map(edge -> edge.from() == vertex ? edge.to() : edge.from()).filter(next -> !visited.contains(next))
+          .sorted(Comparator.reverseOrder()).toList();
+      for (int neighbor : neighbors) {
+        if (unique && !discovered.add(neighbor)) continue;
+        stack.push(neighbor);
+        if (level > 0) actions.add(Map.of("action", "push", "index", neighbor));
+      }
+    }
+    for (var move : actions)
+      events.add(action(events.size() + 1, (String) move.get("action"), (Integer) move.get("index"), null, "accepted"));
+    assertEquals(level == 0 ? 4 : level == 1 ? 5 : 7, visited.size());
+    if (unique && level > 0)
+      assertEquals(visited.size() - 1, actions.stream().filter(move -> "push".equals(move.get("action"))).count());
+    var completed = timedLifecycle(events.size() + 1, "completed", 10_000);
+    completed.put("elapsedMs", 10_000);
+    events.add(completed);
+    var report = payload("dfs", input, events.subList(0, Math.min(4, events.size() - 1)));
+    report.put("assignmentId", assignment);
+    report.put("difficulty", difficulty);
+    report.put("serverChallengeId", id);
+    report.put("source", "classroom");
+    upload(token, id, report).andExpect(status().isOk());
+    report.put("events", events);
+    upload(token, id, report).andExpect(status().isOk());
+    var rows = read(token, id, "").path("events");
+    assertTrue(rows.get(1).path("evaluation").path("clientOutcomeMatches").asBoolean());
+    assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEarned(id, level + 1, 825);
+
+    var claim = Map.of("clientAttemptId", id, "assignmentId", assignment, "lessonId", "dfs", "stage", 1, "actions", actions);
+    for (int replay = 0; replay < 2; replay++) {
+      mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+          .content(json.writeValueAsString(claim))).andExpect(status().isOk())
+          .andExpect(jsonPath("$.attemptScore.timeScore").value(825)).andExpect(jsonPath("$.attemptScore.stars").value(3));
+    }
+    assertEquals(1, fixtures.scalar("SELECT count(*) FROM completion_records WHERE user_id=? AND assignment_id=? AND award_recorded",
+        Integer.class, learner, assignment));
   }
 
   @Test void overBudgetRoadDraftKeepsActionsAndEarnsTimeScoreAfterRemovingExtraRoads() throws Exception {

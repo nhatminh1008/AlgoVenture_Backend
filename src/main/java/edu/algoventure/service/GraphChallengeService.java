@@ -34,12 +34,15 @@ public class GraphChallengeService {
 
     @Transactional
     public IssuedGraphChallenge issue(Authentication auth, String lessonId, String assignmentId, String client, int level,
-                                      boolean randomInput, boolean manualDiscovery) {
+                                      boolean randomInput, boolean manualDiscovery, boolean dfsStack, int dfsStackVersion) {
         if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         boolean web = "web".equals(client);
         boolean generated = randomInput && "unity".equals(client);
+        boolean stackDfs = dfsStack && generated && "dfs".equals(lessonId);
+        if (stackDfs && !GraphTrace.supportsDfsStackVersion(dfsStackVersion))
+            throw ApplicationException.validationFailed("Phiên bản Stack của bài DFS không hợp lệ.");
         boolean webBasics = web && "graph-basics".equals(lessonId);
         if ((!web && !"unity".equals(client)) || level < 0 || level > 2 || (webBasics && level != 0)
                 || (!webBasics && !generated && assignmentId == null && level != 2)) {
@@ -57,9 +60,11 @@ public class GraphChallengeService {
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
                 ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
-        boolean manual = manualDiscovery && generated && GraphTrace.supportsManualDiscovery(lessonId) && level > 0;
+        boolean manual = generated && GraphTrace.supportsManualDiscovery(lessonId) && level > 0 && (stackDfs || manualDiscovery);
         var board = generated ? GraphTrace.generate(lessonId, level, manual) : GraphTrace.board(lessonId, level);
-        if (!web && "graph-basics".equals(lessonId))
+        if (stackDfs)
+            board = new GraphTrace.Board(board.edges(), board.budget(), manual, null, dfsStackVersion);
+        else if (!web && "graph-basics".equals(lessonId))
             board = new GraphTrace.Board(board.edges(), board.budget(), board.manualDiscovery(), GraphTrace.ROAD_ACTION_VERSION);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit));
         return new IssuedGraphChallenge(id, limit, generated ? board : null);

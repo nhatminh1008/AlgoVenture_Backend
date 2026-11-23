@@ -225,6 +225,46 @@ class GameplayPrefixTraceTest {
     }
   }
 
+  @Test void versionedDfsUsesLifoAndOnlyVisitsEachVertexOnceInACycle() {
+    var edges = List.of(new GraphTrace.Edge(0, 1, 1), new GraphTrace.Edge(0, 2, 1),
+        new GraphTrace.Edge(1, 2, 1), new GraphTrace.Edge(2, 3, 1));
+    var manual = new GraphTrace.Board(edges, 0, true, null, GraphTrace.DFS_STACK_VERSION);
+    var automatic = new GraphTrace.Board(edges, 0, false, null, GraphTrace.DFS_STACK_VERSION);
+    var moves = List.of(a("visit", 0), a("push", 2), a("push", 1), a("visit", 1),
+        a("push", 2), a("visit", 2), a("push", 3), a("visit", 3));
+    for (int i = 0; i <= moves.size(); i++)
+      assertTrue(GraphTrace.validatePrefix("dfs", manual, moves.subList(0, i)), "prefix " + i);
+    assertTrue(GraphTrace.verifies("dfs", manual, moves));
+    assertTrue(GraphTrace.verifies("dfs", automatic, moves.stream().filter(step -> step.action().equals("visit")).toList()));
+    assertFalse(GraphTrace.verifies("dfs", manual, moves.subList(0, moves.size() - 1)));
+    assertFalse(GraphTrace.validatePrefix("dfs", manual, List.of(a("visit", 0), a("push", 2), a("visit", 2))));
+    assertFalse(GraphTrace.validatePrefix("dfs", manual, List.of(a("visit", 0), a("push", 2), a("push", 1), a("visit", 2))));
+    assertFalse(GraphTrace.validatePrefix("dfs", manual, List.of(a("visit", 0), a("backtrack", 0))));
+    assertFalse(GraphTrace.validatePrefix("dfs", automatic, List.of(a("visit", 0), a("push", 2))));
+  }
+
+  @Test void uniqueDfsStackLeavesAlreadyDiscoveredNeighborsInTheirOriginalPositions() {
+    var edges = List.of(new GraphTrace.Edge(0, 1, 1), new GraphTrace.Edge(0, 2, 1),
+        new GraphTrace.Edge(1, 2, 1), new GraphTrace.Edge(1, 3, 1), new GraphTrace.Edge(2, 4, 1));
+    var manual = new GraphTrace.Board(edges, 0, true, null, GraphTrace.DFS_UNIQUE_STACK_VERSION);
+    var automatic = new GraphTrace.Board(edges, 0, false, null, GraphTrace.DFS_UNIQUE_STACK_VERSION);
+    var afterB = List.of(a("visit", 0), a("push", 2), a("push", 1), a("visit", 1));
+    var moves = new ArrayList<>(afterB);
+    moves.addAll(List.of(a("push", 3), a("visit", 3), a("visit", 2), a("push", 4), a("visit", 4)));
+    for (int i = 0; i <= moves.size(); i++)
+      assertTrue(GraphTrace.validatePrefix("dfs", manual, moves.subList(0, i)), "prefix " + i);
+    assertTrue(GraphTrace.verifies("dfs", manual, moves));
+    assertTrue(GraphTrace.verifies("dfs", automatic, moves.stream().filter(step -> step.action().equals("visit")).toList()));
+    var duplicate = new ArrayList<>(afterB);
+    duplicate.add(a("push", 2));
+    assertFalse(GraphTrace.validatePrefix("dfs", manual, duplicate));
+    var wrongTop = new ArrayList<>(afterB);
+    wrongTop.addAll(List.of(a("push", 3), a("visit", 2)));
+    assertFalse(GraphTrace.validatePrefix("dfs", manual, wrongTop));
+    assertFalse(GraphTrace.validatePrefix("dfs", automatic, List.of(a("visit", 0), a("visit", 1), a("visit", 2))));
+    assertFalse(GraphTrace.validBoard("bfs", manual));
+  }
+
   @Test void overBudgetRoadsAreValidDraftsButCannotFinish() {
     var board = GraphTrace.board("graph-basics", 0);
     var draft = List.of(a("build", 6), a("build", 0), a("build", 2), a("build", 5), a("build", 9));

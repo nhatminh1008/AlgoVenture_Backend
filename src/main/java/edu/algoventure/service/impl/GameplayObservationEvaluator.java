@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.GraphTrace;
@@ -357,6 +358,10 @@ public class GameplayObservationEvaluator {
     }
 
     private boolean validGesture(String lesson, JsonNode input, List<GameplayActionRequest> prefix, GameplayEventRequest event) {
+        if ("dfs".equals(lesson) && input.path("dfsStackVersion").asInt() == GraphTrace.DFS_STACK_VERSION
+                && event.getDetails() != null && event.getDetails().get("gesture") instanceof TextNode gesture
+                && "non_top_card".equals(gesture.asText()))
+            return false;
         Integer drop = integer(event.getTarget(), event.getDetails(), "target");
         if (drop != null && "selection".equals(lesson)) return drop == selectionDrop(directionalValues(input), prefix);
         if (drop != null && "insertion".equals(lesson))
@@ -521,7 +526,7 @@ public class GameplayObservationEvaluator {
                 return board.budget() == preset.budget() && edges.size() == preset.edges().size()
                         && edges.containsAll(preset.edges());
             })) return null;
-            return json.valueToTree(new GraphTrace.Board(edges, board.budget(), board.manualDiscovery()));
+            return json.valueToTree(new GraphTrace.Board(edges, board.budget(), board.manualDiscovery(), null, board.dfsStackVersion()));
         } else if (LinkedStructureTrace.supports(lesson)) {
             if (value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
             var preset = LinkedStructureTrace.preset(lesson, stage);
