@@ -3,6 +3,7 @@ name: Backend CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,13 +38,13 @@ jobs:
       - name: Verify backend
         run: ./mvnw --batch-mode --no-transfer-progress clean verify
         env:
-          TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/algoventure_test
+          TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/algoventure_test
           TEST_DB_USER: algoventure_test
           TEST_DB_PASSWORD: ci-test-password
       - name: Start the packaged API without personal configuration
         shell: bash
         env:
-          DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/algoventure_test
+          DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/algoventure_test
           DB_USER: algoventure_test
           DB_PASSWORD: ci-test-password
           SEED_ENABLED: 'false'
@@ -65,3 +66,19 @@ jobs:
           done
           cat backend-smoke.log
           exit 1
+      - name: Upload test and smoke reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-tests-${{ github.sha }}
+          path: |
+            target/surefire-reports/*.xml
+            target/failsafe-reports/*.xml
+            backend-smoke.log
+          if-no-files-found: warn
+      - name: Upload Backend JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: algoventure-backend-${{ github.sha }}
+          path: target/algoventure-api-0.1.0.jar
+          if-no-files-found: error
