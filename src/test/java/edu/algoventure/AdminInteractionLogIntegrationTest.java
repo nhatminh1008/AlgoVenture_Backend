@@ -1,7 +1,6 @@
 package edu.algoventure;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminInteractionLog;
 import java.util.List;
 import java.util.Map;
@@ -34,31 +33,35 @@ class AdminInteractionLogIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired AccountService accounts;
     @Autowired AdminInteractionLog log;
     @Autowired JdbcTemplate db;
 
     @Test
     void exposesOnlyStableCodesAndGameplayFieldsEvenForHistoricalEvents() throws Exception {
-        String owner = accounts.byEmail(INSTRUCTOR).id();
-        String another = accounts.byEmail(ADMIN).id();
+        String owner = registerLearner();
+        String another = registerLearner();
+        String unrelated = registerLearner();
         String attempt = addEvent(owner, "move", "{\"correct\":false,\"email\":\"private@example.test\"}");
         addEvent(owner, "move", "{\"correct\":true}");
         addEvent(owner, "pause", "");
         addEvent(another, "started", "{}");
+        addEvent(unrelated, "move", "{}");
 
         log.run(null);
-        String code = log.page(0, null).events().stream()
-                .filter(event -> "move".equals(event.eventKind())).findFirst().orElseThrow().playerCode();
+        String code = playerCode(owner);
+        String anotherCode = playerCode(another);
         assertTrue(code.matches("[0-9a-f]{64}"));
+        assertNotEquals(code, anotherCode);
         log.registerPlayer(owner);
         log.run(null);
-        assertEquals(owner, db.queryForObject(
-                "SELECT user_id FROM gameplay_log_player_codes WHERE player_code = ?", String.class, code));
-        assertEquals(2, log.page(0, null).events().stream().map(AdminInteractionLog.Event::playerCode).distinct().count());
-        assertEquals(List.of(false, true), log.page(0, code).events().stream()
+        assertEquals(code, playerCode(owner));
+        assertEquals(List.of("started"), log.page(0, anotherCode).events().stream()
+                .map(AdminInteractionLog.Event::eventKind).toList());
+        var ownerEvents = log.page(0, code).events();
+        assertEquals(3, ownerEvents.size());
+        assertEquals(List.of(false, true), ownerEvents.stream()
                 .filter(event -> "move".equals(event.eventKind())).map(AdminInteractionLog.Event::correct).toList());
-        assertNull(log.page(0, code).events().stream()
+        assertNull(ownerEvents.stream()
                 .filter(event -> "pause".equals(event.eventKind())).findFirst().orElseThrow().correct());
 
         MockHttpSession admin = login(ADMIN, "Admin@Test123");
@@ -83,6 +86,20 @@ class AdminInteractionLogIntegrationTest {
         mvc.perform(get(PATH).session(login(INSTRUCTOR, "Instructor@Test123"))).andExpect(status().isForbidden());
         mvc.perform(get(PATH).session(admin).param("playerCode", owner)).andExpect(status().isBadRequest());
         mvc.perform(get(PATH + "/" + code + "/identity").session(admin)).andExpect(status().isNotFound());
+    }
+
+    private String registerLearner() throws Exception {
+        var response = mvc.perform(post("/api/game/auth/register")
+                .contentType("application/json").content(json.writeValueAsString(Map.of(
+                        "email", UUID.randomUUID() + "@example.test",
+                        "password", "Learner@12345", "fullName", "Interaction log learner"))))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        return json.readTree(response.getContentAsString()).path("userId").asText();
+    }
+
+    private String playerCode(String userId) {
+        return db.queryForObject("SELECT player_code FROM gameplay_log_player_codes WHERE user_id = ?",
+                String.class, userId);
     }
 
     private String addEvent(String owner, String kind, String evaluation) {
