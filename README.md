@@ -236,6 +236,8 @@ Bootstrap tự động và các script PowerShell là tiện ích phát triển 
 
 Project Vercel dùng thư mục gốc của repo này. `vercel.json` chọn preset Container và `Dockerfile` đóng gói Spring Boot bằng Java 21. Container phục vụ trực tiếp các đường dẫn `/api`. [Vercel Container Runtime](https://vercel.com/docs/functions/runtimes/container)
 
+Backend chạy ở Singapore (`sin1`), cùng vùng với database Neon (`ap-southeast-1`). Trong profile `vercel`, Tomcat mở cổng TCP khi khởi tạo để Vercel kết nối được trong lúc Spring chờ database. Các yêu cầu HTTP chờ Flyway và Hibernate khởi tạo xong mới được xử lý.
+
 1. Kết nối **database Neon hiện có** với project `algoventure` và chọn môi trường **Production**. Profile `vercel` dùng các biến mặc định `PGHOST`, `PGUSER`, `PGDATABASE` và `PGPASSWORD`. Flyway dùng `PGHOST_UNPOOLED` khi có. Nếu nhóm cấu hình kết nối thủ công, dùng `DB_URL` dạng JDBC có TLS, `DB_USER` và `DB_PASSWORD`. [Biến môi trường Neon trên Vercel](https://neon.com/docs/guides/vercel-managed-integration)
 2. Trong **Settings → Environment Variables**, thêm biến Sensitive `GAME_JWT_SIGNING_KEY_BASE64` vào Production. Giá trị là khóa riêng RSA PKCS#8 dạng DER mã hóa Base64 một dòng. Dùng cùng khóa cho các lần deploy để giữ phiên Unity. Các lệnh PowerShell 7 dưới đây tạo khóa mới và sao chép thẳng vào clipboard.
 
