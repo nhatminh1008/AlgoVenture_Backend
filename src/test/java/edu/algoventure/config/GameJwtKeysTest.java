@@ -52,6 +52,20 @@ class GameJwtKeysTest {
         assertFalse(Files.exists(replica));
     }
 
+    @Test void hostedReplicasVerifyTheSameGameTokenWithoutLocalStorage() throws Exception {
+        var first = GameJwtKeys.load("", directory);
+        var secret = Base64.getEncoder().encodeToString(first.getPrivate().getEncoded());
+        var replicaDirectory = directory.resolve("cloud");
+        var config = new JwtConfig();
+        var replica = config.keyPair("", secret, replicaDirectory);
+        var claims = JwtClaimsSet.builder().subject("learner").build();
+        var token = config.jwtEncoder(first).encode(JwtEncoderParameters.from(claims));
+        assertEquals("learner", config.jwtDecoder(replica).decode(token.getTokenValue()).getSubject());
+        assertFalse(Files.exists(replicaDirectory));
+        assertThrows(GeneralSecurityException.class, () -> config.keyPair("", "invalid!", replicaDirectory));
+        assertThrows(GeneralSecurityException.class, () -> config.keyPair("", "", replicaDirectory));
+    }
+
     @Test void simultaneousFirstStartsUseOneSigningKey() throws Exception {
         var start = new CountDownLatch(1);
         try (var workers = Executors.newFixedThreadPool(6)) {

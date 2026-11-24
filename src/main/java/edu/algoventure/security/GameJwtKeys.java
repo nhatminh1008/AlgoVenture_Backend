@@ -74,8 +74,20 @@ public final class GameJwtKeys {
             String pem = new String(encoded, StandardCharsets.US_ASCII).strip();
             String begin = "-----BEGIN PRIVATE KEY-----", end = "-----END PRIVATE KEY-----";
             if (!pem.startsWith(begin) || !pem.endsWith(end)) throw new IOException("Expected a PKCS#8 private key.");
-            encoded = Base64.getDecoder().decode(pem.substring(begin.length(), pem.length() - end.length()).replaceAll("\\s", ""));
+            return fromBase64(pem.substring(begin.length(), pem.length() - end.length()).replaceAll("\\s", ""));
         }
+        return fromDer(encoded);
+    }
+
+    public static KeyPair fromBase64(String value) throws GeneralSecurityException {
+        try {
+            return fromDer(Base64.getDecoder().decode(value.strip()));
+        } catch (IllegalArgumentException ex) {
+            throw new GeneralSecurityException("Expected a Base64-encoded PKCS#8 signing key.", ex);
+        }
+    }
+
+    private static KeyPair fromDer(byte[] encoded) throws GeneralSecurityException {
         var factory = KeyFactory.getInstance("RSA");
         var privateKey = factory.generatePrivate(new PKCS8EncodedKeySpec(encoded));
         if (!(privateKey instanceof RSAPrivateCrtKey rsa) || rsa.getModulus().bitLength() < 2048)

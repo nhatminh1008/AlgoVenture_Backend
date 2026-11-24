@@ -27,8 +27,10 @@ public class JwtConfig {
 
     @Bean
     public KeyPair keyPair(@Value("${app.auth.game-jwt.signing-key-file:}") String keyFile,
+                           @Value("${app.auth.game-jwt.signing-key-base64:#{null}}") String keyBase64,
                            @Value("${app.auth.game-jwt.local-directory:.runtime}") Path localDirectory)
             throws IOException, GeneralSecurityException {
+        if (keyBase64 != null) return GameJwtKeys.fromBase64(keyBase64);
         return GameJwtKeys.load(keyFile, localDirectory);
     }
 

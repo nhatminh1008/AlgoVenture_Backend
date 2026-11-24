@@ -232,6 +232,25 @@ Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEE
 
 Bootstrap tự động và các script PowerShell là tiện ích phát triển Windows. Database local mặc định bắt đầu tìm cổng ở **55433** khi bootstrap tự động; PostgreSQL có sẵn thường dùng **5432**. URL trong cấu hình local xác định database thực tế. Production cần HTTPS, `COOKIE_SECURE=true`, seed tắt sau bootstrap và reverse proxy `/api` cùng origin với frontend.
 
+### Chạy backend trên Vercel với Neon
+
+Project Vercel dùng thư mục gốc của repo này. `vercel.json` chọn preset Container và `Dockerfile` đóng gói Spring Boot bằng Java 21. Container phục vụ trực tiếp các đường dẫn `/api`. [Vercel Container Runtime](https://vercel.com/docs/functions/runtimes/container)
+
+1. Kết nối **database Neon hiện có** với project `algoventure` và chọn môi trường **Production**. Profile `vercel` dùng các biến mặc định `PGHOST`, `PGUSER`, `PGDATABASE` và `PGPASSWORD`. Flyway dùng `PGHOST_UNPOOLED` khi có. Nếu nhóm cấu hình kết nối thủ công, dùng `DB_URL` dạng JDBC có TLS, `DB_USER` và `DB_PASSWORD`. [Biến môi trường Neon trên Vercel](https://neon.com/docs/guides/vercel-managed-integration)
+2. Trong **Settings → Environment Variables**, thêm biến Sensitive `GAME_JWT_SIGNING_KEY_BASE64` vào Production. Giá trị là khóa riêng RSA PKCS#8 dạng DER mã hóa Base64 một dòng. Dùng cùng khóa cho các lần deploy để giữ phiên Unity. Các lệnh PowerShell 7 dưới đây tạo khóa mới và sao chép thẳng vào clipboard.
+
+   ```powershell
+   $signingKey = [System.Security.Cryptography.RSA]::Create()
+   try {
+       $signingKey.KeySize = 2048
+       Set-Clipboard -Value ([Convert]::ToBase64String($signingKey.ExportPkcs8PrivateKey()))
+   } finally {
+       $signingKey.Dispose()
+   }
+   ```
+
+3. Kiểm tra database/nhánh Neon đã chọn trước khi deploy. Spring Boot áp dụng các migration Flyway còn thiếu khi khởi động. Sau khi deploy, kiểm tra `/api/health` và `/api/game/settings` trên tên miền Production. Cả hai phải trả HTTP 200 và JSON. Unity dùng URL gốc `https://algoventure.vercel.app`.
+
 ## Đổi mật khẩu khi đã đăng nhập
 
 Portal gửi `POST /api/auth/change-password` cùng cookie phiên và CSRF. Unity gửi `POST /api/game/auth/change-password` cùng JWT. Cả hai nhận `currentPassword` và `newPassword`. Khi đổi thành công, API trả `204` và các phiên cũ hết hiệu lực.
