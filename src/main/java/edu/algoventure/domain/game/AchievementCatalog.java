@@ -45,10 +45,10 @@ public final class AchievementCatalog {
             new Definition("assignments-5", "classroom", "Năm bộ bài giao", "Hoàn thành 5 bộ thử thách được giao khác nhau.", "Five Assignments", "Complete five distinct assigned challenge sets.", Metric.ASSIGNMENTS, 5, ""),
             new Definition("quiz-first", "classroom", "Nộp quiz đầu tiên", "Nộp một bài trắc nghiệm của lớp.", "First Quiz", "Submit a classroom quiz.", Metric.QUIZZES, 1, ""),
             new Definition("quiz-perfect", "classroom", "Quiz hoàn hảo", "Trả lời đúng tất cả câu hỏi trong một bài trắc nghiệm của lớp.", "Perfect Quiz", "Answer every question correctly on a classroom quiz.", Metric.PERFECT_QUIZ, 1, ""),
-            new Definition("three-stars", "practice", "Ba sao", "Đạt 3 sao trong một lượt chơi được máy chủ xác nhận.", "Three Stars", "Earn three stars on a server-confirmed attempt.", Metric.THREE_STARS, 1, ""),
-            new Definition("practice-first", "practice", "Luyện thêm", "Hoàn thành một bài luyện bổ sung Bubble Sort được máy chủ xác nhận.", "Extra Practice", "Complete a server-confirmed supplementary Bubble Sort exercise.", Metric.EXTRA_PRACTICE, 1, ""),
-            new Definition("sandbox-first", "practice", "Thử tài Sandbox", "Trả lời đủ 10 câu trong một lượt thử thách Sandbox trên thiết bị này.", "Sandbox Challenger", "Answer all 10 questions in a Sandbox challenge on this device.", Metric.LOCAL_SANDBOX, 1, ""),
-            new Definition("sandbox-perfect", "practice", "Sandbox hoàn hảo", "Trả lời đúng cả 10 câu trong một lượt thử thách Sandbox trên thiết bị này.", "Sandbox Perfect", "Answer all 10 questions correctly in a Sandbox challenge on this device.", Metric.LOCAL_SANDBOX, 10, ""));
+            new Definition("three-stars", "practice", "Ba sao", "Đạt 3 sao trong một lượt thử thách.", "Three Stars", "Earn three stars in a challenge.", Metric.THREE_STARS, 1, ""),
+            new Definition("practice-first", "practice", "Luyện thêm", "Hoàn thành một bài luyện thêm Bubble Sort.", "Extra Practice", "Complete an extra Bubble Sort practice exercise.", Metric.EXTRA_PRACTICE, 1, ""),
+            new Definition("sandbox-first", "practice", "Thử tài Sandbox", "Trả lời đủ 10 câu trong một thử thách Sandbox.", "Sandbox Challenger", "Answer all 10 questions in a Sandbox challenge.", Metric.LOCAL_SANDBOX, 1, ""),
+            new Definition("sandbox-perfect", "practice", "Sandbox hoàn hảo", "Trả lời đúng cả 10 câu trong một thử thách Sandbox.", "Sandbox Perfect", "Answer all 10 questions correctly in a Sandbox challenge.", Metric.LOCAL_SANDBOX, 10, ""));
 
     public static final Map<String, Definition> BY_ID = DEFINITIONS.stream()
             .collect(Collectors.toUnmodifiableMap(Definition::id, Function.identity()));
