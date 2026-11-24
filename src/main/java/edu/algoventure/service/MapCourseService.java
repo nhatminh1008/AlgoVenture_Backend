@@ -33,6 +33,18 @@ public class MapCourseService {
     private static final List<String> MATRIX = List.of(
             "matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs");
 
+    private static final String LEGACY_PREFIX = """
+            SELECT s.lesson_id, s.client_attempt_id, MAX(s.stage) AS stage, SUM(s.valid_moves) AS moves,
+                   SUM(s.verified_errors) AS errors, MAX(s.earned_at) AS earned
+            FROM game_stage_scores s
+            JOIN game_challenges c ON c.id = s.client_attempt_id AND c.user_id = s.user_id AND c.lesson_id = s.lesson_id
+            WHERE s.user_id = ? AND s.ranked AND NOT s.terminal AND s.stage IN (1, 2) AND c.assignment_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM completion_records r WHERE r.user_id = s.user_id
+                    AND r.lesson_id = s.lesson_id AND r.assignment_id IS NULL AND r.award_recorded)
+                AND NOT EXISTS (SELECT 1 FROM game_map_courses r WHERE r.user_id = s.user_id AND r.lesson_id = s.lesson_id)
+            GROUP BY s.lesson_id, s.client_attempt_id HAVING COUNT(*) = MAX(s.stage)
+            """;
+
     private final AccountRepository accounts;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
@@ -69,34 +81,49 @@ public class MapCourseService {
                 SELECT lesson_id, cleared_stage FROM game_map_courses WHERE user_id = ? AND cleared_stage < 3
                 """, (row, index) -> Map.entry(row.getString(1), row.getInt(2)), userId)
                 .forEach(row -> result.put(row.getKey(), row.getValue()));
+        if (treeEnabled)
+            jdbc.query("SELECT lesson_id, MAX(stage) FROM (" + LEGACY_PREFIX + ") AS prefix GROUP BY lesson_id",
+                    (row, index) -> Map.entry(row.getString(1), row.getInt(2)), userId)
+                    .forEach(row -> { if (TREE.contains(row.getKey())) result.put(row.getKey(), row.getValue()); });
         return result;
     }
 
     @Transactional
-    public Issued issue(String userId, String lessonId) {
+    public Issued issue(String userId, String lessonId, Integer requestedStage) {
         if (!LessonConfiguration.hasCourseStageTimeLimits(lessonId)) throw new ResourceNotFoundException();
+        if (requestedStage != null && (!TREE.contains(lessonId) || requestedStage < 1 || requestedStage > 3))
+            throw ApplicationException.validationFailed("Mức độ khó không hợp lệ.");
         accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
-        var active = jdbc.query("""
+        // A completed learner may replay any Tree stage, including a legacy completion predating courses.
+        boolean completedReplay = requestedStage != null && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM completion_records
+                    WHERE user_id = ? AND lesson_id = ? AND assignment_id IS NULL AND award_recorded)
+                """, Boolean.class, userId, lessonId));
+        var matching = jdbc.query("""
                 SELECT id, cleared_stage, valid_moves, verified_errors, plan_json FROM game_map_courses
-                WHERE user_id = ? AND lesson_id = ? AND cleared_stage < 3
+                WHERE user_id = ? AND lesson_id = ? AND (cleared_stage = 3) = ?
+                ORDER BY id LIMIT 1
                 """, (row, index) -> new Course(row.getString(1),
-                new Progress(row.getInt(2), row.getInt(3), row.getInt(4)), row.getString(5)), userId, lessonId);
+                new Progress(row.getInt(2), row.getInt(3), row.getInt(4)), row.getString(5)), userId, lessonId, completedReplay);
         Course course;
-        if (active.isEmpty()) {
+        if (matching.isEmpty()) {
             if (!(TREE.contains(lessonId) ? treeEnabled : matrixEnabled)) throw new ResourceNotFoundException();
             var limits = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-            var progress = legacyProgress(userId, lessonId);
+            var progress = completedReplay ? new Progress(3, 0, 0) : legacyProgress(userId, lessonId);
             var plan = plan(lessonId, limits);
             course = new Course(portal.id(), progress, portal.encode(plan));
             jdbc.update("""
                     INSERT INTO game_map_courses(id, user_id, lesson_id, cleared_stage, valid_moves, verified_errors, plan_json)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, course.id(), userId, lessonId, progress.stage(), progress.moves(), progress.errors(), course.plan());
-        } else course = active.getFirst();
+        } else course = matching.getFirst();
 
-        int stage = course.progress().stage() + 1;
+        int nextStage = course.progress().stage() + 1;
+        int stage = requestedStage == null ? nextStage : requestedStage;
+        if (stage > nextStage)
+            throw ApplicationException.validationFailed("Hãy hoàn thành chặng trước của bài học.");
         var input = (ObjectNode) portal.decode(course.plan(), JsonNode.class);
         input.put("mapCourseId", course.id());
         input.put("mapStage", stage);
@@ -129,18 +156,8 @@ public class MapCourseService {
     private Progress legacyProgress(String userId, String lessonId) {
         // Import a verified contiguous prefix from a single old map attempt. Terminal scores and classwork
         // are excluded, and a completed lesson or an existing course keeps its established replay behavior.
-        var scores = jdbc.query("""
-                SELECT MAX(s.stage), SUM(s.valid_moves), SUM(s.verified_errors)
-                FROM game_stage_scores s
-                JOIN game_challenges c ON c.id = s.client_attempt_id AND c.user_id = s.user_id AND c.lesson_id = s.lesson_id
-                WHERE s.user_id = ? AND s.lesson_id = ? AND s.ranked AND NOT s.terminal
-                    AND s.stage IN (1, 2) AND c.assignment_id IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM completion_records r WHERE r.user_id = s.user_id
-                        AND r.lesson_id = s.lesson_id AND r.assignment_id IS NULL AND r.award_recorded)
-                    AND NOT EXISTS (SELECT 1 FROM game_map_courses r WHERE r.user_id = s.user_id AND r.lesson_id = s.lesson_id)
-                GROUP BY s.client_attempt_id HAVING COUNT(*) = MAX(s.stage)
-                ORDER BY MAX(s.stage) DESC, MAX(s.earned_at) DESC, s.client_attempt_id
-                LIMIT 1
+        var scores = jdbc.query("SELECT stage, moves, errors FROM (" + LEGACY_PREFIX + """
+                ) AS prefix WHERE lesson_id = ? ORDER BY stage DESC, earned DESC, client_attempt_id LIMIT 1
                 """, (row, index) -> new Progress(row.getInt(1), row.getInt(2), row.getInt(3)), userId, lessonId);
         return scores.isEmpty() ? new Progress(0, 0, 0) : scores.getFirst();
     }

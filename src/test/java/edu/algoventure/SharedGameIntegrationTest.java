@@ -834,6 +834,36 @@ class SharedGameIntegrationTest {
     submitMapStage(token, resumed, 3).andExpect(status().isOk()).andExpect(jsonPath("$.completed.matrix").value(true));
   }
 
+  @Test void treeStagePickerLocksFutureStagesAndReplaysPartialAndLegacyCourses() throws Exception {
+    var auth = register("map-tree-choice@example.test");
+    String token = bearer(auth);
+    String uid = auth.path("userId").asText();
+    treeMapStage(token, 1).andExpect(status().isCreated()).andExpect(jsonPath("$.mapStage").value(1));
+    treeMapStage(token, 2).andExpect(status().isBadRequest());
+    treeMapStage(token, 3).andExpect(status().isBadRequest());
+    treeMapStage(token, 4).andExpect(status().isBadRequest());
+    fixtures.update("UPDATE game_map_courses SET cleared_stage=1 WHERE user_id=? AND lesson_id='tree-basics'", uid);
+    treeMapStage(token, 1).andExpect(status().isCreated()).andExpect(jsonPath("$.mapStage").value(1));
+    treeMapStage(token, 2).andExpect(status().isCreated()).andExpect(jsonPath("$.mapStage").value(2));
+    treeMapStage(token, 3).andExpect(status().isBadRequest());
+    assertEquals(1, getState(token).path("mapCourseStages").path("tree-basics").intValue());
+
+    fixtures.update("""
+        INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
+        VALUES (?,?,'tree-basics',1,now(),true,false)
+        """, store.id(), uid);
+    for (int stage : List.of(3, 1, 2, 3))
+      treeMapStage(token, stage).andExpect(status().isCreated()).andExpect(jsonPath("$.mapStage").value(stage));
+    assertEquals(1, fixtures.scalar("SELECT COUNT(*) FROM game_map_courses WHERE user_id=? AND cleared_stage=3", Integer.class, uid));
+    mvc.perform(post("/api/game/me/map-course-challenges").header("Authorization", token).param("lessonId", "tree-basics"))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.mapStage").value(2));
+  }
+
+  private ResultActions treeMapStage(String token, int stage) throws Exception {
+    return mvc.perform(post("/api/game/me/map-course-challenges").header("Authorization", token)
+        .param("lessonId", "tree-basics").param("stage", Integer.toString(stage)));
+  }
+
   private JsonNode matrixMapStage(String token, int stage) throws Exception {
     return json.readTree(mvc.perform(post("/api/game/me/map-course-challenges").header("Authorization", token)
         .param("lessonId", "matrix")).andExpect(status().isCreated()).andExpect(jsonPath("$.mapStage").value(stage))

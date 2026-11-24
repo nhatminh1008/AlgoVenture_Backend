@@ -99,9 +99,10 @@ public class GameController {
     }
 
     @PostMapping("/me/map-course-challenges")
-    public ResponseEntity<MapCourseService.Issued> issueMapCourse(Authentication authentication, @RequestParam String lessonId) {
+    public ResponseEntity<MapCourseService.Issued> issueMapCourse(Authentication authentication, @RequestParam String lessonId,
+                                                                 @RequestParam(required = false) Integer stage) {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
-                .body(mapCourses.issue(gameService.user(authentication), lessonId));
+                .body(mapCourses.issue(gameService.user(authentication), lessonId, stage));
     }
 
     // Cập nhật hồ sơ trong game của người chơi.
