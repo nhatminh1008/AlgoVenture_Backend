@@ -195,7 +195,7 @@ public class GameplayObservationEvaluator {
             if (unavailable != null) return unavailable(result, unavailable);
             if (paused) return unavailable(result, "action_while_paused");
             if ((CollectionMixedTrace.supports(lesson)
-                    || CollectionTrace.singleOperation(lesson) && input.path("collectionRulesVersion").asInt() == 1)
+                    || CollectionTrace.singleOperation(lesson) && input.has("collectionRulesVersion"))
                     && completionVerified())
                 return unavailable(result, "collection_already_completed");
             Integer index = integer(event.getIndex(), event.getDetails(), "index");
@@ -438,8 +438,8 @@ public class GameplayObservationEvaluator {
                 int inspected = prefix.get(step - phase).index();
                 context.put("inspectedEven", CollectionMixedTrace.isEven(input.path("input").get(inspected).asInt()));
             }
-        } else if (CollectionTrace.singleOperation(lesson) && input.path("collectionRulesVersion").asInt() == 1) {
-            context.put("collectionRulesVersion", 1);
+        } else if (CollectionTrace.singleOperation(lesson) && input.has("collectionRulesVersion")) {
+            context.put("collectionRulesVersion", input.get("collectionRulesVersion").intValue());
             context.put("inputSize", input.path("input").size());
             context.put("step", prefix.size());
         } else {
@@ -520,8 +520,11 @@ public class GameplayObservationEvaluator {
                     normalized.set("goal", json.valueToTree(goal));
                 }
             }
-            if (CollectionTrace.singleOperation(lesson) && value.path("collectionRulesVersion").asInt() == 1)
-                normalized.put("collectionRulesVersion", 1);
+            if (CollectionTrace.singleOperation(lesson) && value.hasNonNull("collectionRulesVersion")) {
+                int version = value.get("collectionRulesVersion").asInt(-1);
+                if (version != CollectionTrace.SINGLE_PEEK_VERSION && version != CollectionTrace.DRAIN_PEEK_VERSION) return null;
+                normalized.put("collectionRulesVersion", version);
+            }
             normalized.set("input", json.valueToTree(values));
         } else if (GraphTrace.supports(lesson)) {
             var board = json.convertValue(value, GraphTrace.Board.class);
@@ -705,7 +708,7 @@ public class GameplayObservationEvaluator {
             }
             if (CollectionTrace.singleOperation(lesson))
                 return CollectionTrace.validatePrefix(lesson, input.path("input").size(), actions,
-                        input.path("collectionRulesVersion").asInt() == 1);
+                        input.path("collectionRulesVersion").asInt());
             if (GraphTrace.supports(lesson))
                 return GraphTrace.validatePrefix(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
             if ("linked-reversal".equals(lesson))
@@ -735,7 +738,7 @@ public class GameplayObservationEvaluator {
             if (CollectionMixedTrace.supports(lesson)) return collectionSolution(lesson, input).equals(actions);
             if (CollectionTrace.singleOperation(lesson))
                 return CollectionTrace.verifies(lesson, input.path("input").size(), actions,
-                        input.path("collectionRulesVersion").asInt() == 1);
+                        input.path("collectionRulesVersion").asInt());
             if (GraphTrace.supports(lesson))
                 return GraphTrace.verifies(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
             if ("linked-reversal".equals(lesson))

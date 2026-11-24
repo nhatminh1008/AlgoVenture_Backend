@@ -224,6 +224,8 @@ Backend tự phát lại quy tắc để chấm thao tác; `clientOutcome` chỉ
 
 ## Cấu hình máy khác hoặc triển khai
 
+Backend local tự tạo khóa ký phiên game tại `.runtime/game-jwt.pk8` khi chạy lần đầu. Để giữ phiên khi thay container hoặc cân bằng tải, đặt `GAME_JWT_SIGNING_KEY_FILE` trỏ tới cùng một khóa RSA PKCS#8 (PEM hoặc DER, ít nhất 2048 bit) do hệ thống quản lý secret cung cấp cho mọi replica của cùng môi trường. Giữ khóa trên volume bền vững, chỉ cấp quyền đọc cho tài khoản dịch vụ. Khi nâng cấp từ bản sinh khóa trong bộ nhớ hoặc khi thay khóa, người chơi cần đăng nhập lại một lần.
+
 Làm theo một trong hai cách thiết lập ở đầu README. Khi triển khai, đặt `APP_DEV_BOOTSTRAP_ENABLED=false`, cung cấp `DB_URL`, `DB_USER`, `DB_PASSWORD` qua môi trường và dùng PostgreSQL do hạ tầng quản lý. Không commit `.runtime/application-local.properties`, `.runtime/dev-secrets.json`, dữ liệu PostgreSQL hoặc mật khẩu thật.
 
 Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEED_ENABLED=true`, `SEED_ADMIN_PASSWORD` và `SEED_INSTRUCTOR_PASSWORD` (ít nhất 10 ký tự), rồi tắt seed sau lần chạy đầu tiên. Dữ liệu tài khoản cũ không bị đổi mật khẩu.

@@ -202,6 +202,36 @@ class GameplayObservationEvaluatorTest {
     assertEquals(true, merge.evaluate(join).get("correct"));
   }
 
+  @Test void drainPeekSeparatesReadsFromRemovalsAndPreservesVersionedLogs() {
+    for (String lesson : List.of("stack-peek", "queue-peek")) {
+      var input = List.of(5, 5, 8);
+      boolean stack = lesson.startsWith("stack-");
+      int first = stack ? input.size() - 1 : 0;
+      String remove = stack ? "pop" : "dequeue";
+      var end = event(null, null, null, null);
+      end.setKind("completed");
+      var v1 = json.valueToTree(Map.of("input", input, "collectionRulesVersion", 1));
+      var old = evaluator.start(lesson, 1, v1, true);
+      old.evaluate(event("peek", first, null, "accepted"));
+      assertEquals(true, old.evaluate(end).get("completionVerified"));
+      var v2 = json.valueToTree(Map.of("input", input, "collectionRulesVersion", 2));
+      var session = evaluator.start(lesson, 1, v2, true);
+      assertEquals(false, session.evaluate(event(remove, first, null, "rejected")).get("correct"));
+      for (int i = 0; i < input.size(); i++) {
+        int index = stack ? input.size() - 1 - i : i;
+        assertEquals(true, session.evaluate(event("peek", index, null, "accepted")).get("correct"));
+        assertEquals("repeated_read_control", session.evaluate(event("peek", index, null, "accepted")).get("reason"));
+        assertNotEquals(true, session.evaluate(end).get("completionVerified"));
+        assertEquals(true, session.evaluate(event(remove, index, null, "accepted")).get("correct"));
+      }
+      assertEquals(true, session.evaluate(end).get("completionVerified"));
+      assertEquals("collection_already_completed", session.evaluate(event("peek", first, null, "accepted")).get("reason"));
+      var mismatch = evaluator.start(lesson, 1, v2, true);
+      mismatch.checkReportedInput(v1);
+      assertEquals("reported_state_differs_from_server_challenge", mismatch.evaluate(event("peek", first, null, "accepted")).get("reason"));
+    }
+  }
+
   @Test void repeatedCollectionReadIsNotASecondQuestionAndChangedPresetIsUngraded() throws Exception {
     var session = evaluator.start("stack-peek", 1, json.readTree("{\"input\":[3,1,2]}"), false);
     assertEquals(true, session.evaluate(event("peek", 2, null, "accepted")).get("correct"));

@@ -47,8 +47,10 @@ public class CollectionChallengeService {
 
     @Transactional
     public CollectionChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, String requestedDifficulty,
-                                             boolean positioning, boolean ordering) {
+                                             boolean positioning, boolean ordering, int rulesVersion) {
         if (!CollectionTrace.supports(lessonId)) throw new ResourceNotFoundException();
+        if (rulesVersion != CollectionTrace.SINGLE_PEEK_VERSION && rulesVersion != CollectionTrace.DRAIN_PEEK_VERSION)
+            throw ApplicationException.validationFailed("Phiên bản bài Stack/Queue không được hỗ trợ.");
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.byEmail(auth.getName()).id();
@@ -77,12 +79,16 @@ public class CollectionChallengeService {
                 ? newGoal(lessonId, difficulty) : null;
         var snapshot = new LinkedHashMap<String, Object>();
         snapshot.put("input", input);
+        Integer collectionVersion = null;
         if (mixed) snapshot.put("difficulty", difficulty.value());
-        else snapshot.put("collectionRulesVersion", 1);
+        else {
+            collectionVersion = lessonId.endsWith("-peek") ? rulesVersion : CollectionTrace.SINGLE_PEEK_VERSION;
+            snapshot.put("collectionRulesVersion", collectionVersion);
+        }
         if (goal != null) snapshot.put("goal", goal);
         if (sortOrder != null) snapshot.put("sortOrder", sortOrder);
         challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit));
-        return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit, goal, sortOrder);
+        return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit, goal, sortOrder, collectionVersion);
     }
 
     private CollectionMixedTrace.Goal newGoal(String lesson, GameDifficulty difficulty) {
@@ -124,9 +130,8 @@ public class CollectionChallengeService {
             complete = CollectionMixedTrace.validInput(values, difficulty)
                     && CollectionMixedTrace.solution(challenge.getLessonId(), difficulty, values).equals(actions);
         } else {
-            boolean peekOnce = snapshot.path("collectionRulesVersion").asInt() == 1;
             int size = snapshot.isArray() ? snapshot.size() : snapshot.path("input").size();
-            complete = CollectionTrace.verifies(challenge.getLessonId(), size, actions, peekOnce);
+            complete = CollectionTrace.verifies(challenge.getLessonId(), size, actions, snapshot.path("collectionRulesVersion").asInt());
         }
         if (!complete) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài Stack/Queue.");

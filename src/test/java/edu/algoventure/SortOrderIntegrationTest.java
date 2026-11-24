@@ -39,6 +39,23 @@ class SortOrderIntegrationTest {
     }
     private UsernamePasswordAuthenticationToken admin() { return new UsernamePasswordAuthenticationToken("admin@algoventure.edu", ""); }
 
+    @Test void selectionOnTheMapIssuesTheDifficultyFromThePublishedLessonRules() {
+        var config = new AlgorithmConfigRequest();
+        config.setTimeLimit(300);
+        config.setTimeLimitsByDifficulty(Map.of("hard", 123));
+        config.setPrerequisites(List.of());
+        var change = new UpdateAlgorithmRequest("Selection Sort", AlgorithmDifficulty.HARD, AlgorithmStatus.PUBLISHED, config, null);
+        administration.configure(admin(), "selection", change);
+
+        var rule = game.lessonRules().stream().filter(item -> "selection".equals(item.getId())).findFirst().orElseThrow();
+        var startingDifficulty = GameDifficulty.valueOf(rule.getDifficulty().toUpperCase(Locale.ROOT));
+        var issued = sorts.issue(admin(), "selection", null, startingDifficulty);
+        assertEquals("hard", issued.difficulty());
+        assertEquals(123, issued.timeLimitSeconds());
+        var saved = challenges.findById(issued.clientAttemptId()).orElseThrow();
+        assertEquals(issued.difficulty(), saved.getDifficulty());
+    }
+
     @Test void adminCanSavePolicyAndDescendingBubbleCanBeLoggedAndCompleted() {
         var row=administration.algorithms().stream().filter(r->r.getId().equals("bubble")).findFirst().orElseThrow();
         var config=new AlgorithmConfigRequest();

@@ -155,9 +155,10 @@ public class GameController {
     public ResponseEntity<CollectionChallengeResponse> issueCollectionChallenge(Authentication authentication,
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
             @RequestParam(required = false) String difficulty, @RequestParam(defaultValue = "false") boolean positioning,
-            @RequestParam(defaultValue = "false") boolean ordering) {
+            @RequestParam(defaultValue = "false") boolean ordering,
+            @RequestParam(defaultValue = "1") int collectionRulesVersion) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty, positioning, ordering));
+                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty, positioning, ordering, collectionRulesVersion));
     }
 
     // Cấp đề thử thách đồ thị cho người chơi.

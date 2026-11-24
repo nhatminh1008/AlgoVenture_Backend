@@ -1833,6 +1833,50 @@ class SharedGameIntegrationTest {
     return completion;
   }
 
+  @Test void peekChallengesRequireReadingAndRemovingEveryIssuedCard() throws Exception {
+    String token = bearer(register("full.peek@example.test"));
+    for (String lesson : List.of("stack-peek", "queue-peek")) {
+      var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
+          .param("lessonId", lesson).param("collectionRulesVersion", "2"))
+          .andExpect(status().isCreated()).andExpect(jsonPath("$.collectionRulesVersion").value(2))
+          .andReturn().getResponse().getContentAsString());
+      String id = issued.path("clientAttemptId").asText();
+      String now = Instant.now().toString();
+      var snapshot = Map.of("input", issued.path("input"), "collectionRulesVersion", 2);
+      var events = json.createArrayNode();
+      insertionEvent(events, now, "started").set("inputSnapshot", json.valueToTree(snapshot));
+      var actions = new ArrayList<Map<String, Object>>();
+      int size = issued.path("input").size();
+      boolean stack = lesson.startsWith("stack-");
+      for (int i = 0; i < size; i++) {
+        int index = stack ? size - 1 - i : i;
+        for (String action : List.of("peek", stack ? "pop" : "dequeue")) {
+          actions.add(Map.of("action", action, "index", index));
+          insertionEvent(events, now, "action").put("action", action).put("index", index);
+        }
+      }
+      var proof = new LinkedHashMap<String, Object>(Map.of("clientAttemptId", id, "lessonId", lesson, "stage", 1));
+      proof.put("actions", actions.subList(0, 1));
+      submitSearch(token, proof).andExpect(status().isBadRequest());
+      proof.put("actions", actions.subList(0, actions.size() - 1));
+      submitSearch(token, proof).andExpect(status().isBadRequest());
+
+      insertionEvent(events, now, "completed").put("clientTimeScore", 1000)
+          .putObject("details").put("activePlayMs", 10);
+      ObjectNode log = json.valueToTree(Map.of("schemaVersion", 1, "engineVersion", "gameplay-v1",
+          "lessonId", lesson, "mode", "play", "source", "map", "stage", 1, "difficulty", "easy",
+          "startedAt", now, "serverChallengeId", id, "inputSnapshot", snapshot));
+      log.set("events", events);
+      mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
+          .header("Authorization", token).contentType("application/json").content(body(log)))
+          .andExpect(status().isOk());
+      proof.put("actions", actions);
+      submitSearch(token, proof).andExpect(status().isOk())
+          .andExpect(jsonPath("$.attemptScore.timeScore").value(1000))
+          .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(0));
+    }
+  }
+
   @Test void collectionStarsForLegacyLogsUseServerTime() throws Exception {
     String token = bearer(register("official-stack-time@example.test"));
     String lesson = "stack-push";
