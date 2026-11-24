@@ -243,6 +243,20 @@ class GameplayPrefixTraceTest {
     assertFalse(GraphTrace.validatePrefix("dfs", automatic, List.of(a("visit", 0), a("push", 2))));
   }
 
+  @Test void pathDfsStackRequiresFinishingTheCurrentBranch() {
+    var edges = List.of(new GraphTrace.Edge(0, 1, 1), new GraphTrace.Edge(0, 2, 1), new GraphTrace.Edge(1, 3, 1));
+    for (boolean manual : new boolean[] {false, true}) {
+      var board = new GraphTrace.Board(edges, 0, manual, null, GraphTrace.DFS_PATH_STACK_VERSION);
+      var moves = List.of(a("visit", 0), a("visit", 1), a("visit", 3),
+          a("backtrack", 3), a("backtrack", 1), a("visit", 2));
+      assertTrue(GraphTrace.verifies("dfs", board, moves));
+      assertFalse(GraphTrace.validatePrefix("dfs", board,
+          List.of(a("visit", 0), a("visit", 1), a("backtrack", 1))));
+      assertFalse(GraphTrace.validatePrefix("dfs", board,
+          List.of(a("visit", 0), a("visit", 1), a("visit", 2))));
+    }
+  }
+
   @Test void uniqueDfsStackLeavesAlreadyDiscoveredNeighborsInTheirOriginalPositions() {
     var edges = List.of(new GraphTrace.Edge(0, 1, 1), new GraphTrace.Edge(0, 2, 1),
         new GraphTrace.Edge(1, 2, 1), new GraphTrace.Edge(1, 3, 1), new GraphTrace.Edge(2, 4, 1));

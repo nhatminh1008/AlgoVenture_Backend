@@ -17,6 +17,7 @@ public final class GraphTrace {
     public static final int ROAD_ACTION_VERSION = 1;
     public static final int DFS_STACK_VERSION = 1;
     public static final int DFS_UNIQUE_STACK_VERSION = 2;
+    public static final int DFS_PATH_STACK_VERSION = 3;
     private static final Set<String> LESSONS = Set.of("graph-basics", "bfs", "dfs", "dijkstra");
     private static final String FULL = "AB AC BD BE CE CF DE EG FG";
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -61,7 +62,7 @@ public final class GraphTrace {
     }
 
     public static boolean supportsDfsStackVersion(int version) {
-        return version == DFS_STACK_VERSION || version == DFS_UNIQUE_STACK_VERSION;
+        return version == DFS_STACK_VERSION || version == DFS_UNIQUE_STACK_VERSION || version == DFS_PATH_STACK_VERSION;
     }
 
     public static Board board(String lessonId, int level) {
@@ -265,6 +266,9 @@ public final class GraphTrace {
             return board.manualDiscovery() ? depthFirstDiscovery(board, actions, requireComplete)
                     : traversal(board, actions, true, requireComplete);
         if (!supportsDfsStackVersion(board.dfsStackVersion())) return false;
+
+        if (board.dfsStackVersion() == DFS_PATH_STACK_VERSION)
+            return depthFirstDiscovery(board, actions, requireComplete);
 
         boolean uniqueStack = board.dfsStackVersion() == DFS_UNIQUE_STACK_VERSION;
         var stack = new ArrayDeque<Integer>();
