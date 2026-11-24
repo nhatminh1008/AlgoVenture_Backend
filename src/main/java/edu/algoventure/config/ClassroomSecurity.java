@@ -31,6 +31,10 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 
 @Configuration
 public class ClassroomSecurity {
+    private static final Set<String> GAME_PUBLIC_LOGIN = Set.of(
+            "/api/game/auth/register", "/api/game/auth/login", "/api/game/auth/google",
+            "/api/game/auth/google/web", "/api/game/auth/google/onboarding");
+
     @Bean
     @Order(1)
     public SecurityFilterChain classroomFilterChain(HttpSecurity http, AccountService users, ObjectMapper json) throws Exception {
@@ -48,8 +52,9 @@ public class ClassroomSecurity {
                     });
                     jwt.jwtAuthenticationConverter(converter);
                 }))
-                .authorizeHttpRequests(auth -> auth.requestMatchers(HttpMethod.POST, "/api/game/auth/register", "/api/game/auth/login", "/api/game/auth/google", "/api/game/auth/google/onboarding").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings", "/api/game/auth/google").permitAll()
+                .authorizeHttpRequests(auth -> auth.requestMatchers(HttpMethod.POST, GAME_PUBLIC_LOGIN.toArray(String[]::new)).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings",
+                                "/api/game/auth/google", "/api/game/auth/google/web").permitAll()
                         .requestMatchers("/api/game/instructor-preview/**").hasRole(UserRole.INSTRUCTOR.name())
                         .requestMatchers("/api/learner/**").hasRole(UserRole.LEARNER.name())
                         .anyRequest().hasAnyRole(UserRole.ADMIN.name(), UserRole.INSTRUCTOR.name(), UserRole.LEARNER.name()))
@@ -58,7 +63,7 @@ public class ClassroomSecurity {
                     @Override
                     protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain chain) throws ServletException, IOException {
                         String path = q.getRequestURI().substring(q.getContextPath().length());
-                        if (q.getMethod().equals("POST") && Set.of("/api/game/auth/register", "/api/game/auth/login", "/api/game/auth/google", "/api/game/auth/google/onboarding").contains(path)) {
+                        if (q.getMethod().equals("POST") && GAME_PUBLIC_LOGIN.contains(path)) {
                             chain.doFilter(q, r);
                             return;
                         }

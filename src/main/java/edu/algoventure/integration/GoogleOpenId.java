@@ -28,10 +28,13 @@ import org.springframework.web.util.UriComponentsBuilder;
 public class GoogleOpenId {
     private static final String ISSUER = "https://accounts.google.com";
     private static final String CALLBACK_PATH = "/api/auth/google/callback";
+    private static final String GAME_WEB_CALLBACK_PATH = "/google-callback.html";
     private static final SecureRandom RANDOM = new SecureRandom();
     private final Client portal;
     private final Client desktop;
+    private final Client gameWeb;
     private final URI portalRedirect;
+    private final URI gameWebRedirect;
     private final RestClient tokens;
     private final NimbusJwtDecoder decoder;
 
@@ -39,10 +42,17 @@ public class GoogleOpenId {
             @Value("${app.auth.google.portal-client-secret:}") String portalSecret,
             @Value("${app.auth.google.portal-redirect-uri}") String redirect,
             @Value("${app.auth.google.desktop-client-id:}") String desktopId,
-            @Value("${app.auth.google.desktop-client-secret:}") String desktopSecret) {
+            @Value("${app.auth.google.desktop-client-secret:}") String desktopSecret,
+            @Value("${app.auth.google.game-web-client-id:}") String gameWebId,
+            @Value("${app.auth.google.game-web-client-secret:}") String gameWebSecret,
+            @Value("${app.auth.google.game-web-redirect-uri:}") String gameWebRedirect) {
         portal = new Client(portalId.strip(), portalSecret.strip());
         desktop = new Client(desktopId.strip(), desktopSecret.strip());
+        gameWeb = new Client(gameWebId.strip(), gameWebSecret.strip());
         portalRedirect = portal.enabled() ? validatePortalRedirect(URI.create(redirect.strip())) : null;
+        this.gameWebRedirect = gameWeb.enabled() && !gameWebRedirect.isBlank()
+                ? validateRedirect(URI.create(gameWebRedirect.strip()), GAME_WEB_CALLBACK_PATH, "GOOGLE_GAME_WEB_REDIRECT_URI")
+                : null;
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));
         factory.setReadTimeout(Duration.ofSeconds(7));
@@ -55,6 +65,10 @@ public class GoogleOpenId {
     public boolean portalEnabled() { return portal.enabled(); }
 
     public String desktopClientId() { return desktop.enabled() ? desktop.id() : null; }
+
+    public String gameWebClientId() { return gameWebRedirect != null ? gameWeb.id() : null; }
+
+    public URI gameWebRedirect() { return gameWebRedirect; }
 
     public String portalAuthorizationUrl(String state, String nonce, String verifier) {
         requireEnabled(portal);
@@ -79,6 +93,12 @@ public class GoogleOpenId {
         URI loopback = URI.create(redirect);
         if (loopback.getPort() > 65535) throw invalid();
         return exchange(desktop, loopback, code, verifier, nonce);
+    }
+
+    public Identity exchangeGameWeb(String code, String verifier, String nonce) {
+        if (gameWebRedirect == null)
+            throw ApplicationException.serviceUnavailable("Đăng nhập Google trên web chưa được cấu hình.");
+        return exchange(gameWeb, gameWebRedirect, code, verifier, nonce);
     }
 
     private Identity exchange(Client client, URI redirect, String code, String verifier, String nonce) {
@@ -142,12 +162,16 @@ public class GoogleOpenId {
     }
 
     private static URI validatePortalRedirect(URI uri) {
+        return validateRedirect(uri, CALLBACK_PATH, "GOOGLE_PORTAL_REDIRECT_URI");
+    }
+
+    private static URI validateRedirect(URI uri, String path, String property) {
         String host = uri.getHost();
         boolean loopback = "127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host);
         if (host == null || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
-                || !CALLBACK_PATH.equals(uri.getRawPath())
+                || !path.equals(uri.getRawPath())
                 || !("https".equals(uri.getScheme()) || (loopback && "http".equals(uri.getScheme())))) {
-            throw new IllegalArgumentException("GOOGLE_PORTAL_REDIRECT_URI must point to the Portal Google callback.");
+            throw new IllegalArgumentException(property + " must point to " + path + " over HTTPS or local HTTP.");
         }
         return uri;
     }

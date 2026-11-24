@@ -111,7 +111,22 @@ public class GoogleAuthController {
     @PostMapping("/api/game/auth/google")
     public ResponseEntity<?> desktopLogin(@Valid @RequestBody DesktopCode code, HttpServletRequest request) {
         rateLimiter.check("google-desktop", request.getRemoteAddr(), 60);
-        var identity = google.exchangeDesktop(code.code(), code.verifier(), code.nonce(), code.redirectUri());
+        return signInGame(google.exchangeDesktop(code.code(), code.verifier(), code.nonce(), code.redirectUri()));
+    }
+
+    @GetMapping("/api/game/auth/google/web")
+    public ResponseEntity<GameWebAvailability> gameWebStatus() {
+        return ResponseEntity.ok().cacheControl(NO_STORE)
+                .body(new GameWebAvailability(google.gameWebClientId(), google.gameWebRedirect()));
+    }
+
+    @PostMapping("/api/game/auth/google/web")
+    public ResponseEntity<?> gameWebLogin(@Valid @RequestBody GameWebCode code, HttpServletRequest request) {
+        rateLimiter.check("google-game-web", request.getRemoteAddr(), 60);
+        return signInGame(google.exchangeGameWeb(code.code(), code.verifier(), code.nonce()));
+    }
+
+    private ResponseEntity<?> signInGame(GoogleOpenId.Identity identity) {
         var account = accounts.signIn(identity, false);
         if (account == null) {
             var grant = onboarding.start(identity, false);
@@ -152,6 +167,7 @@ public class GoogleAuthController {
     private record Attempt(String state, String nonce, String verifier, Instant expiresAt) implements Serializable {}
     public record PortalAvailability(boolean enabled) {}
     public record DesktopAvailability(String clientId) {}
+    public record GameWebAvailability(String clientId, URI redirectUri) {}
     public record Authorization(String url) {}
     public record OnboardingEmail(String email, Instant expiresAt) {}
     public record DesktopGrant(String onboardingToken, String email, Instant onboardingExpiresAt) {
@@ -163,6 +179,12 @@ public class GoogleAuthController {
         // Trả chuỗi mô tả mà không hiển thị token hay dữ liệu hồ sơ.
         @Override public String toString() { return "Google desktop onboarding submission"; }
     }
+    public record GameWebCode(@NotBlank @Size(max = 2048) String code,
+            @NotBlank @Pattern(regexp = "[-_A-Za-z0-9]{43}") String nonce,
+            @NotBlank @Pattern(regexp = "[-._~A-Za-z0-9]{43,128}") String verifier) {
+        @Override public String toString() { return "Google web authorization code"; }
+    }
+
     public record DesktopCode(@NotBlank @Size(max = 2048) String code,
             @NotBlank @Pattern(regexp = "[-_A-Za-z0-9]{43}") String nonce,
             @NotBlank @Pattern(regexp = "[-._~A-Za-z0-9]{43,128}") String verifier,

@@ -263,6 +263,7 @@ Tạo OAuth clients trong [Google Cloud](https://console.cloud.google.com/auth/c
 
 - **Portal** dùng client **Web application**. Điền `GOOGLE_PORTAL_CLIENT_ID` và `GOOGLE_PORTAL_CLIENT_SECRET` trong `.env`. Đăng ký Authorized redirect URI theo `PORTAL_URL` cộng với `/api/auth/google/callback`, hoặc giá trị `GOOGLE_PORTAL_REDIRECT_URI` nếu có ghi đè. Khi triển khai, dùng cùng origin HTTPS với Portal và chuyển tiếp `/api` tới Backend.
 - **Unity desktop** dùng client **Desktop app** với loopback trên cổng do Unity chọn. Đặt `GOOGLE_DESKTOP_CLIENT_ID` và `GOOGLE_DESKTOP_CLIENT_SECRET` ở backend. Unity mở trình duyệt mặc định và nhận callback qua `127.0.0.1`.
+- **Unity WebGL và Android** dùng client **Web application**. Đặt `GOOGLE_GAME_WEB_CLIENT_ID`, `GOOGLE_GAME_WEB_CLIENT_SECRET` và `GOOGLE_GAME_WEB_REDIRECT_URI` ở backend. Thêm đúng URI `https://algoventure-game.vercel.app/google-callback.html` vào **Authorized redirect URIs** và dùng URI đó cho Production. Sau khi đăng nhập trên Android, bấm **Quay lại ứng dụng AlgoVenture** để mở lại game.
 
 Tên hiển thị trên màn hình Google lấy từ **Google Auth Platform → Branding → App name** của project sở hữu OAuth clients. Đặt tên là `AlgoVenture` cho project dành riêng cho ứng dụng. Nếu project cũ đang phục vụ ứng dụng khác, dùng project AlgoVenture và cấu hình lại cả client Web và Desktop. Giữ nguyên redirect URI của Portal và kiểm tra lại màn hình đăng nhập của cả hai nền tảng sau khi đổi.
 

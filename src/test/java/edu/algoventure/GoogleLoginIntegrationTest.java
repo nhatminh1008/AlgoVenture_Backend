@@ -44,6 +44,34 @@ class GoogleLoginIntegrationTest {
     private static final String LOOPBACK = "http://127.0.0.1:53682/google/callback";
 
     @Test
+    void gameWebUsesItsOwnGoogleConfigurationAndIssuesAGameToken() throws Exception {
+        String path = "/api/game/auth/google/web";
+        String redirect = "https://game.test/google-callback.html";
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.clientId").doesNotExist());
+        when(google.gameWebClientId()).thenReturn("game-web-client");
+        when(google.gameWebRedirect()).thenReturn(java.net.URI.create(redirect));
+        mvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.clientId").value("game-web-client"))
+                .andExpect(jsonPath("$.redirectUri").value(redirect));
+
+        String nonce = "n".repeat(43);
+        String verifier = "v".repeat(43);
+        mvc.perform(post(path).contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("code", "web-code", "nonce", nonce, "verifier", "invalid"))))
+                .andExpect(status().isBadRequest());
+        verify(google, never()).exchangeGameWeb(anyString(), anyString(), anyString());
+
+        String email = freshEmail();
+        String userId = create(email, UserRole.LEARNER, UserStatus.ACTIVE);
+        when(google.exchangeGameWeb("web-code", verifier, nonce)).thenReturn(new Identity("web-" + userId, email));
+        var signedIn = mvc.perform(post(path).contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("code", "web-code", "nonce", nonce, "verifier", verifier))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(userId)).andReturn();
+        String jwt = json.readTree(signedIn.getResponse().getContentAsString()).path("token").asText();
+        mvc.perform(get("/api/game/me/state").header("Authorization", "Bearer " + jwt)).andExpect(status().isOk());
+    }
+
+    @Test
     void portalCallbackBindsStateCreatesStaffSessionAndCannotReplay() throws Exception {
         var email = freshEmail();
         var id = create(email, UserRole.INSTRUCTOR, UserStatus.ACTIVE);
