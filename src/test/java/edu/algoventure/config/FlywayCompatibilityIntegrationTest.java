@@ -927,8 +927,16 @@ class FlywayCompatibilityIntegrationTest {
 
   private void seedConsolidationFixture(String schema) throws Exception {
     try (var connection = dataSource.getConnection()) {
-      connection.setSchema(schema);
-      ScriptUtils.executeSqlScript(connection, new ClassPathResource("fixtures/consolidation-v23.sql"));
+      connection.setAutoCommit(false);
+      try (var path = connection.prepareStatement("SELECT set_config('search_path', ?, true)")) {
+        path.setString(1, schema);
+        path.execute();
+        ScriptUtils.executeSqlScript(connection, new ClassPathResource("fixtures/consolidation-v23.sql"));
+        connection.commit();
+      } catch (Exception error) {
+        connection.rollback();
+        throw error;
+      }
     }
   }
 
