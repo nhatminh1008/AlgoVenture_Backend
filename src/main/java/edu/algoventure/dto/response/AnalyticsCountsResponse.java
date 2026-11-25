@@ -8,7 +8,7 @@ public class AnalyticsCountsResponse {
     long classrooms;
     long assignments;
     long quizzes;
-    long materials;
+    long materials = 0;
     long enrollments;
     long algorithms;
 }

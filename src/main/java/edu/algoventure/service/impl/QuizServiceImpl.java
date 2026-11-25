@@ -8,9 +8,6 @@ import edu.algoventure.enums.QuizStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Quiz;
-import edu.algoventure.model.QuizMaterial;
-import edu.algoventure.repository.MaterialRepository;
-import edu.algoventure.repository.QuizMaterialRepository;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.PortalService;
@@ -28,9 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class QuizServiceImpl implements QuizService {
-    private final MaterialRepository materials;
     private final QuizRepository quizzes;
-    private final QuizMaterialRepository quizMaterials;
     private final PortalService portal;
     private final AuditService auditService;
 
@@ -53,11 +48,6 @@ public class QuizServiceImpl implements QuizService {
             if (request.getStatus() == QuizStatus.PUBLISHED && (question.getPrompt().isBlank() || question.getCorrectOptionId().isBlank()))
                 throw ApplicationException.validationFailed("Câu hỏi cần có nội dung và đáp án đúng.");
         }
-        var materialIds = request.getMaterialIds();
-        if (new HashSet<>(materialIds).size() != materialIds.size())
-            throw ApplicationException.validationFailed("Tài liệu bị trùng.");
-        if (!materialIds.isEmpty() && materials.countByClassIdAndIdIn(request.getClassId(), materialIds) != materialIds.size())
-            throw ApplicationException.validationFailed("Tài liệu không thuộc lớp này.");
     }
 
     public QuizResponse save(String owner, String quizId, SaveQuizRequest request) {
@@ -70,15 +60,11 @@ public class QuizServiceImpl implements QuizService {
                 throw ApplicationException.validationFailed("Nội dung đã công bố được giữ nguyên.");
             entity.update(request.getTitle().trim(), request.getDescription(), request.getStatus(), request.getDue(), portal.encode(request.getQuestions()));
             quizzes.saveAndFlush(entity);
-            quizMaterials.deleteByQuizId(quizId);
         } else {
             quizId = portal.id();
             quizzes.saveAndFlush(new Quiz(quizId, request.getClassId(), request.getTitle().trim(), request.getDescription(),
                     request.getStatus(), request.getDue(), portal.encode(request.getQuestions())));
         }
-        for (String materialId : request.getMaterialIds())
-            quizMaterials.save(new QuizMaterial(quizId, materialId));
-        quizMaterials.flush();
         auditService.log(owner, "quiz.save");
         return portal.quiz(quizzes.findById(quizId).orElseThrow(ResourceNotFoundException::new));
     }

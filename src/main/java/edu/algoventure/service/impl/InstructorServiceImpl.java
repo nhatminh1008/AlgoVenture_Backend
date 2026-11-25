@@ -10,18 +10,12 @@ import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.InstructorStateResponse;
-import edu.algoventure.dto.response.MaterialResponse;
 import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.PracticeReportStudentResponse;
 import edu.algoventure.dto.response.QuizResponse;
-import edu.algoventure.exception.ApplicationException;
-import edu.algoventure.exception.ResourceNotFoundException;
-import edu.algoventure.model.Material;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
-import edu.algoventure.repository.MaterialRepository;
-import edu.algoventure.repository.QuizMaterialRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AssignmentService;
 import edu.algoventure.service.AuditService;
@@ -30,20 +24,15 @@ import edu.algoventure.service.InstructorService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.QuizService;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
-import java.time.OffsetDateTime;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.*;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 @Service
 @Transactional
@@ -57,12 +46,10 @@ public class InstructorServiceImpl implements InstructorService {
     private final QuizService quizzes;
 
     private final AccountService users;
-    private final MaterialRepository materials;
 
     private final AccountRepository accounts;
     private final AssignmentRepository assignmentRows;
     private final LearningAttemptRepository learningAttempts;
-    private final QuizMaterialRepository quizMaterials;
 
     public String owner(Authentication a) {
         return users.idByEmail(a.getName());
@@ -165,82 +152,5 @@ public class InstructorServiceImpl implements InstructorService {
 
     public void deleteQuiz(Authentication a, String id) {
         quizzes.remove(owner(a), id);
-    }
-
-    private MaterialResponse material(String id, String classId, String title, String description,
-                                      String filename, long size, String type, OffsetDateTime uploadedAt) {
-        return new MaterialResponse(id, classId, title, description, filename, size, type, uploadedAt.toInstant().toString());
-    }
-
-    @Transactional(readOnly = true)
-    public List<MaterialResponse> materials(Authentication a, String cid) {
-        store.ownedClass(cid, owner(a));
-        return materials.findAllByClassIdOrderByUploadedAtDesc(cid).stream()
-                .map(row -> material(row.getId(), row.getClassId(), row.getTitle(), row.getDescription(),
-                        row.getFilename(), row.getSize(), row.getType(), row.getUploadedAt())).toList();
-    }
-
-    public static final Map<String, String> TYPES =
-            Map.of(
-                    "pdf",
-                    "application/pdf",
-                    "txt",
-                    "text/plain",
-                    "docx",
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    "pptx",
-                    "application/vnd.openxmlformats-officedocument.presentationml.presentation");
-
-
-    public MaterialResponse upload(
-            Authentication a,
-            String cid,
-            MultipartFile file,
-            String title,
-            String description)
-            throws IOException {
-        String owner = owner(a);
-        store.activeOwnedClassForWrite(cid, owner);
-        String filename = Objects.toString(file.getOriginalFilename(), "").replace('\\', '/');
-        filename = filename.substring(filename.lastIndexOf('/') + 1);
-        String extension = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-        if (!TYPES.containsKey(extension)
-                || file.isEmpty()
-                || file.getSize() > 10 * 1024 * 1024
-                || filename.length() > 255
-                || filename.chars().anyMatch(Character::isISOControl))
-            throw ApplicationException.validationFailed("Tệp không hợp lệ. Hỗ trợ PDF, DOCX, PPTX, TXT tối đa 10 MB.");
-        if (title.isBlank() || title.trim().length() > 120 || description.length() > 500)
-            throw ApplicationException.validationFailed("Tên tài liệu tối đa 120 ký tự, mô tả tối đa 500 ký tự.");
-        String id = store.id();
-        var saved = materials.saveAndFlush(new Material(
-                id, cid, title.trim(), description.trim(), filename, file.getSize(), TYPES.get(extension), file.getBytes()));
-        auditService.log(owner, "material.upload");
-        return material(saved.getId(), saved.getClassId(), saved.getTitle(), saved.getDescription(),
-                saved.getFilename(), saved.getSize(), saved.getType(), saved.getUploadedAt());
-    }
-
-    @Transactional(readOnly = true)
-    public ResponseEntity<byte[]> download(
-            Authentication a, String cid, String id) {
-        store.ownedClass(cid, owner(a));
-        var material = materials.findByIdAndClassId(id, cid).orElseThrow(ResourceNotFoundException::new);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION,
-                        ContentDisposition.attachment().filename(material.getFilename(), StandardCharsets.UTF_8).build().toString())
-                .header("X-Content-Type-Options", "nosniff")
-                .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                .body(material.getContent());
-    }
-
-
-    public void deleteMaterial(Authentication a, String cid, String id) {
-        String owner = owner(a);
-        store.activeOwnedClassForWrite(cid, owner);
-        if (quizMaterials.existsByMaterialId(id))
-            throw ApplicationException.validationFailed("Tài liệu đang được sử dụng bởi bộ câu hỏi.");
-        materials.delete(materials.findByIdAndClassId(id, cid).orElseThrow(ResourceNotFoundException::new));
-        materials.flush();
-        auditService.log(owner, "material.delete");
     }
 }

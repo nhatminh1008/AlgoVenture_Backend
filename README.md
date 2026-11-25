@@ -148,7 +148,7 @@ Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặ
 
 ## Database
 
-Schema tạo mới ở V58 có **41 bảng của ứng dụng**, view `admin_interaction_log` và bảng lịch sử `flyway_schema_history`. V56 hợp nhất bộ đếm xác thực, V57 dọn các bảng cũ khi dữ liệu cho phép và V58 lưu điểm chính thức cùng biên nhận. Khi nâng từ V55, cần dừng các instance backend cũ trước khi bản mới chạy Flyway. [Danh mục bảng và hướng dẫn nâng cấp](DATABASE.md#nâng-cấp-và-kiểm-chứng)
+Schema V59 có **38 bảng** tính cả `flyway_schema_history`, cùng view `admin_interaction_log`. Gợi ý Bubble nằm trên từng lượt chơi trong `learning_attempts`. Quiz trả `materialIds: []` cho các client hiện có. Thành tích dùng danh mục cố định và lưu từng lần trao trong `player_achievements`. Khi nâng từ V58, cần ngừng lưu lượng đến bản cũ trước khi chạy Flyway. [Danh mục bảng và hướng dẫn nâng cấp](DATABASE.md#nâng-cấp-và-kiểm-chứng)
 
 V30 chuẩn hóa `algorithms.topic_id` theo sáu chủ đề trên bản đồ Unity. `curriculum.json` cung cấp cùng danh mục cho database mới. V31 xóa `classrooms.topic_id` và `classrooms.topic_ids`. Instructor chọn chủ đề và các bài cần giao khi tạo bộ thử thách. Ở schema hiện hành, bảng `assignment_template_algorithms` lưu danh sách bài và thứ tự trong đề. API trả danh sách qua `lessonIds`.
 

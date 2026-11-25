@@ -7,9 +7,6 @@ import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.QuizResponse;
-import edu.algoventure.dto.response.MaterialResponse;
-
-import java.util.List;
 
 import edu.algoventure.dto.request.SaveAssignmentRequest;
 import edu.algoventure.dto.request.SaveClassroomRequest;
@@ -21,14 +18,11 @@ import edu.algoventure.service.impl.InstructorProgressService;
 import edu.algoventure.dto.response.InstructorProgressResponse.*;
 import jakarta.validation.Valid;
 
-import java.io.IOException;
-
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/instructor")
@@ -195,42 +189,6 @@ public class InstructorController {
     public ResponseEntity<Void> deleteQuiz(Authentication authentication,
                                            @PathVariable String quizId) {
         instructorService.deleteQuiz(authentication, quizId);
-        return ResponseEntity.noContent().build();
-    }
-
-    // Lấy danh sách tài liệu của lớp.
-    @GetMapping("/classes/{classId}/materials")
-    public ResponseEntity<List<MaterialResponse>> getMaterials(Authentication authentication,
-                                                               @PathVariable String classId) {
-        return ResponseEntity.ok(instructorService.materials(authentication, classId));
-    }
-
-    // Tải tài liệu lên lớp học.
-    @PostMapping("/classes/{classId}/materials")
-    public ResponseEntity<MaterialResponse> uploadMaterial(Authentication authentication,
-                                                           @PathVariable String classId,
-                                                           @RequestParam MultipartFile file,
-                                                           @RequestParam String title,
-                                                           @RequestParam(defaultValue = "") String description)
-            throws IOException {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(instructorService.upload(authentication, classId, file, title, description));
-    }
-
-    // Tải xuống tệp tài liệu của lớp.
-    @GetMapping("/classes/{classId}/materials/{materialId}/download")
-    public ResponseEntity<byte[]> downloadMaterial(Authentication authentication,
-                                                   @PathVariable String classId,
-                                                   @PathVariable String materialId) {
-        return instructorService.download(authentication, classId, materialId);
-    }
-
-    // Xóa tài liệu khỏi lớp học.
-    @DeleteMapping("/classes/{classId}/materials/{materialId}")
-    public ResponseEntity<Void> deleteMaterial(Authentication authentication,
-                                               @PathVariable String classId,
-                                               @PathVariable String materialId) {
-        instructorService.deleteMaterial(authentication, classId, materialId);
         return ResponseEntity.noContent().build();
     }
 }

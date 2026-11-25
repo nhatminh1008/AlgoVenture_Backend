@@ -1,6 +1,6 @@
-# Database hiện hành — Flyway V58
+# Database hiện hành — Flyway V59
 
-Schema tạo mới ở V58 có **41 bảng của ứng dụng**, view `admin_interaction_log` và bảng lịch sử `flyway_schema_history`. Database nâng cấp có thể có thêm bảng chứa dữ liệu lịch sử.
+Schema tạo mới ở V59 có **38 bảng**, gồm 37 bảng của ứng dụng và bảng lịch sử `flyway_schema_history`. Schema còn có view `admin_interaction_log`. Database nâng cấp từ các phiên bản cũ có thể có thêm bảng lưu dữ liệu lịch sử.
 
 Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu.
 
@@ -24,28 +24,24 @@ Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `Assignme
 | Bài giao | `assignment_template_algorithms` | Thuật toán, thứ tự và cấu hình trong đề gốc |
 | Bài giao | `assignments` | Từng lần giao, đề nguồn, lớp nhận, hạn nộp và trạng thái |
 | Bài giao | `assignment_recipients` | Sinh viên được chọn nhận từng lần giao |
-| Tài liệu/quiz | `materials` | Metadata và nội dung tệp |
-| Tài liệu/quiz | `quizzes` | Đề quiz và câu hỏi JSON |
-| Tài liệu/quiz | `quiz_materials` | Liên kết quiz–tài liệu |
-| Tài liệu/quiz | `quiz_attempts` | Bài nộp quiz, kết quả chấm và điểm |
+| Quiz | `quizzes` | Đề quiz và câu hỏi JSON |
+| Quiz | `quiz_attempts` | Bài nộp quiz, kết quả chấm và điểm |
 | Nội dung/cấu hình | `algorithms` | Bài học và cấu hình thuật toán |
 | Nội dung/cấu hình | `feature_toggles` | Cờ bật/tắt tính năng |
 | Nội dung/cấu hình | `system_settings` | Cấu hình nền tảng |
 | Audit | `audit_events` | Nhật ký quản trị, gồm vai trò cũ, vai trò yêu cầu, nguồn và kết quả cho thao tác đổi vai trò được ghi từ V35 |
 | Gameplay | `game_challenges` | Đề server đã cấp cho Bubble và các bài khác |
-| Gameplay | `learning_attempts` | Metadata, trạng thái và số sự kiện của lượt chơi |
+| Gameplay | `learning_attempts` | Metadata, trạng thái, số sự kiện của lượt chơi và gợi ý Bubble đã trả cho lượt đó |
 | Gameplay | `learning_interactions` | Sự kiện gốc theo thứ tự và kết quả server đánh giá |
 | Hoàn thành | `accepted_attempts` | Biên nhận chống ghi trùng, lịch sử thực hành và kết quả chấm của lượt chơi |
 | Hoàn thành | `completion_records` | Hoàn thành trên bản đồ và kết quả/tiến độ bài giao |
 | Tiến độ | `lesson_progress` | Dữ liệu tổng hợp tiến độ bài học |
 | Tiến độ | `learner_activity_days` | Ngày hoạt động phục vụ hồ sơ/streak |
 | AI | `adaptive_recommendations` | Ngữ cảnh, phản hồi và trạng thái lần yêu cầu AI |
-| Gameplay | `bubble_next_actions` | Hành động kế tiếp của từng lượt Bubble |
 | Gameplay | `guest_bubble_transfers` | Biên nhận chuyển tiến độ Bubble của khách sang tài khoản |
 | Gameplay | `game_map_courses` | Kế hoạch chơi trên bản đồ và chặng đã vượt qua |
 | Chấm điểm | `lesson_scoring_versions` | Phiên bản cấu hình chấm điểm của bài học |
 | Chấm điểm | `game_stage_scores` | Điểm đã xác minh theo chặng và điều kiện xếp hạng |
-| Thành tích | `achievement_rule_versions` | Các phiên bản luật dùng để đối chiếu lần trao thưởng cũ |
 | Thành tích | `player_achievements` | Các thành tích người chơi đã nhận |
 | Thành tích | `achievement_availability` | Trạng thái bật/tắt của danh mục thành tích cố định |
 | Cache | `leaderboard_outbox` | Người chơi cần đồng bộ lại điểm trên bảng xếp hạng Redis |
@@ -113,13 +109,15 @@ AdminUI và Unity gọi REST API, không đọc các bảng này trực tiếp. 
 
 ## Nâng cấp và kiểm chứng
 
-Khi nâng từ V55, dừng các instance backend cũ và chờ request đang xử lý kết thúc trước khi khởi động bản mới. V56 và V58 thay bảng mà bản cũ còn đọc và ghi. Chỉ mở lại lưu lượng sau khi Flyway hoàn tất và `GET /api/health` trả `UP`.
+Khi nâng qua V56, V58 hoặc V59, tạm ngừng lưu lượng tới backend cũ và chờ các giao dịch đang ghi kết thúc trước khi khởi động bản mới. Mở lại lưu lượng sau khi Flyway hoàn tất và `GET /api/health` trả `UP`.
+
+V59 chuyển nguyên văn gợi ý từ `bubble_next_actions.action_json` sang `learning_attempts.bubble_next_action_json` theo khóa người chơi và lượt chơi. Backend dùng lại gợi ý đầu tiên khi Unity gửi lại yêu cầu. V59 cũng bỏ tính năng đính kèm tài liệu vào quiz và bảng phiên bản luật thành tích cũ. Nếu database còn tệp, liên kết quiz hoặc lịch sử luật cũ, migration dừng để các dữ liệu này được xử lý riêng trước khi nâng cấp.
 
 V56 chuyển toàn bộ bộ đếm từ `email_registration_rate_limits` và `password_reset_rate_limits` vào `auth_rate_limits`, giữ nguyên số lần thử và thời điểm. V57 bỏ từng bảng `google_account_links` và `google_oidc_challenges` khi bảng đó trống. V57 cũng bỏ `achievement_rule_clock` khi chưa ghi nhận revision khác 0. Database có dữ liệu lịch sử giữ nguyên bảng tương ứng và các bản ghi.
 
 V58 chuyển các cột của `lesson_attempt_scores` vào đúng biên nhận theo `(user_id, client_attempt_id)`. Migration giữ khóa ngoại đến `lesson_scoring_versions`, kiểm tra số dòng đã chuyển rồi mới bỏ bảng điểm cũ trong cùng transaction. Dữ liệu theo chặng của bảng xếp hạng tiếp tục nằm ở `game_stage_scores`.
 
-V55 bỏ index `idx_achievement_rule_versions_latest` từng dùng để tra luật mới nhất theo từng thành tích. Phần thưởng lịch sử tiếp tục tham chiếu khóa chính `achievement_rule_versions.revision`.
+V55 bỏ index `idx_achievement_rule_versions_latest` từng dùng để tra luật mới nhất theo từng thành tích. Từ V55 đến V58, phần thưởng theo luật cũ vẫn tham chiếu `achievement_rule_versions.revision`. V59 kiểm tra các tham chiếu này trước khi bỏ bảng.
 
 V54 bỏ hàm trigger `snapshot_achievement_rules()` sau khi V45 đã gỡ trigger gọi hàm. V54 cũng bỏ index `idx_learner_activity_days_user_date`. Khóa chính `(user_id, activity_date)` phục vụ truy vấn lịch sử hoạt động theo thứ tự ngày của từng người chơi.
 

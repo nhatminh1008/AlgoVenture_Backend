@@ -558,7 +558,7 @@ class SharedGameIntegrationTest {
         "select count(*) from player_achievements where user_id = ? and achievement_id = 'first'", Integer.class, uid));
   }
 
-  @Test void fixedAwardsUseAcceptedReceiptAndHideRetiredCustomRules() throws Exception {
+  @Test void fixedAwardsRemainLinkedToTheAcceptedReceiptAfterDisabling() throws Exception {
     var admin = loginAdmin();
     seedLegacyInsertionScoring(admin, List.of(100, 300, 450), 100);
     var learner = register("achievement-receipt@example.test");
@@ -570,22 +570,11 @@ class SharedGameIntegrationTest {
     submitInsertion(token, attempt).andExpect(status().isOk())
         .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")));
 
-    long revision = jdbc.queryForObject("""
-        insert into achievement_rule_versions(revision, rule_id, name, description, icon, lesson_id, enabled)
-        select coalesce(max(revision), 0) + 1, 'historical-rule', 'Old custom rule', 'History', 'first', 'insertion', true
-        from achievement_rule_versions returning revision
-        """, Long.class);
-    jdbc.update("""
-        insert into player_achievements(user_id, achievement_id, revision, client_attempt_id)
-        values (?, 'historical-rule', ?, ?)
-        """, uid, revision, attempt);
     toggleAchievement(admin, "first", false);
     mvc.perform(get("/api/game/me/completions/{id}", attempt).header("Authorization", token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")))
-        .andExpect(jsonPath("$.newAchievements[?(@.id == 'historical-rule')]").isEmpty());
+        .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")));
     submitInsertion(token, attempt).andExpect(status().isOk())
-        .andExpect(jsonPath("$.achievements[?(@.id == 'historical-rule')]").isEmpty())
         .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")));
   }
 

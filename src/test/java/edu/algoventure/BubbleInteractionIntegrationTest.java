@@ -7,8 +7,10 @@ import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.dto.request.AssignmentLessonConfigRequest;
 import edu.algoventure.dto.request.SaveAssignmentRequest;
 import edu.algoventure.dto.request.SaveClassroomRequest;
+import edu.algoventure.dto.response.BubbleNextActionResponse;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.service.*;
+import edu.algoventure.service.impl.BubbleNextActionService;
 import edu.algoventure.repository.*;
 import edu.algoventure.model.*;
 import edu.algoventure.exception.*;
@@ -56,6 +58,8 @@ class BubbleInteractionIntegrationTest {
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   @Autowired AccountService accounts;
   @Autowired JdbcTemplate jdbc;
+  @Autowired LearningAttemptRepository attempts;
+  @Autowired BubbleNextActionService nextActions;
   @Autowired CompletionRecordRepository lessonCompletions;
   @Autowired TransactionTemplate transaction;
   String register(String name) throws Exception {
@@ -318,7 +322,7 @@ class BubbleInteractionIntegrationTest {
 
   @Test void easyTimeoutRecommendsDemoAndRetryWithoutUnlocking() throws Exception {
     String token = register("bubble.adaptive-timeout");
-    UUID attemptId = UUID.randomUUID();
+    UUID attemptId = UUID.fromString("ad000000-0000-4000-8000-000000000001");
     var timeout = event(1, "timed_out", 300000);
     timeout.put("reason", "timeout");
     upload(token, attemptId, header(List.of(4, 1, 3, 2, 5), List.of(timeout))).andExpect(status().isOk());
@@ -336,6 +340,40 @@ class BubbleInteractionIntegrationTest {
     mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
         .andExpect(jsonPath("$.completed.bubble").doesNotExist())
         .andExpect(jsonPath("$.bubbleDifficulties.length()").value(0));
+    UUID laterId = UUID.fromString("ad000000-0000-4000-8000-000000000002");
+    upload(token, laterId, header(List.of(4, 1, 3, 2, 5), List.of(timeout))).andExpect(status().isOk());
+    String owner = accounts.byEmail("bubble.adaptive-timeout@example.test").id();
+    fixtures.update("""
+        UPDATE learning_attempts SET received_at = (SELECT received_at FROM learning_attempts
+          WHERE user_id=? AND client_attempt_id=?) WHERE user_id=? AND client_attempt_id=?
+        """, owner, attemptId.toString(), owner, laterId.toString());
+    mvc.perform(post("/api/game/me/bubble-next-actions/" + laterId).header("Authorization", token))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.attemptId").value(laterId.toString()));
+    mvc.perform(post("/api/game/me/bubble-next-actions/" + attemptId).header("Authorization", token))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.attemptId").value(laterId.toString()));
+  }
+
+  @Test void adviceSavedDuringInferenceSurvivesTheLateWriterAndAnAttemptFlush() throws Exception {
+    String token = register("bubble.advice-race");
+    String owner = accounts.byEmail("bubble.advice-race@example.test").id();
+    UUID id = UUID.randomUUID();
+    var timeout = event(1, "timed_out", 300000);
+    timeout.put("reason", "timeout");
+    upload(token, id, header(List.of(4, 1, 3, 2, 5), List.of(timeout))).andExpect(status().isOk());
+    var attempt = attempts.findById(new LearningAttemptId(owner, id.toString())).orElseThrow();
+    var delayed = org.mockito.Mockito.mock(AdaptiveService.class);
+    org.mockito.Mockito.when(delayed.recommendBubbleReplay(owner, id, GameDifficulty.EASY)).thenAnswer(call -> {
+      nextActions.record(owner, id.toString());
+      return new BubbleNextActionResponse.Replay("late", 1, "easy", List.of(4, 1, 3, 2, 5),
+          "late", "model", "simplekt", "policy", "first_swap_opportunity", .7);
+    });
+    new BubbleNextActionService(jdbc, attempts, store, delayed).record(owner, id.toString());
+    attempt.acknowledge(attempt.getStatus(), attempt.getEventCount(), attempt.getClientTimeScore());
+    attempts.saveAndFlush(attempt);
+    mvc.perform(get("/api/game/me/state").header("Authorization", token)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.bubbleNextAction.attemptId").value(id.toString()))
+        .andExpect(jsonPath("$.bubbleNextAction.kind").value("demo"))
+        .andExpect(jsonPath("$.bubbleNextAction.replay").doesNotExist());
   }
 
   @Test

@@ -27,16 +27,17 @@ public class BubbleNextActionService {
 
     public BubbleNextActionResponse latest(String userId) {
         return jdbc.query("""
-                select next.action_json from bubble_next_actions next
-                join learning_attempts attempt using (user_id, client_attempt_id)
-                where next.user_id = ? order by attempt.received_at desc, attempt.client_attempt_id desc limit 1
+                select bubble_next_action_json from learning_attempts
+                where user_id = ? and bubble_next_action_json is not null
+                order by received_at desc, client_attempt_id desc limit 1
                 """, (row, index) -> portal.decode(row.getString(1), BubbleNextActionResponse.class), userId)
                 .stream().findFirst().orElse(null);
     }
 
     public void record(String userId, String attemptId) {
         boolean recorded = jdbc.queryForObject("""
-                select exists (select 1 from bubble_next_actions where user_id = ? and client_attempt_id = ?)
+                select exists (select 1 from learning_attempts
+                    where user_id = ? and client_attempt_id = ? and bubble_next_action_json is not null)
                 """, Boolean.class, userId, attemptId);
         if (recorded) return;
         var attempt = attempts.findFinishedMapBubbleAttempt(userId, attemptId)
@@ -44,10 +45,11 @@ public class BubbleNextActionService {
         var current = summarize(attempt);
         var replay = replay(userId, attemptId, current);
         var result = choose(attemptId, current, replay);
+        // Log uploads update the JPA entity independently; only this conditional write owns the advice.
         jdbc.update("""
-                insert into bubble_next_actions (user_id, client_attempt_id, action_json) values (?, ?, ?)
-                on conflict (user_id, client_attempt_id) do nothing
-                """, userId, attemptId, portal.encode(result));
+                update learning_attempts set bubble_next_action_json = ?
+                where user_id = ? and client_attempt_id = ? and bubble_next_action_json is null
+                """, portal.encode(result), userId, attemptId);
     }
 
     private BubbleNextActionResponse choose(String id, Summary current, BubbleNextActionResponse.Replay replay) {

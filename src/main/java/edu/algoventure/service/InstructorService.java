@@ -7,21 +7,13 @@ import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.QuizResponse;
-import edu.algoventure.dto.response.MaterialResponse;
-
-import java.util.List;
 
 import edu.algoventure.dto.request.SaveAssignmentRequest;
 import edu.algoventure.dto.request.SaveClassroomRequest;
 import edu.algoventure.dto.request.SaveQuizRequest;
 import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
 
-import java.io.IOException;
-import java.util.Map;
-
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.web.multipart.MultipartFile;
 
 public interface InstructorService {
     String owner(Authentication authentication);
@@ -53,12 +45,4 @@ public interface InstructorService {
     QuizResponse updateQuiz(Authentication authentication, String quizId, SaveQuizRequest quiz);
 
     void deleteQuiz(Authentication authentication, String quizId);
-
-    List<MaterialResponse> materials(Authentication authentication, String classId);
-
-    MaterialResponse upload(Authentication authentication, String classId, MultipartFile file, String title, String description) throws IOException;
-
-    ResponseEntity<byte[]> download(Authentication authentication, String classId, String materialId);
-
-    void deleteMaterial(Authentication authentication, String classId, String materialId);
 }

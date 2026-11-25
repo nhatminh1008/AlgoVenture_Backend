@@ -16,7 +16,7 @@ public class QuizResponse {
     List<QuizQuestionResponse> questions;
     String createdAt;
     String updatedAt;
-    List<String> materialIds;
+    List<String> materialIds = List.of();
     @JsonInclude(JsonInclude.Include.NON_NULL)
     String archivedAt;
 }

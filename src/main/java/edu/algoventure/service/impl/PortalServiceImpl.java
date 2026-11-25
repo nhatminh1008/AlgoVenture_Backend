@@ -18,14 +18,12 @@ import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.Classroom;
 import edu.algoventure.model.Enrollment;
 import edu.algoventure.model.Quiz;
-import edu.algoventure.model.QuizMaterial;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.ClassroomRepository;
 import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.repository.QuizAttemptRepository;
-import edu.algoventure.repository.QuizMaterialRepository;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.PortalService;
@@ -57,7 +55,6 @@ public class PortalServiceImpl implements PortalService {
   private final ClassroomRepository classrooms;
   private final AssignmentRepository assignments;
   private final QuizRepository quizzes;
-  private final QuizMaterialRepository quizMaterials;
   private final EnrollmentRepository enrollments;
   private final AccountRepository accounts;
   private final QuizAttemptRepository quizAttempts;
@@ -66,13 +63,12 @@ public class PortalServiceImpl implements PortalService {
   private final CatalogService catalog;
 
   public PortalServiceImpl(ClassroomRepository classrooms, AssignmentRepository assignments,
-      QuizRepository quizzes, QuizMaterialRepository quizMaterials, EnrollmentRepository enrollments,
+      QuizRepository quizzes, EnrollmentRepository enrollments,
       AccountRepository accounts, QuizAttemptRepository quizAttempts,
       CompletionRecordRepository assignmentCompletions, ObjectMapper json, CatalogService catalog) {
     this.classrooms = classrooms;
     this.assignments = assignments;
     this.quizzes = quizzes;
-    this.quizMaterials = quizMaterials;
     this.enrollments = enrollments;
     this.accounts = accounts;
     this.quizAttempts = quizAttempts;
@@ -195,24 +191,15 @@ public class PortalServiceImpl implements PortalService {
 
   @Override
   public QuizResponse quiz(Quiz value) {
-    return quiz(value, quizMaterials.findAllByQuizId(value.getId()).stream()
-        .map(QuizMaterial::getMaterialId).toList());
+    return new QuizResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
+                value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getQuestions(), new TypeReference<>() {
+        }),
+        value.getCreatedAt().toInstant().toString(), value.getUpdatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
   }
 
   @Override
   public List<QuizResponse> quizResponses(List<Quiz> values) {
-    if (values.isEmpty()) return List.of();
-    var links = quizMaterials.findAllByQuizIdIn(values.stream().map(Quiz::getId).toList()).stream()
-        .collect(Collectors.groupingBy(QuizMaterial::getQuizId,
-            Collectors.mapping(QuizMaterial::getMaterialId, Collectors.toList())));
-    return values.stream().map(quiz -> quiz(quiz, links.getOrDefault(quiz.getId(), List.of()))).toList();
-  }
-
-  private QuizResponse quiz(Quiz value, List<String> materialIds) {
-    return new QuizResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
-                value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getQuestions(), new TypeReference<>() {
-        }),
-        value.getCreatedAt().toInstant().toString(), value.getUpdatedAt().toInstant().toString(), materialIds, archiveTime(value.getArchivedAt()));
+    return values.stream().map(this::quiz).toList();
   }
 
   @Override

@@ -41,7 +41,6 @@ import edu.algoventure.repository.AuditEventRepository;
 import edu.algoventure.repository.ClassroomRepository;
 import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.repository.FeatureToggleRepository;
-import edu.algoventure.repository.MaterialRepository;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.SystemSettingRepository;
 import edu.algoventure.service.AccountService;
@@ -84,7 +83,6 @@ public class AdminServiceImpl implements AdminService {
     private final AssignmentRepository assignments;
     private final AuditEventRepository auditEvents;
     private final FeatureToggleRepository features;
-    private final MaterialRepository materials;
     private final QuizRepository quizzes;
     private final SystemSettingRepository settings;
     private final VersionedCache cache;
@@ -347,7 +345,7 @@ public class AdminServiceImpl implements AdminService {
     @Transactional(readOnly = true)
     public AdminAnalyticsResponse analytics() {
         var counts = new AnalyticsCountsResponse(accounts.count(), classrooms.count(), assignments.count(), quizzes.count(),
-                materials.count(), enrollments.countLearnerEnrollments(), algorithms.count());
+                enrollments.countLearnerEnrollments(), algorithms.count());
         var roles = accounts.countByRole().stream()
                 .map(role -> new RoleCountResponse(role.getRole().value(), role.getTotal())).toList();
         var logs = auditEvents.findRecent(PageRequest.of(0, 50)).stream()

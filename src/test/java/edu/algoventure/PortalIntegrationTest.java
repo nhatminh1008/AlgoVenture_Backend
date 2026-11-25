@@ -39,7 +39,6 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockHttpSession;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -680,8 +679,6 @@ class PortalIntegrationTest {
                 .content(
                     json.writeValueAsString(assignment(otherClass, "Draft", List.of("bubble")))))
         .andExpect(status().isNotFound());
-    mvc.perform(get("/api/instructor/classes/" + otherClass + "/materials").session(instructor))
-        .andExpect(status().isNotFound());
   }
 
   @Test
@@ -733,47 +730,21 @@ class PortalIntegrationTest {
   }
 
   @Test
-  void materialUploadDownloadAndQuizReferences() throws Exception {
+  void archivedDraftsAndPublishedQuizzesPreserveTheAttachmentFreeClientContract() throws Exception {
     var instructor = login("instructor");
     String cid = classroom(instructor, "Quizzes");
     mvc.perform(put("/api/instructor/classes/" + cid).session(instructor).with(csrf())
             .contentType("application/json")
             .content("""
-                {"name":"Updated Quizzes","description":"Course materials","topicId":"sorting","level":"basic"}
+                {"name":"Updated Quizzes","description":"Quizzes","topicId":"sorting","level":"basic"}
                 """))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.name").value("Updated Quizzes"));
-    var file = new MockMultipartFile("file", "notes.txt", "text/plain", "Lesson notes".getBytes());
-    String mid =
-        body(mvc.perform(
-                    multipart("/api/instructor/classes/" + cid + "/materials")
-                        .file(file)
-                        .param("title", "Notes")
-                        .param("description", "")
-                        .session(instructor)
-                        .with(csrf()))
-                .andExpect(status().isCreated())
-                .andReturn())
-            .path("id")
-            .asText();
-    String materialsPath = "/api/instructor/classes/" + cid + "/materials";
-    mvc.perform(get(materialsPath).session(instructor))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].id").value(mid));
-    String unusedId = body(mvc.perform(multipart(materialsPath)
-            .file(new MockMultipartFile("file", "extra.txt", "text/plain", "Extra notes".getBytes()))
-            .param("title", "Extra").session(instructor).with(csrf()))
-        .andExpect(status().isCreated()).andReturn()).path("id").asText();
-    mvc.perform(delete(materialsPath + "/" + unusedId).session(instructor).with(csrf()))
-        .andExpect(status().isNoContent());
-    mvc.perform(get(materialsPath).session(instructor))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.length()").value(1));
-    mvc.perform(
-            get("/api/instructor/classes/" + cid + "/materials/" + mid + "/download")
-                .session(instructor))
-        .andExpect(status().isOk())
-        .andExpect(content().bytes("Lesson notes".getBytes()));
+    String oldPath = "/api/instructor/classes/" + cid + "/materials";
+    mvc.perform(get(oldPath).session(instructor)).andExpect(status().isNotFound());
+    mvc.perform(post(oldPath).session(instructor).with(csrf())).andExpect(status().isNotFound());
+    mvc.perform(get(oldPath + "/old/download").session(instructor)).andExpect(status().isNotFound());
+    mvc.perform(delete(oldPath + "/old").session(instructor).with(csrf())).andExpect(status().isNotFound());
     var question =
         Map.of(
             "id",
@@ -801,12 +772,19 @@ class PortalIntegrationTest {
             "questions",
             List.of(question),
             "materialIds",
-            List.of(mid));
+            List.of());
+    var linked = new LinkedHashMap<String, Object>(quiz);
+    linked.put("materialIds", List.of("legacy-material-id"));
+    mvc.perform(post("/api/instructor/quizzes").session(instructor).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(linked)))
+        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.materialIds").isString());
     var draft = new LinkedHashMap<>(quiz);
+    draft.remove("materialIds");
     draft.put("status", "Draft");
     String draftId = body(mvc.perform(post("/api/instructor/quizzes").session(instructor).with(csrf())
             .contentType("application/json").content(json.writeValueAsString(draft)))
-        .andExpect(status().isCreated()).andReturn()).path("id").asText();
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.materialIds").isArray())
+        .andExpect(jsonPath("$.materialIds").isEmpty()).andReturn()).path("id").asText();
     draft.put("title", "Updated draft");
     String draftPath = "/api/instructor/quizzes/" + draftId;
     mvc.perform(put(draftPath).session(instructor).with(csrf()).contentType("application/json")
@@ -828,11 +806,10 @@ class PortalIntegrationTest {
                 .andReturn())
             .path("id")
             .asText();
-    mvc.perform(
-            delete("/api/instructor/classes/" + cid + "/materials/" + mid)
-                .session(instructor)
-                .with(csrf()))
-        .andExpect(status().isBadRequest());
+    var state = body(mvc.perform(get("/api/instructor/state").session(instructor))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.quizzes[?(@.id == '%s')]", qid).isNotEmpty()).andReturn());
+    state.get("quizzes").forEach(row -> assertEquals(json.createArrayNode(), row.get("materialIds")));
     mvc.perform(delete("/api/instructor/quizzes/" + qid).session(instructor).with(csrf()))
         .andExpect(status().isBadRequest());
     mvc.perform(delete("/api/instructor/assignments/" + qid).session(instructor).with(csrf()))
@@ -843,13 +820,6 @@ class PortalIntegrationTest {
                 .with(csrf())
                 .contentType("application/json")
                 .content(json.writeValueAsString(quiz)))
-        .andExpect(status().isBadRequest());
-    mvc.perform(
-            multipart("/api/instructor/classes/" + cid + "/materials")
-                .file(new MockMultipartFile("file", "evil.html", "text/html", "bad".getBytes()))
-                .param("title", "Bad")
-                .session(instructor)
-                .with(csrf()))
         .andExpect(status().isBadRequest());
   }
 
@@ -1169,6 +1139,9 @@ class PortalIntegrationTest {
     assertEquals(saved, body(mvc.perform(get(path).session(admin)).andExpect(status().isOk()).andReturn()));
     var exported = body(mvc.perform(get("/api/admin/export").session(admin)).andExpect(status().isOk()).andReturn());
     assertEquals(saved, exported.path("settings"));
+    assertEquals(json.getNodeFactory().numberNode(0), exported.at("/analytics/counts/materials"));
+    mvc.perform(get("/api/admin/analytics").session(admin)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.counts.materials").value(0));
   }
 
   @Test

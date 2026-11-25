@@ -35,6 +35,6 @@ public class SaveQuizRequest {
     @Size(max = 50)
     private List<@NotNull @Valid QuizQuestionRequest> questions;
     @NotNull
-    @Size(max = 100)
-    private List<@NotBlank String> materialIds;
+    @Size(max = 0, message = "Quiz không còn hỗ trợ đính kèm tài liệu.")
+    private List<String> materialIds = List.of();
 }

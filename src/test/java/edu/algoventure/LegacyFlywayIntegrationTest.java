@@ -270,6 +270,70 @@ class LegacyFlywayIntegrationTest {
     }
   }
 
+  @Test void retiresOnlyEmptyArchivesAndCopiesExactBubbleSnapshotsByAttemptOwner() {
+    String schema = "retire_" + UUID.randomUUID().toString().replace("-", "");
+    String action = "{ \"kind\" : \"play\", \"historicField\": null }";
+    try {
+      flyway(schema, "58").migrate();
+      var upgrade = flyway(schema, "59");
+      inSchema(schema, () -> {
+        db.update("""
+            INSERT INTO app_users(id,email,name,password_hash,role,status)
+            VALUES ('one','one@example.test','One','fixture',2,0), ('two','two@example.test','Two','fixture',2,0)
+            """);
+        db.update("INSERT INTO algorithms(id,topic_id,name,difficulty,status,config) VALUES ('bubble','sorting','Bubble','Easy','Published','{}')");
+        db.update("""
+            INSERT INTO learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,status)
+            VALUES ('one','shared','bubble','{}',now(),'completed'), ('two','shared','bubble','{}',now(),'completed')
+            """);
+        db.update("INSERT INTO bubble_next_actions VALUES ('one','shared',?)", action);
+        db.update("INSERT INTO accepted_attempts(user_id,client_attempt_id,lesson_id,stage,receipt_recorded,provenance)"
+            + " VALUES ('one','shared','bubble',1,true,'receipt')");
+        db.update("INSERT INTO player_achievements(user_id,achievement_id,client_attempt_id) VALUES ('one','first','shared')");
+        db.update("INSERT INTO achievement_rule_versions(revision,rule_id,name,description,icon,minimum_score,enabled)"
+            + " VALUES (7,'custom','Historical rule','Archive','first',1,true)");
+        db.update("INSERT INTO player_achievements(user_id,achievement_id,revision,client_attempt_id) VALUES ('one','custom',7,'shared')");
+        db.update("INSERT INTO classrooms(id,instructor_id,name,name_key,description,level,invite_code)"
+            + " VALUES ('class','one','Class','class','','basic','INVITE')");
+        db.update("INSERT INTO materials(id,class_id,title,description,filename,size,type,content)"
+            + " VALUES ('file','class','File','','notes.txt',3,'text/plain',decode('00ff80','hex'))");
+        return null;
+      });
+      assertThrows(FlywayException.class, upgrade::migrate);
+      inSchema(schema, () -> {
+        assertEquals(7, db.queryForObject("SELECT revision FROM player_achievements WHERE achievement_id='custom'", Integer.class));
+        db.update("DELETE FROM player_achievements WHERE revision=7");
+        db.update("DELETE FROM achievement_rule_versions WHERE revision=7");
+        return null;
+      });
+      assertThrows(FlywayException.class, upgrade::migrate);
+      inSchema(schema, () -> {
+        assertEquals("00ff80", db.queryForObject("SELECT encode(content,'hex') FROM materials", String.class));
+        assertEquals(action, db.queryForObject("SELECT action_json FROM bubble_next_actions", String.class));
+        return db.update("DELETE FROM materials");
+      });
+
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      upgrade.validate();
+      inSchema(schema, () -> {
+        assertEquals(action, db.queryForObject("SELECT bubble_next_action_json FROM learning_attempts WHERE user_id='one'", String.class));
+        assertNull(db.queryForObject("SELECT bubble_next_action_json FROM learning_attempts WHERE user_id='two'", String.class));
+        assertEquals("shared", db.queryForObject("SELECT client_attempt_id FROM player_achievements WHERE achievement_id='first'", String.class));
+        for (String name : List.of("achievement_rule_versions", "quiz_materials", "materials", "bubble_next_actions"))
+          assertNull(db.queryForObject("SELECT to_regclass(?)::text", String.class, schema + "." + name));
+        assertEquals(37, db.queryForObject("SELECT count(*) FROM pg_tables WHERE schemaname=? AND tablename <> 'flyway_schema_history'",
+            Integer.class, schema));
+        return null;
+      });
+      assertThrows(DataIntegrityViolationException.class, () -> inSchema(schema, () ->
+          db.update("INSERT INTO player_achievements(user_id,achievement_id) VALUES ('one','unknown')")));
+      assertThrows(DataIntegrityViolationException.class, () -> inSchema(schema, () ->
+          db.update("DELETE FROM accepted_attempts WHERE user_id='one'")));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
   private Flyway flyway(String schema, String target) {
     var config = Flyway.configure().dataSource(dataSource).schemas(schema);
     if (target != null) config.target(target);
