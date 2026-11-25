@@ -165,7 +165,6 @@ Database đã chạy bản hợp nhất mang số V24 cũ được nhận diện
 Backend vẫn lắng nghe `127.0.0.1:8081`. Proxy `/api` trong Admin UI và Game hiện có vẫn sử dụng cổng này, nên không cần đổi frontend. Dự án AdminUI cũ được giữ nguyên để đối chiếu; từ nay dùng backend trong dự án này và tránh khởi động hai bản cùng cổng.
 
 - Admin/Instructor lấy CSRF từ `GET /api/auth/csrf`, đăng nhập qua `POST /api/auth/login`, rồi gửi cookie `JSESSIONID` và CSRF cho thao tác ghi. Lấy lại CSRF sau đăng nhập.
-- Phiên Portal được lưu trong PostgreSQL qua Spring Session JDBC. Các instance dùng cùng cơ sở dữ liệu nên phiên vẫn dùng được sau khi backend khởi động lại. Khi triển khai migration V53 lần đầu, người dùng đang có phiên Tomcat cũ cần đăng nhập lại một lần.
 - Unity/Learner gọi `POST /api/game/auth/login` rồi gửi `Authorization: Bearer <token>` cho `/api/game/**` và `/api/learner/**`. Có thể xác nhận kết nối bằng `GET /api/game/me/state`.
 - Swagger mô tả cả hai payload của `PUT /api/game/me/learning-attempts/{attemptId}`. Bubble Sort dùng URL gốc, gameplay dùng `?format=gameplay-v1`.
 
