@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.util.Arrays;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.session.DefaultCookieSerializerCustomizer;
 import org.springframework.context.annotation.*;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.*;
@@ -48,6 +49,12 @@ public class SecurityConfig {
         var provider = new DaoAuthenticationProvider(users);
         provider.setPasswordEncoder(encoder);
         return new ProviderManager(provider);
+    }
+
+    @Bean
+    DefaultCookieSerializerCustomizer portalSessionCookieSerializer() {
+        // Tomcat issued raw JSESSIONID cookies before Portal sessions moved to JDBC.
+        return serializer -> serializer.setUseBase64Encoding(false);
     }
 
     @Bean
@@ -100,6 +107,7 @@ public class SecurityConfig {
                                                                 403,
                                                                 "Bạn không có quyền thực hiện thao tác này hoặc phiên bảo vệ đã hết"
                                                                         + " hạn.")))
+                .requestCache(cache -> cache.disable())
                 .logout(
                         l ->
                                 l.logoutUrl("/api/auth/logout")
