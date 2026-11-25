@@ -65,7 +65,7 @@ public class InstructorServiceImpl implements InstructorService {
     private final QuizMaterialRepository quizMaterials;
 
     public String owner(Authentication a) {
-        return users.byEmail(a.getName()).id();
+        return users.idByEmail(a.getName());
     }
 
     public AccountResponse updateMyProfile(Authentication a, UpdatePersonalProfileRequest profile) {

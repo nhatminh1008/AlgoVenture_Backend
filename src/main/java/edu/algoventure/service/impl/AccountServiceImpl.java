@@ -54,6 +54,12 @@ public class AccountServiceImpl implements AccountService {
                 .orElseThrow(ResourceNotFoundException::new);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public String idByEmail(String email) {
+        return accounts.findIdByEmail(email.toLowerCase(Locale.ROOT)).orElseThrow(ResourceNotFoundException::new);
+    }
+
     public AccountResponse byId(String id) {
         return accounts.findById(id).map(this::publicAccount).orElseThrow(ResourceNotFoundException::new);
     }
@@ -62,10 +68,6 @@ public class AccountServiceImpl implements AccountService {
     @Transactional(propagation = Propagation.MANDATORY)
     public AccountResponse byIdForUpdate(String id) {
         return accounts.lockById(id).map(this::publicAccount).orElseThrow(ResourceNotFoundException::new);
-    }
-
-    public String passwordHash(String id) {
-        return accounts.findById(id).map(Account::getPasswordHash).orElseThrow(ResourceNotFoundException::new);
     }
 
     public boolean existsByEmail(String email) {

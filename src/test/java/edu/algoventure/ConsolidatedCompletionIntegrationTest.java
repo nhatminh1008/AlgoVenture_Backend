@@ -62,8 +62,8 @@ class ConsolidatedCompletionIntegrationTest {
           progress_recorded,progress_status,progress_completed_at)
         VALUES (?,?,?,1,?,NULL,FALSE,TRUE,'completed',?)
         """, progressId, uid, "selection", assignment, progressTime);
-    assertEquals(1, completions.findAllByUserIdOrderByLessonIdAscStageAsc(uid).size());
-    assertEquals(1, completions.findLeaderboardCompletions(List.of(uid)).size());
+    assertEquals(List.of("bubble"), completions.findAllByUserIdOrderByLessonIdAscStageAsc(uid)
+        .stream().map(CompletionRecord::getLessonId).toList());
     assertEquals(1, completions.findAllByAssignmentIdAndUserId(assignment, uid).size());
     var progressOnly = completions.findById(progressId).orElseThrow();
     assertFalse(progressOnly.isAwardRecorded());
@@ -84,14 +84,15 @@ class ConsolidatedCompletionIntegrationTest {
     String low = "10000000-0000-0000-0000-000000000001", high = "10000000-0000-0000-0000-000000000002";
     String first = UUID.randomUUID().toString(), second = UUID.randomUUID().toString(), custom = UUID.randomUUID().toString();
     accepted.save(new AcceptedAttempt(uid, first, "bubble", 1, null, false, low, at, "legacy_practice"));
-    accepted.save(AcceptedAttempt.accepted(uid, second, "matrix", 1, null, high, at));
-    accepted.save(AcceptedAttempt.accepted(uid, custom, "bubble", 1, assignment, null, null));
+    accepted.save(AcceptedAttempt.accepted(uid, second, "matrix", 1, null, high, at, null));
+    accepted.save(AcceptedAttempt.accepted(uid, custom, "bubble", 1, assignment, null, null, null));
     accepted.flush();
-    var history = accepted.findTop50ByUserIdAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(uid);
+    var history = accepted.findTop50ByUserIdAndAssignmentIdIsNullAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(uid);
     assertEquals(List.of(high, low), history.stream().map(AcceptedAttempt::getPracticeEventId).toList());
     assertTrue(history.stream().allMatch(row -> at.equals(row.getCompletedAt())));
     var receipt = accepted.findById(new AcceptedAttemptId(uid, custom)).orElseThrow();
     assertTrue(receipt.isReceiptRecorded());
+    assertNull(receipt.getPracticeEventId());
     assertNull(receipt.getCompletedAt());
     assertFalse(telemetry.existsById(new LearningAttemptId(uid, second)));
     assertFalse(telemetry.existsById(new LearningAttemptId(uid, custom)));
@@ -101,7 +102,7 @@ class ConsolidatedCompletionIntegrationTest {
     String uid = learner("ledger-retry"), legacy = UUID.randomUUID().toString(), known = UUID.randomUUID().toString();
     Instant at = Instant.parse("2026-02-03T04:05:06Z");
     accepted.save(new AcceptedAttempt(uid, legacy, "matrix", 1, null, false, UUID.randomUUID().toString(), at, "legacy_practice"));
-    accepted.save(AcceptedAttempt.accepted(uid, known, "matrix", 1, null, UUID.randomUUID().toString(), at));
+    accepted.save(AcceptedAttempt.accepted(uid, known, "matrix", 1, null, UUID.randomUUID().toString(), at, null));
     accepted.flush();
     String unknownAssignment = UUID.randomUUID().toString();
     assertDoesNotThrow(() -> completionService.complete(uid, new CompleteLessonRequest(UUID.fromString(legacy), "matrix", 1, unknownAssignment, null)));
@@ -113,7 +114,8 @@ class ConsolidatedCompletionIntegrationTest {
     assertFalse(unchanged.isReceiptRecorded());
     assertNull(unchanged.getAssignmentId());
     assertEquals("legacy_practice", unchanged.getProvenance());
-    assertEquals(2, accepted.findTop50ByUserIdAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(uid).size());
+    assertEquals(2, fixtures.scalar("SELECT count(*) FROM accepted_attempts WHERE user_id=? AND practice_event_id IS NOT NULL",
+        Integer.class, uid));
   }
 
   private String learner(String name) throws Exception {

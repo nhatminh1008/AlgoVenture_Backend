@@ -13,7 +13,6 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 import java.util.List;
-import java.util.Objects;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -41,14 +40,13 @@ public class TreeWorkChallengeService {
         if (!TreeWorkTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
-        String userId = accounts.byEmail(auth.getName()).id();
+        String userId = accounts.idByEmail(auth.getName());
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
         var rounds = TreeWorkTrace.issue(lessonId);
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
-                ? time.intValue() : lessonConfig.timeLimit();
+        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimit());
         var stageTimeLimits = lessonConfig.mapStageTimeLimits(stageTimers, assignmentId);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard",
                 portal.encode(new TreeWorkDeck(rounds, stageTimeLimits)), limit));
@@ -56,9 +54,8 @@ public class TreeWorkChallengeService {
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
-        var row = challenges.findById(request.getClientAttemptId().toString())
-                .filter(challenge -> userId.equals(challenge.getUserId()) && request.getLessonId().equals(challenge.getLessonId())
-                        && Objects.equals(request.getAssignmentId(), challenge.getAssignmentId()))
+        var row = challenges.findIssued(request.getClientAttemptId().toString(), userId,
+                        request.getLessonId(), request.getAssignmentId())
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt cây không khớp đề máy chủ đã cấp."));
         var deck = portal.decode(row.getInputJson(), TreeWorkDeck.class);
         if (!TreeWorkTrace.verifies(row.getLessonId(), deck.rounds(), request.getActions())) {

@@ -18,8 +18,6 @@ public interface LearningInteractionRepository extends JpaRepository<LearningInt
 
     boolean existsByUserIdAndClientAttemptIdAndKind(String userId, String clientAttemptId, String kind);
 
-    List<LearningInteraction> findAllByUserIdInAndKind(List<String> userIds, String kind);
-
     // The simpleKT checkpoint includes minigame and supplementary first responses.
     // Apply eligibility before the cap so retries and invalid rows cannot crowd out history.
     // Older server-generated evaluations predate the serverVerified field.

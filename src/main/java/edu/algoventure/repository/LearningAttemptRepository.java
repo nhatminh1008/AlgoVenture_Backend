@@ -24,17 +24,15 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
                and jsonb_extract_path_text(cast(metadata as jsonb), 'assignmentId') = :assignmentId
             """;
 
-    List<LearningAttempt> findAllByUserIdInOrderByReceivedAt(List<String> userIds);
-
     @Query(value = """
         select * from learning_attempts
-        where user_id = :userId and lesson_id = 'bubble' and status in ('completed', 'timed_out')
+        where user_id = :userId and client_attempt_id = :attemptId and lesson_id = 'bubble'
+            and status in ('completed', 'timed_out')
             and jsonb_extract_path_text(cast(metadata as jsonb), 'source') = 'map'
             and jsonb_extract_path_text(cast(metadata as jsonb), 'engineVersion') = 'bubble-v1'
             and jsonb_extract_path_text(cast(metadata as jsonb), 'activity') is null
-        order by received_at desc, client_attempt_id desc
         """, nativeQuery = true)
-    List<LearningAttempt> findFinishedMapBubbleAttempts(String userId, Pageable limit);
+    Optional<LearningAttempt> findFinishedMapBubbleAttempt(String userId, String attemptId);
 
     @Query(value = """
         select exists (select 1 from learning_attempts

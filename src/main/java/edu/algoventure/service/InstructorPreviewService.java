@@ -3,6 +3,7 @@ package edu.algoventure.service;
 import edu.algoventure.domain.game.SortOrder;
 
 import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.dto.response.*;
 import edu.algoventure.enums.GameDifficulty;
@@ -86,9 +87,9 @@ public class InstructorPreviewService {
                 var difficulty = collection ? CollectionChallengeService.assignedDifficulty(lesson, custom)
                     : custom == null ? GameDifficulty.HARD
                     : GameDifficulty.fromValue(Objects.toString(custom.get("difficulty"), "easy"));
-                int limit = rules.stream().filter(r -> r.getId().equals(lesson))
-                    .mapToInt(LessonRuleResponse::getTimeLimit).findFirst().orElse(300);
-                if (custom != null && custom.get("timeLimitSeconds") instanceof Number number) limit = number.intValue();
+                int defaultLimit = rules.stream().filter(r -> r.getId().equals(lesson))
+                    .mapToInt(LessonRuleResponse::getTimeLimit).findFirst().orElse(LessonConfiguration.DEFAULT_TIME_SECONDS);
+                int limit = LessonConfiguration.assignmentTimeLimit(custom).orElse(defaultLimit);
                 Object input = custom == null || collection && !CollectionTrace.supportsCustomInput(lesson) ? null : custom.get("input");
                 if (input == null)
                     input = collection ? CollectionChallengeService.createInput(difficulty)

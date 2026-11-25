@@ -77,7 +77,7 @@ public class InstructorProgressService {
         var student = enrollment(classId, enrollmentId);
         var now = Instant.now();
         boolean archived = classroom.getArchivedAt() != null;
-        var assigned = assignments.findStudentAssignments(classId, student.getUserId());
+        var assigned = assignments.findStudentAssignments(classId, student.getUserId(), false);
         var records = assigned.isEmpty() ? Map.<String, List<CompletionRecord>>of()
                 : completions.findAllByAssignmentIdInAndUserIdIn(
                         assigned.stream().map(Assignment::getId).toList(), List.of(student.getUserId())).stream()
@@ -368,7 +368,7 @@ public class InstructorProgressService {
     }
 
     private ClassroomResponse ownedClass(Authentication auth, String classId) {
-        return portal.ownedClass(classId, accounts.byEmail(auth.getName()).id());
+        return portal.ownedClass(classId, accounts.idByEmail(auth.getName()));
     }
 
     private ReportStudent enrollment(String classId, String enrollmentId) {

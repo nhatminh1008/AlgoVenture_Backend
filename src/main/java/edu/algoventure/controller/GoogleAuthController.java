@@ -8,7 +8,7 @@ import edu.algoventure.service.GoogleAccountService;
 import edu.algoventure.service.GoogleOnboardingService;
 import edu.algoventure.service.GoogleOnboardingService.Form;
 import edu.algoventure.service.GoogleOnboardingService.Grant;
-import edu.algoventure.service.RegistrationRateLimiter;
+import edu.algoventure.service.AuthRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -36,7 +36,7 @@ public class GoogleAuthController {
     private final GoogleAccountService accounts;
     private final GoogleOnboardingService onboarding;
     private final JwtTokenService tokens;
-    private final RegistrationRateLimiter rateLimiter;
+    private final AuthRateLimiter rateLimiter;
 
     // Cho cổng web biết đăng nhập Google có được bật hay không.
     @GetMapping("/api/auth/google")
@@ -50,7 +50,7 @@ public class GoogleAuthController {
         var attempt = new Attempt(GoogleOpenId.newSecret(), GoogleOpenId.newSecret(), GoogleOpenId.newSecret(),
                 Instant.now().plus(LIFETIME));
         String url = google.portalAuthorizationUrl(attempt.state(), attempt.nonce(), attempt.verifier());
-        rateLimiter.check("google-portal", request.getRemoteAddr(), 60);
+        rateLimiter.checkRegistration("google-portal", request.getRemoteAddr(), 60);
         var session = request.getSession();
         session.removeAttribute(ONBOARDING);
         session.setAttribute(ATTEMPT, attempt);
@@ -95,7 +95,7 @@ public class GoogleAuthController {
     @PostMapping("/api/auth/google/onboarding")
     public ResponseEntity<Void> finishPortal(@Valid @RequestBody Form form, HttpServletRequest request) {
         var grant = portalGrant(request);
-        rateLimiter.check("google-p-form", request.getRemoteAddr(), 60);
+        rateLimiter.checkRegistration("google-p-form", request.getRemoteAddr(), 60);
         onboarding.complete(grant.onboardingToken(), form, true);
         request.getSession(false).removeAttribute(ONBOARDING);
         return ResponseEntity.noContent().cacheControl(NO_STORE).build();
@@ -110,7 +110,7 @@ public class GoogleAuthController {
     // Đổi mã Google lấy token game hoặc thông tin để bổ sung hồ sơ.
     @PostMapping("/api/game/auth/google")
     public ResponseEntity<?> desktopLogin(@Valid @RequestBody DesktopCode code, HttpServletRequest request) {
-        rateLimiter.check("google-desktop", request.getRemoteAddr(), 60);
+        rateLimiter.checkRegistration("google-desktop", request.getRemoteAddr(), 60);
         return signInGame(google.exchangeDesktop(code.code(), code.verifier(), code.nonce(), code.redirectUri()));
     }
 
@@ -122,7 +122,7 @@ public class GoogleAuthController {
 
     @PostMapping("/api/game/auth/google/web")
     public ResponseEntity<?> gameWebLogin(@Valid @RequestBody GameWebCode code, HttpServletRequest request) {
-        rateLimiter.check("google-game-web", request.getRemoteAddr(), 60);
+        rateLimiter.checkRegistration("google-game-web", request.getRemoteAddr(), 60);
         return signInGame(google.exchangeGameWeb(code.code(), code.verifier(), code.nonce()));
     }
 
@@ -139,7 +139,7 @@ public class GoogleAuthController {
     // Hoàn tất hồ sơ Google và cấp token đăng nhập game.
     @PostMapping("/api/game/auth/google/onboarding")
     public ResponseEntity<?> finishDesktop(@Valid @RequestBody DesktopOnboarding form, HttpServletRequest request) {
-        rateLimiter.check("google-u-form", request.getRemoteAddr(), 60);
+        rateLimiter.checkRegistration("google-u-form", request.getRemoteAddr(), 60);
         var account = onboarding.complete(form.onboardingToken(), form.profile(), false);
         return ResponseEntity.ok().cacheControl(NO_STORE).body(tokens.issueToken(account));
     }

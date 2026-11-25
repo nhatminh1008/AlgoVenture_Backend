@@ -18,25 +18,13 @@ public class RegistrationProofs {
     }
 
     public Proofs generate(UUID registrationId, String previousOtpMac) {
-        var code = otpProofs.issue(context(registrationId), previousOtpMac);
+        var code = otpProofs.issue(registrationId.toString(), previousOtpMac);
         String token = OtpProofs.newToken();
-        return new Proofs(code.value(), token, code.mac(), hash(token));
+        return new Proofs(code.value(), token, code.mac(), OtpProofs.hash(token));
     }
 
     public String otpMac(UUID registrationId, String otp) {
-        return otpProofs.mac(context(registrationId), otp);
-    }
-
-    public static String hash(String value) {
-        return OtpProofs.hash(value);
-    }
-
-    public static boolean matches(String expected, String actual) {
-        return OtpProofs.matches(expected, actual);
-    }
-
-    private static String context(UUID registrationId) {
-        return registrationId.toString();
+        return otpProofs.mac(registrationId.toString(), otp);
     }
 
     public record Proofs(String otp, String token, String otpMac, String linkHash) {

@@ -13,8 +13,6 @@ import java.util.ArrayList;
 import java.util.Objects;
 
 import edu.algoventure.dto.response.AccountResponse;
-import edu.algoventure.dto.response.CsrfTokenResponse;
-import edu.algoventure.dto.response.HealthResponse;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.security.PortalSession;
 import edu.algoventure.service.AccountService;
@@ -22,7 +20,6 @@ import edu.algoventure.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -33,16 +30,6 @@ public class AuthServiceImpl implements AuthService {
     private final AccountRepository accounts;
     private final LearnerProfileService learnerProfiles;
     private final AuditService audit;
-
-    @Override
-    public HealthResponse health() {
-        return new HealthResponse("UP");
-    }
-
-    @Override
-    public CsrfTokenResponse csrf(CsrfToken token) {
-        return new CsrfTokenResponse(token.getToken(), token.getHeaderName());
-    }
 
     @Override
     public AccountResponse login(

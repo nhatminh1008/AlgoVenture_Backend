@@ -65,7 +65,7 @@ public class LearnerServiceImpl implements LearnerService {
   private final AchievementService achievements;
 
   public String user(Authentication a) {
-    return users.byEmail(a.getName()).id();
+    return users.idByEmail(a.getName());
   }
 
     public void enrolled(String uid, String cid) {
@@ -174,9 +174,7 @@ public class LearnerServiceImpl implements LearnerService {
       s.quizResponses(quizzes.findAllByClassIdAndStatusAndArchivedAtIsNullOrderByCreatedAt(cid, QuizStatus.PUBLISHED))
           .forEach(quiz -> result.add(quizItem(quiz, false, null)));
     }
-    var active = (archivedAt != null ? assignments.findAllByClassIdAndStatusNot(cid, AssignmentStatus.DRAFT)
-        : assignments.findAllByClassIdAndStatusAndArchivedAtIsNullOrderByTitle(cid, AssignmentStatus.ACTIVE)).stream()
-        .filter(assignment -> assignment.getRecipientUserIds().contains(uid)).toList();
+    var active = assignments.findStudentAssignments(cid, uid, archivedAt == null);
     var assignmentIds = active.stream().map(Assignment::getId).toList();
     var byAssignment = completions.findAllByAssignmentIdInAndUserId(assignmentIds, uid).stream()
         .collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));

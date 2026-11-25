@@ -14,7 +14,6 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 import java.util.List;
-import java.util.Objects;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -42,14 +41,13 @@ public class MatrixChallengeService {
         if (!MatrixTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
-        String userId = accounts.byEmail(authentication.getName()).id();
+        String userId = accounts.idByEmail(authentication.getName());
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
         var boards = MatrixTrace.issue(lessonId);
         String attemptId = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
-                ? time.intValue() : lessonConfig.timeLimit();
+        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimit());
         var stageTimeLimits = lessonConfig.mapStageTimeLimits(stageTimers, assignmentId);
         challenges.save(new GameChallenge(attemptId, userId, lessonId, assignmentId,
                 GameDifficulty.EASY.value(), portal.encode(new MatrixDeck(boards, stageTimeLimits)), limit));
@@ -57,9 +55,8 @@ public class MatrixChallengeService {
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
-        var challenge = challenges.findById(request.getClientAttemptId().toString())
-                .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
-                        && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
+        var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId,
+                        request.getLessonId(), request.getAssignmentId())
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt Matrix không khớp đề máy chủ đã cấp."));
         var deck = portal.decode(challenge.getInputJson(), JsonNode.class);
         if (!MatrixTrace.verifiesCourse(challenge.getLessonId(), deck.path("boards"), request.getActions())) {

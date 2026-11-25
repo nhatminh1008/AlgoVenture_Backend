@@ -13,7 +13,6 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 import java.util.List;
-import java.util.Objects;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -49,7 +48,7 @@ public class TreeTraversalChallengeService {
         if (!"web".equals(client) && !"unity".equals(client)) {
             throw ApplicationException.validationFailed("Nền tảng duyệt cây không hợp lệ.");
         }
-        String userId = accounts.byEmail(auth.getName()).id();
+        String userId = accounts.idByEmail(auth.getName());
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
         boolean bfs = "tree-bfs".equals(lessonId);
@@ -57,8 +56,7 @@ public class TreeTraversalChallengeService {
         var board = TreeTraversalTrace.issue(bfs, unity && includeNodes, unity && includeNodes && randomRules);
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
-                ? time.intValue() : lessonConfig.timeLimit();
+        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimit());
         var stageTimeLimits = lessonConfig.mapStageTimeLimits(unity && includeNodes && stageTimers, assignmentId);
         Integer actionVersion = unity && includeNodes && requestedActionVersion == TreeTraversalTrace.ACTION_VERSION
                 ? TreeTraversalTrace.ACTION_VERSION : null;
@@ -69,9 +67,8 @@ public class TreeTraversalChallengeService {
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
-        var row = challenges.findById(request.getClientAttemptId().toString())
-                .filter(challenge -> userId.equals(challenge.getUserId()) && request.getLessonId().equals(challenge.getLessonId())
-                        && Objects.equals(request.getAssignmentId(), challenge.getAssignmentId()))
+        var row = challenges.findIssued(request.getClientAttemptId().toString(), userId,
+                        request.getLessonId(), request.getAssignmentId())
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt duyệt cây không khớp đề máy chủ đã cấp."));
         var board = portal.decode(row.getInputJson(), TreeTraversalTrace.Board.class);
         if (!TreeTraversalTrace.matches(board, request.getActions(), 0, true)) {

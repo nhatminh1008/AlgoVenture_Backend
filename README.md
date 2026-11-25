@@ -104,7 +104,7 @@ Flyway tự tạo các bảng. Backend cũng nhận các cấu hình này qua bi
 - Swagger: http://127.0.0.1:8081/swagger-ui/index.html
 - OpenAPI: http://127.0.0.1:8081/v3/api-docs
 
-Health phải trả HTTP 200. Database mới chỉ có nội dung/cấu hình khởi tạo và tài khoản seed nếu đã bật; không tự có lớp học hoặc tiến độ của máy khác. SMTP/AI là tùy chọn: xem các mục bên dưới để bật gửi email hoặc đề xuất AI. Đăng ký email/đặt lại bằng OTP cần cấu hình SMTP và khóa OTP; khởi động API thành công không đồng nghĩa đã bật các tính năng đó.
+Khi ứng dụng sẵn sàng nhận yêu cầu, `/api/health` trả HTTP 200 và `UP`. Trong lúc hoàn tất khởi tạo hoặc dừng phục vụ, endpoint trả HTTP 503 và `OUT_OF_SERVICE`. Database mới có danh mục bài học, cấu hình mặc định và tài khoản seed nếu đã bật. Các mục SMTP và AI bên dưới hướng dẫn bật gửi email hoặc đề xuất AI. Đăng ký email và đặt lại mật khẩu bằng OTP cần cấu hình SMTP và khóa OTP.
 
 ### Lỗi thiết lập thường gặp
 
@@ -146,13 +146,13 @@ Luồng xử lý đi từ Controller qua Service và Spring Data JPA đến Post
 
 Service báo lỗi qua `ApplicationException`, `ResourceNotFoundException` hoặc `AccountStatusException`. `GlobalExceptionHandler` chuyển lỗi nghiệp vụ thành HTTP status và `ApiErrorResponse` tại biên REST. Game xác thực bằng JWT và khởi tạo các trường hồ sơ game trong `app_users` ở lần gọi API game đầu tiên.
 
-## Database V34
+## Database
 
-Schema hiện hành của mã nguồn có **31 bảng nghiệp vụ**, cộng `flyway_schema_history` do Flyway quản lý. [DATABASE.md](DATABASE.md) liệt kê các bảng và cách đối chiếu migration.
+Schema tạo mới ở V58 có **41 bảng của ứng dụng**, view `admin_interaction_log` và bảng lịch sử `flyway_schema_history`. V56 hợp nhất bộ đếm xác thực, V57 dọn các bảng cũ khi dữ liệu cho phép và V58 lưu điểm chính thức cùng biên nhận. Khi nâng từ V55, cần dừng các instance backend cũ trước khi bản mới chạy Flyway. [Danh mục bảng và hướng dẫn nâng cấp](DATABASE.md#nâng-cấp-và-kiểm-chứng)
 
-V30 chuẩn hóa `algorithms.topic_id` theo sáu chủ đề trên bản đồ Unity. `curriculum.json` cung cấp cùng danh mục cho database mới. V31 xóa `classrooms.topic_id` và `classrooms.topic_ids`. Instructor chọn chủ đề và các bài cần giao khi tạo bộ thử thách. Danh sách bài được lưu trong `assignment_lessons` và trả qua `lessonIds`.
+V30 chuẩn hóa `algorithms.topic_id` theo sáu chủ đề trên bản đồ Unity. `curriculum.json` cung cấp cùng danh mục cho database mới. V31 xóa `classrooms.topic_id` và `classrooms.topic_ids`. Instructor chọn chủ đề và các bài cần giao khi tạo bộ thử thách. Ở schema hiện hành, bảng `assignment_template_algorithms` lưu danh sách bài và thứ tự trong đề. API trả danh sách qua `lessonIds`.
 
-V28 gộp hồ sơ game vào `app_users`, đề Bubble vào `game_challenges`, biên nhận/lịch sử thực hành vào `accepted_attempts`, và kết quả hoàn thành vào `completion_records`. `assignment_lessons` trở thành nguồn duy nhất của danh sách/cấu hình bài giao; API `lessonIds`/`lessonConfigs` giữ nguyên. Log của cả 34 bài vẫn ở `learning_attempts` và `learning_interactions`; phản hồi AI ở `adaptive_recommendations`. Các migration xác thực giữ nguyên: V24 tạo `email_registrations` và `email_registration_rate_limits`, V25 tạo `password_reset_otps` và thêm `password_reset_tokens.otp_grant`, V27 tạo `password_reset_rate_limits`.
+V28 gộp hồ sơ game vào `app_users`, đề Bubble vào `game_challenges`, biên nhận/lịch sử thực hành vào `accepted_attempts`, và kết quả hoàn thành vào `completion_records`. V28 đưa danh sách và cấu hình bài giao vào `assignment_lessons`. V34 chuyển dữ liệu này sang `assignment_template_algorithms` và gỡ bảng cũ. Log của cả 34 bài vẫn ở `learning_attempts` và `learning_interactions`; phản hồi AI ở `adaptive_recommendations`. Các migration xác thực giữ nguyên: V24 tạo `email_registrations` và `email_registration_rate_limits`, V25 tạo `password_reset_otps` và thêm `password_reset_tokens.otp_grant`, V27 tạo `password_reset_rate_limits`.
 
 V29 lưu giới hạn thời gian của từng đề game. V32 thêm liên kết Google. V33 thêm tên đăng nhập và bảng phiên hoàn thiện tài khoản Google. V34 thêm đề dùng chung, danh sách người nhận và tiến độ theo từng lần giao.
 

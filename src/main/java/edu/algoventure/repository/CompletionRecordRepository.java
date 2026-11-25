@@ -2,7 +2,6 @@ package edu.algoventure.repository;
 
 import edu.algoventure.model.CompletionRecord;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,21 +21,4 @@ public interface CompletionRecordRepository extends JpaRepository<CompletionReco
     List<CompletionRecord> findAllByAssignmentIdInAndUserIdIn(List<String> assignmentIds, List<String> userIds);
 
     Optional<CompletionRecord> findByAssignmentIdAndUserIdAndLessonId(String assignmentId, String userId, String lessonId);
-
-    @Query("""
-            select c.userId as userId,
-                case when c.lessonId like 'linked-%' then max(c.completedAt) else min(c.completedAt) end as completedAt
-            from CompletionRecord c
-            where c.userId in :userIds and c.assignmentId is null and c.awardRecorded = true
-              and (c.lessonId not like 'linked-%' or c.stage in (1, 2, 3))
-            group by c.userId, c.lessonId
-            having c.lessonId not like 'linked-%' or count(distinct c.stage) = 3
-            """)
-    List<LeaderboardCompletion> findLeaderboardCompletions(List<String> userIds);
-
-    interface LeaderboardCompletion {
-        String getUserId();
-
-        Instant getCompletedAt();
-    }
 }

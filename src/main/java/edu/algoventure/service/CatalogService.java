@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 
 public interface CatalogService {
+    // Stored assignments can still refer to the original combined Stack and Queue lessons.
     static List<String> currentLessons(String id) {
         return switch (id) {
             case "stack" -> List.of("stack-push", "stack-pop", "stack-peek");

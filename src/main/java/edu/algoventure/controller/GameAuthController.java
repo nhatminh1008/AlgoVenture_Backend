@@ -41,7 +41,7 @@ public class GameAuthController {
 
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(@RequestHeader("Authorization") String authorization) {
-        gameAuthService.logout(authorization);
+        // Unity discards its bearer token on logout.
         return ResponseEntity.noContent().build();
     }
 

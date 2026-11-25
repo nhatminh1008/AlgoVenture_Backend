@@ -7,12 +7,14 @@ import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
 import edu.algoventure.enums.Avatar;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
+import edu.algoventure.leaderboard.LeaderboardSource;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AuthService;
 import edu.algoventure.service.GameService;
 import edu.algoventure.service.LearnerProfileService;
 import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -39,6 +41,7 @@ class AccountGameProfileIntegrationTest {
   @Autowired LearnerProfileService profiles;
   @Autowired AuthService auth;
   @Autowired GameService game;
+  @Autowired LeaderboardSource leaderboard;
   @Autowired PasswordEncoder passwords;
   @Autowired EntityManager entityManager;
   @Autowired SqlCapture sql;
@@ -102,9 +105,9 @@ class AccountGameProfileIntegrationTest {
     assertFalse(accountSelects.isEmpty());
     assertTrue(accountSelects.stream().noneMatch(statement -> statement.contains("avatar_image")),
         "Authentication and account lists must not fetch image data");
-    var visible = accounts.findActiveGameProfiles(UserRole.LEARNER.code(), UserStatus.ACTIVE.code());
-    assertTrue(visible.stream().anyMatch(profile -> profile.getUserId().equals(active)));
-    assertTrue(visible.stream().noneMatch(profile -> profile.getUserId().equals(untouched)));
+    var now = Instant.now();
+    assertNotNull(leaderboard.player(active, now));
+    assertNull(leaderboard.player(untouched, now));
   }
 
   private String create(String name) {

@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.dto.request.RecommendPracticeRequest;
-import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.PracticeRecommendationResponse;
 import edu.algoventure.enums.AlgorithmDifficulty;
 import edu.algoventure.enums.AlgorithmStatus;
@@ -67,7 +66,7 @@ class AdaptiveMultiGameTest {
     });
     when(portal.id()).thenReturn(UUID.randomUUID().toString());
     when(auth.getName()).thenReturn("learner@example.test");
-    when(users.byEmail(anyString())).thenReturn(AccountResponse.builder().id("learner").build());
+    when(users.idByEmail(anyString())).thenReturn("learner");
     when(accounts.lockById("learner")).thenReturn(Optional.of(new Account()));
     when(transaction.execute(any())).thenAnswer(i ->
         ((TransactionCallback<?>)i.getArgument(0)).doInTransaction(mock(TransactionStatus.class)));

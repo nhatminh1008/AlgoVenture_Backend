@@ -33,6 +33,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.availability.AvailabilityChangeEvent;
+import org.springframework.boot.availability.ReadinessState;
+import org.springframework.context.ApplicationContext;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockHttpSession;
@@ -52,6 +55,17 @@ import org.springframework.test.web.servlet.ResultActions;
 @ActiveProfiles("test")
 @Transactional
 class PortalIntegrationTest {
+  @Test void healthTracksApplicationReadiness(@Autowired ApplicationContext context) throws Exception {
+    try {
+      AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC);
+      mvc.perform(get("/api/health")).andExpect(status().isServiceUnavailable())
+          .andExpect(jsonPath("$.status").value("OUT_OF_SERVICE"));
+    } finally {
+      AvailabilityChangeEvent.publish(context, ReadinessState.ACCEPTING_TRAFFIC);
+    }
+    mvc.perform(get("/api/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
+  }
+
   @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;

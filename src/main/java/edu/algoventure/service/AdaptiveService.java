@@ -18,15 +18,7 @@ public interface AdaptiveService {
 
     List<PracticeCatalogService.Exercise> eligible(String uid, UUID assignmentId, String lessonId);
 
-    default List<PracticeCatalogService.Exercise> eligible(String uid, UUID assignmentId) {
-        return eligible(uid, assignmentId, "bubble");
-    }
-
     PracticeExercisesResponse exercises(Authentication auth, UUID assignmentId, String lessonId);
-
-    default PracticeExercisesResponse exercises(Authentication auth, UUID assignmentId) {
-        return exercises(auth, assignmentId, "bubble");
-    }
 
     PracticeRecommendationResponse recommend(Authentication auth, RecommendPracticeRequest request);
 

@@ -427,7 +427,7 @@ class SharedGameIntegrationTest {
     var retry = submitInsertion(token, a).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     assertEquals(json.readTree(first).path("attemptScore"), json.readTree(retry).path("attemptScore"));
     assertEquals(List.of(350, 450), jdbc.queryForList(
-        "SELECT score FROM lesson_attempt_scores WHERE user_id=? ORDER BY score", Integer.class, uid));
+        "SELECT score FROM accepted_attempts WHERE user_id=? AND valid_moves IS NOT NULL ORDER BY score", Integer.class, uid));
     assertEquals(2, jdbc.queryForObject(
         "SELECT count(*) FROM accepted_attempts WHERE user_id=? AND lesson_id='insertion'", Integer.class, uid));
     mvc.perform(get("/api/game/leaderboard").header("Authorization", token).param("period", "all-time"))
@@ -455,7 +455,7 @@ class SharedGameIntegrationTest {
     entityManager.clear();
     uploadInsertionLog(token, expired, expired, "completed");
     submitInsertion(token, expired).andExpect(status().isBadRequest());
-    assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM lesson_attempt_scores WHERE user_id=?", Integer.class,
+    assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM accepted_attempts WHERE user_id=? AND valid_moves IS NOT NULL", Integer.class,
         learner.path("userId").asText()));
   }
 
@@ -494,12 +494,11 @@ class SharedGameIntegrationTest {
         assertEquals(result, second.get(15, TimeUnit.SECONDS));
       }
       assertEquals(1, jdbc.queryForObject(
-          "SELECT count(*) FROM lesson_attempt_scores WHERE user_id=? AND client_attempt_id=?", Integer.class, uid, id));
+          "SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=? AND valid_moves IS NOT NULL", Integer.class, uid, id));
       assertEquals(1, jdbc.queryForObject(
           "SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=?", Integer.class, uid, id));
     } finally {
       transaction.executeWithoutResult(status -> {
-        jdbc.update("DELETE FROM lesson_attempt_scores WHERE user_id=?", uid);
         jdbc.update("DELETE FROM player_achievements WHERE user_id=?", uid);
         jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", uid);
         jdbc.update("DELETE FROM completion_records WHERE user_id=?", uid);
@@ -571,11 +570,11 @@ class SharedGameIntegrationTest {
     submitInsertion(token, attempt).andExpect(status().isOk())
         .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")));
 
-    long revision = jdbc.queryForObject("update achievement_rule_clock set revision = revision + 1 returning revision", Long.class);
-    jdbc.update("""
+    long revision = jdbc.queryForObject("""
         insert into achievement_rule_versions(revision, rule_id, name, description, icon, lesson_id, enabled)
-        values (?, 'historical-rule', 'Old custom rule', 'History', 'first', 'insertion', true)
-        """, revision);
+        select coalesce(max(revision), 0) + 1, 'historical-rule', 'Old custom rule', 'History', 'first', 'insertion', true
+        from achievement_rule_versions returning revision
+        """, Long.class);
     jdbc.update("""
         insert into player_achievements(user_id, achievement_id, revision, client_attempt_id)
         values (?, 'historical-rule', ?, ?)

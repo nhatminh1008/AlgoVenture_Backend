@@ -5,11 +5,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.*;
 
 import java.net.*;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.*;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -137,45 +133,6 @@ public class AdaptiveGateway {
     public final ObjectMapper json;
     private final boolean allowTestArtifacts;
     private final String expectedArchitecture;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-
-    public record BubblePassProbabilities(String modelVersion, Map<String, Double> probabilities) {}
-
-    public BubblePassProbabilities bubblePassProbabilities(List<? extends Map<String, ?>> history, List<String> candidates) {
-        if (url.isBlank()) return null;
-        try {
-            var request = HttpRequest.newBuilder(URI.create(url.replaceAll("/+$", "") + "/v1/bubble/pass-probabilities"))
-                    .timeout(Duration.ofSeconds(3)).header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(Map.of(
-                            "schemaVersion", 1, "predictionTarget", "bubble_level_completion", "history", history,
-                            "candidates", candidates)))).build();
-            var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (var body = response.body()) {
-                if (response.statusCode() != 200) return null;
-                byte[] bytes = body.readNBytes(8193);
-                if (bytes.length > 8192) return null;
-                var node = json.readTree(bytes);
-                if (!"ready".equals(node.path("status").asText())
-                        || !"bubble_level_completion".equals(node.path("predictionTarget").asText())
-                        || !node.path("modelVersion").isTextual() || node.path("modelVersion").asText().isBlank())
-                    return null;
-                var values = new LinkedHashMap<String, Double>();
-                for (String candidate : candidates) {
-                    var value = node.path("probabilities").path(candidate);
-                    if (!value.isNumber() || !Double.isFinite(value.asDouble())
-                            || value.asDouble() < 0 || value.asDouble() > 1) return null;
-                    values.put(candidate, value.asDouble());
-                }
-                return new BubblePassProbabilities(node.path("modelVersion").asText(), values);
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return null;
-        } catch (Exception invalidResponse) {
-            return null;
-        }
-    }
-
     public AdaptiveGateway(String url, ObjectMapper json) {
         this(url, json, false);
     }

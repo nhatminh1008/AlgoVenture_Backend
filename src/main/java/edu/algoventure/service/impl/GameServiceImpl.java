@@ -16,7 +16,6 @@ import edu.algoventure.dto.response.AttemptResultResponse;
 import edu.algoventure.model.AcceptedAttemptId;
 import edu.algoventure.repository.AcceptedAttemptRepository;
 import edu.algoventure.service.AchievementService;
-import edu.algoventure.service.OfficialLessonScores;
 import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.response.LessonRuleResponse;
 import edu.algoventure.domain.game.LessonPrerequisites;
@@ -67,7 +66,6 @@ public class GameServiceImpl implements GameService {
     private final LessonCompletionService lessonCompletion;
     private final GameStateService gameState;
     private final AcceptedAttemptRepository acceptedAttempts;
-    private final OfficialLessonScores attemptScores;
     private final AchievementService achievements;
 
     private final AlgorithmRepository algorithms;
@@ -107,7 +105,7 @@ public class GameServiceImpl implements GameService {
 
     @Override
     public void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId) {
-        s.learnerAssignment(users.byEmail(auth.getName()).id(), assignmentId, lessonId);
+        s.learnerAssignment(users.idByEmail(auth.getName()), assignmentId, lessonId);
         if (algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty())
             throw new ResourceNotFoundException();
     }
@@ -150,8 +148,8 @@ public class GameServiceImpl implements GameService {
                     input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
             }
         }
-        int timeLimitSeconds = custom != null && custom.get("timeLimitSeconds") instanceof Number seconds
-                ? seconds.intValue() : configuration.timeLimitFor(difficulty.value());
+        int timeLimitSeconds = LessonConfiguration.assignmentTimeLimit(custom)
+                .orElse(configuration.timeLimitFor(difficulty.value()));
         String sortOrder = adaptiveWarmup ? "ascending" : SortOrder.resolve(configuration.sortOrder(), custom);
         int inversions = 0;
         for (int i = 0; i < input.size(); i++)
@@ -173,9 +171,12 @@ public class GameServiceImpl implements GameService {
     @Override
     public GameStateResponse complete(Authentication auth, CompleteLessonRequest request) {
         String userId = user(auth);
-        var score = lessonCompletion.complete(userId, request);
-        return gameState.state(userId).withAchievements(achievements.forPlayer(userId)).withAttemptScore(score)
-                .withNewAchievements(achievements.forAttempt(userId, request.getClientAttemptId().toString()));
+        var result = lessonCompletion.complete(userId, request);
+        var state = gameState.state(userId);
+        String attemptId = request.getClientAttemptId().toString();
+        if (result.checkAchievements()) achievements.award(userId, state, attemptId);
+        return state.withAttemptScore(result.score()).withAchievements(achievements.forPlayer(userId))
+                .withNewAchievements(achievements.forAttempt(userId, attemptId));
     }
 
     private GameStateResponse stateWithAchievements(String userId) {
@@ -190,7 +191,7 @@ public class GameServiceImpl implements GameService {
         var receipt = acceptedAttempts.findById(new AcceptedAttemptId(userId, attemptId))
                 .filter(row -> row.isReceiptRecorded()).orElseThrow(ResourceNotFoundException::new);
         return new AttemptResultResponse(attemptId, receipt.getLessonId(), "CONFIRMED",
-                attemptScores.find(userId, attemptId).orElse(null), achievements.forAttempt(userId, attemptId));
+                receipt.attemptScore(), achievements.forAttempt(userId, attemptId));
     }
 
     @Transactional(readOnly = true)

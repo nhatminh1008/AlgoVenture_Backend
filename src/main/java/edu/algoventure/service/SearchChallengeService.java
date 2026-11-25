@@ -17,7 +17,6 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Objects;
 import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
@@ -43,7 +42,7 @@ public class SearchChallengeService {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
-        String userId = accounts.byEmail(auth.getName()).id();
+        String userId = accounts.idByEmail(auth.getName());
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
 
@@ -51,16 +50,15 @@ public class SearchChallengeService {
         SearchDeck deck = "linear".equals(lessonId) ? linearDeck(difficulty) : binaryDeck(difficulty);
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
-                ? time.intValue() : lessonConfig.timeLimitFor(difficulty.value());
+        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig)
+                .orElse(lessonConfig.timeLimitFor(difficulty.value()));
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(deck), limit));
         return new SearchChallengeResponse(id, deck.values(), deck.target(), limit, difficulty.value());
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {
-        var challenge = challenges.findById(request.getClientAttemptId().toString())
-                .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
-                        && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
+        var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId,
+                        request.getLessonId(), request.getAssignmentId())
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt tìm kiếm không khớp đề máy chủ đã cấp."));
         var actions = request.getActions();
         if (actions == null || actions.isEmpty()) {

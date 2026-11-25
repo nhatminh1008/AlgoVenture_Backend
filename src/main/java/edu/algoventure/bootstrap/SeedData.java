@@ -5,10 +5,6 @@ import edu.algoventure.enums.UserStatus;
 import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.AlgorithmDifficulty;
 
-import edu.algoventure.model.Algorithm;
-import edu.algoventure.model.FeatureToggle;
-import edu.algoventure.repository.AlgorithmRepository;
-import edu.algoventure.repository.FeatureToggleRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.PortalService;
 
@@ -17,14 +13,14 @@ import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
 public class SeedData implements ApplicationRunner {
-    private final AlgorithmRepository algorithms;
-    private final FeatureToggleRepository features;
+    private final JdbcTemplate jdbc;
     private final AccountService users;
     private final PortalService store;
 
@@ -42,11 +38,9 @@ public class SeedData implements ApplicationRunner {
     public SeedData(
             PortalService store,
             PasswordEncoder passwords,
-            AlgorithmRepository algorithms,
-            FeatureToggleRepository features,
+            JdbcTemplate jdbc,
             AccountService users) {
-        this.algorithms = algorithms;
-        this.features = features;
+        this.jdbc = jdbc;
         this.store = store;
         this.passwords = passwords;
         this.users = users;
@@ -55,16 +49,25 @@ public class SeedData implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        // Catalog entries are product data, not fabricated learner results.
-        for (var topic : store.catalog().topics())
+        // Serialize startup across replicas, including the two optional account creations.
+        jdbc.execute("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('algoventure:seed'))");
+        var existingLessons = new HashSet<>(jdbc.queryForList("SELECT id FROM algorithms", String.class));
+        var missingLessons = new ArrayList<Object[]>();
+        String defaultConfig = store.encode(Map.of("timeLimit", 300, "starThresholds", List.of(100, 200, 300),
+                "hintsAllowed", true, "prerequisites", List.of()));
+        for (var topic : store.catalog().topics()) {
             for (var lesson : topic.path("lessons")) {
-                if (!algorithms.existsById(lesson.get(0).asText()))
-                    algorithms.save(new Algorithm(
-                            lesson.get(0).asText(), topic.path("id").asText(), lesson.get(1).asText(),
-                            AlgorithmDifficulty.EASY, AlgorithmStatus.PUBLISHED, store.encode(Map.of("timeLimit", 300,
-                            "starThresholds", List.of(100, 200, 300), "hintsAllowed", true,
-                            "prerequisites", List.of()))));
+                String id = lesson.get(0).asText();
+                if (existingLessons.add(id))
+                    missingLessons.add(new Object[]{id, topic.path("id").asText(), lesson.get(1).asText(),
+                            AlgorithmDifficulty.EASY.value(), AlgorithmStatus.PUBLISHED.storedValue(), defaultConfig});
             }
+        }
+        // V49 advances cache versions on every INSERT statement, even if it inserts zero rows.
+        if (!missingLessons.isEmpty()) jdbc.batchUpdate("""
+                INSERT INTO algorithms (id, topic_id, name, difficulty, status, config)
+                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
+                """, missingLessons);
         String[][] featureRows = {
                 {"adaptive", "Learning", "Adaptive Difficulty", "Điều chỉnh theo kết quả học tập"},
                 {"sandbox", "Learning", "Visualizer Sandbox", "Thực hành với dữ liệu tùy chỉnh"},
@@ -75,9 +78,15 @@ public class SeedData implements ApplicationRunner {
                 {"offline", "System", "Offline Mode", "Đồng bộ khi có kết nối"},
                 {"bilingual", "System", "Bilingual Support", "Tiếng Việt và tiếng Anh"}
         };
-        for (String[] f : featureRows)
-            if (!features.existsById(f[0]))
-                features.save(new FeatureToggle(f[0], f[1], f[2], f[3], false));
+        var existingFeatures = new HashSet<>(jdbc.queryForList("SELECT id FROM feature_toggles", String.class));
+        var missingFeatures = new ArrayList<Object[]>();
+        for (String[] feature : featureRows) {
+            if (!existingFeatures.contains(feature[0])) missingFeatures.add(feature);
+        }
+        if (!missingFeatures.isEmpty()) jdbc.batchUpdate("""
+                INSERT INTO feature_toggles (id, category, title, description, enabled)
+                VALUES (?, ?, ?, ?, false) ON CONFLICT (id) DO NOTHING
+                """, missingFeatures);
         if (!enabled) return;
         if (adminPassword.length() < 10 || instructorPassword.length() < 10)
             throw new IllegalStateException(

@@ -13,11 +13,11 @@ public interface AccountService {
 
     AccountResponse byEmail(String email);
 
+    String idByEmail(String email);
+
     AccountResponse byId(String id);
 
     AccountResponse byIdForUpdate(String id);
-
-    String passwordHash(String id);
 
     boolean existsByEmail(String email);
 

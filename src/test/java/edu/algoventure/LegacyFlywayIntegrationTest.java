@@ -24,6 +24,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
@@ -170,7 +171,7 @@ class LegacyFlywayIntegrationTest {
       inSchema(schema, () -> {
         assertEquals(beforeScoring, db.queryForList(
             "SELECT * FROM flyway_schema_history WHERE version IS NULL OR CAST(version AS numeric)<=41 ORDER BY installed_rank"));
-        assertEquals(0, db.queryForObject("SELECT count(*) FROM lesson_attempt_scores", Integer.class));
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM accepted_attempts WHERE valid_moves IS NOT NULL", Integer.class));
         assertEquals(0, db.queryForObject("SELECT count(*) FROM game_stage_scores", Integer.class));
         assertEquals(before, consolidatedHistory());
         assertEquals(0, db.queryForObject("SELECT count(*) FROM learning_attempts WHERE client_time_score IS NOT NULL", Integer.class));
@@ -200,6 +201,70 @@ class LegacyFlywayIntegrationTest {
         }
         return null;
       });
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @Test void mergesScoresByReceiptKeyAndPreservesNullableResults() {
+    String schema = "score_merge_" + UUID.randomUUID().toString().replace("-", "");
+    String fields = "user_id, client_attempt_id, configuration_version, valid_moves, verified_errors, score, stars, time_score";
+    try {
+      flyway(schema, "57").migrate();
+      var scores = inSchema(schema, () -> {
+        db.update("""
+            INSERT INTO app_users(id,email,name,password_hash,role,status)
+            VALUES ('scored','scored@example.test','Scored','fixture',2,0),
+                   ('unscored','unscored@example.test','Unscored','fixture',2,0)
+            """);
+        db.update("""
+            INSERT INTO algorithms(id,topic_id,name,difficulty,status,config)
+            VALUES ('insertion','sorting','Insertion','Easy','Published','{}')
+            """);
+        long version = db.queryForObject("""
+            INSERT INTO lesson_scoring_versions(lesson_id,formula,points_per_step,penalty_per_error,star_one,star_two,star_three)
+            VALUES ('insertion','insertion_moves_v1',100,10,100,200,300) RETURNING version
+            """, Long.class);
+        db.update("""
+            INSERT INTO accepted_attempts(user_id,client_attempt_id,lesson_id,stage,receipt_recorded,provenance)
+            VALUES ('scored','same-attempt','insertion',1,true,'receipt'),
+                   ('unscored','same-attempt','insertion',1,true,'receipt'),
+                   ('scored','nullable','insertion',1,true,'receipt')
+            """);
+        db.update("INSERT INTO lesson_attempt_scores (" + fields + ") VALUES "
+            + "('scored','same-attempt',?,3,1,290,2,720), ('scored','nullable',NULL,0,0,NULL,0,NULL)", version);
+        db.execute("CREATE VIEW legacy_score_consumer AS SELECT score FROM lesson_attempt_scores");
+        return db.queryForList("SELECT " + fields + " FROM lesson_attempt_scores ORDER BY user_id,client_attempt_id");
+      });
+
+      var upgrade = flyway(schema, "58");
+      assertThrows(FlywayException.class, upgrade::migrate);
+      inSchema(schema, () -> {
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=?"
+            + " AND table_name='accepted_attempts' AND column_name='valid_moves'", Integer.class, schema));
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM legacy_score_consumer", Integer.class));
+        db.execute("DROP VIEW legacy_score_consumer");
+        return null;
+      });
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+      inSchema(schema, () -> {
+        assertNull(db.queryForObject("SELECT to_regclass(?)::text", String.class, schema + ".lesson_attempt_scores"));
+        assertEquals(scores, db.queryForList("SELECT " + fields + " FROM accepted_attempts"
+            + " WHERE valid_moves IS NOT NULL ORDER BY user_id,client_attempt_id"));
+        assertEquals(1, db.queryForObject("""
+            SELECT count(*) FROM accepted_attempts WHERE user_id='unscored' AND client_attempt_id='same-attempt'
+            AND num_nonnulls(configuration_version,valid_moves,verified_errors,score,stars,time_score)=0
+            """, Integer.class));
+        return null;
+      });
+      for (String invalid : List.of("valid_moves=129", "verified_errors=-1", "score=1280001", "stars=4", "time_score=1001",
+          "valid_moves=NULL", "verified_errors=NULL", "stars=NULL", "configuration_version=-1")) {
+        assertThrows(DataIntegrityViolationException.class, () -> inSchema(schema, () ->
+            db.update("UPDATE accepted_attempts SET " + invalid + " WHERE user_id='scored' AND client_attempt_id='same-attempt'")), invalid);
+      }
+      assertThrows(DataIntegrityViolationException.class, () -> inSchema(schema, () ->
+          db.update("UPDATE accepted_attempts SET time_score=0 WHERE user_id='unscored'")));
     } finally {
       db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }

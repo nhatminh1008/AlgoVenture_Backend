@@ -13,7 +13,6 @@ import edu.algoventure.model.GameChallenge;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
-import java.util.Objects;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -48,7 +47,7 @@ public class GraphChallengeService {
                 || (!webBasics && !generated && assignmentId == null && level != 2)) {
             throw ApplicationException.validationFailed("Cấp độ đồ thị không hợp lệ.");
         }
-        String userId = accounts.byEmail(auth.getName()).id();
+        String userId = accounts.idByEmail(auth.getName());
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
                 .getLessonConfigs().get(lessonId);
         String difficulty = switch (level) {
@@ -58,8 +57,7 @@ public class GraphChallengeService {
         };
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = assignmentConfig != null && assignmentConfig.get("timeLimitSeconds") instanceof Number time
-                ? time.intValue() : lessonConfig.timeLimitFor(difficulty);
+        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimitFor(difficulty));
         boolean manual = generated && GraphTrace.supportsManualDiscovery(lessonId) && level > 0 && (stackDfs || manualDiscovery);
         var board = generated ? GraphTrace.generate(lessonId, level, manual) : GraphTrace.board(lessonId, level);
         if (stackDfs)
@@ -71,9 +69,8 @@ public class GraphChallengeService {
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {
-        var challenge = challenges.findById(request.getClientAttemptId().toString())
-                .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
-                        && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
+        var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId,
+                        request.getLessonId(), request.getAssignmentId())
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt đồ thị không khớp đề máy chủ đã cấp."));
         var board = portal.decode(challenge.getInputJson(), GraphTrace.Board.class);
         if (!GraphTrace.verifies(challenge.getLessonId(), board, request.getActions())) {

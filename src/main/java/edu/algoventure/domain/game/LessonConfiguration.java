@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 
 public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, boolean hintsAllowed,
@@ -44,6 +45,11 @@ public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, b
         }
         return new LessonConfiguration(limit, validStars ? List.copyOf(stars) : DEFAULT_STARS,
                 json.path("hintsAllowed").asBoolean(true), List.copyOf(prerequisites), json.path("sortOrder").asText("random"), Map.copyOf(difficultyLimits));
+    }
+
+    public static OptionalInt assignmentTimeLimit(Map<?, ?> config) {
+        return config != null && config.get("timeLimitSeconds") instanceof Number seconds
+                ? OptionalInt.of(seconds.intValue()) : OptionalInt.empty();
     }
 
     public int timeLimitFor(String difficulty) {

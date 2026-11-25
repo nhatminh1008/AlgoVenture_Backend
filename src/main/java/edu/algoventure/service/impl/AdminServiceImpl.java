@@ -90,7 +90,7 @@ public class AdminServiceImpl implements AdminService {
     private final VersionedCache cache;
 
     public String actor(Authentication a) {
-        return users.byEmail(a.getName()).id();
+        return users.idByEmail(a.getName());
     }
 
     @Transactional(readOnly = true)
@@ -385,6 +385,6 @@ public class AdminServiceImpl implements AdminService {
     @Transactional(readOnly = true)
     public List<AssignmentResponse> challengeSets(String classId) {
         if (!classrooms.existsById(classId)) throw new ResourceNotFoundException();
-        return assignments.findAllByClassIdInOrderByTitle(List.of(classId)).stream().map(store::assignment).toList();
+        return assignments.findClassAssignments(List.of(classId)).stream().map(store::assignment).toList();
     }
 }

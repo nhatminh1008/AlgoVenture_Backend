@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.dto.request.BubbleEventRequest;
+import edu.algoventure.exception.ApplicationException;
+import edu.algoventure.service.AuthRateLimiter;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Map;
@@ -32,7 +34,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import edu.algoventure.security.RegistrationProofs;
+import edu.algoventure.security.OtpProofs;
 import org.springframework.mock.web.MockHttpSession;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -57,6 +59,7 @@ class EmailRegistrationIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AuthRateLimiter rateLimiter;
     @MockitoBean JavaMailSender mail;
     private final BlockingQueue<SimpleMailMessage> inbox = new LinkedBlockingQueue<>();
 
@@ -236,12 +239,22 @@ class EmailRegistrationIntegrationTest {
         start(email);
         for (int i = 0; i < 5; i++) postJson(PATH, Map.of("email", email)).andExpect(status().isTooManyRequests());
         assertEquals(5, jdbc.queryForObject(
-                "SELECT attempts FROM email_registration_rate_limits WHERE bucket_key=? ORDER BY window_start DESC LIMIT 1",
-                Integer.class, "send-email:" + RegistrationProofs.hash(email)));
+                "SELECT attempts FROM auth_rate_limits WHERE flow='registration' AND bucket_key=? ORDER BY window_start DESC LIMIT 1",
+                Integer.class, "send-email:" + OtpProofs.hash(email)));
         mvc.perform(post("/api/game/auth/register").contentType("application/json")
                         .content(json.writeValueAsString(Map.of("email", email, "fullName", "QA", "password", PASSWORD))))
                 .andExpect(status().isForbidden());
         assertEquals(0, accountCount(email));
+    }
+
+    @Test
+    void registrationAndResetCapTheSameBucketIndependently() {
+        String source = freshEmail();
+        rateLimiter.checkRegistration("send", source, 1);
+        assertThrows(ApplicationException.class, () -> rateLimiter.checkRegistration("send", source, 1));
+        rateLimiter.checkPasswordReset("send", source, 2);
+        rateLimiter.checkPasswordReset("send", source, 2);
+        assertThrows(ApplicationException.class, () -> rateLimiter.checkPasswordReset("send", source, 2));
     }
 
     @Test

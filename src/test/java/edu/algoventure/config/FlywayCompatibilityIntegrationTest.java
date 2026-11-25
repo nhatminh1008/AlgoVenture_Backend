@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,7 @@ import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -63,6 +65,133 @@ class FlywayCompatibilityIntegrationTest {
   @Autowired JdbcTemplate db;
   @Autowired FlywayMigrationStrategy strategy;
   @TempDir Path temp;
+
+  @Test
+  void v54RetiresUnusedObjectsAndPreservesActivityHistory() {
+    String schema = newSchema();
+    try {
+      var config = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history");
+      config.target("53").load().migrate();
+      db.update("INSERT INTO " + schema + ".app_users(id,email,name,password_hash,role,status)"
+          + " VALUES ('learner','activity@example.test','Learner','fixture-hash',2,0)");
+      db.update("INSERT INTO " + schema + ".learner_activity_days"
+          + " (user_id,activity_date,first_activity_at,last_activity_at)"
+          + " VALUES ('learner', DATE '2026-01-01', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+      var activity = tableRows(schema, List.of("learner_activity_days"));
+
+      var upgrade = config.target("54").load();
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      upgrade.validate();
+      assertTrue(db.queryForObject("SELECT to_regprocedure(?) IS NULL AND to_regclass(?) IS NULL",
+          Boolean.class, schema + ".snapshot_achievement_rules()", schema + ".idx_learner_activity_days_user_date"));
+      assertEquals("PRIMARY KEY (user_id, activity_date)", db.queryForObject(
+          "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=?::regclass AND contype='p'",
+          String.class, schema + ".learner_activity_days"));
+      assertEquals(activity, tableRows(schema, List.of("learner_activity_days")));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @Test
+  void v55PreservesRuleRevisionsReferencedByHistoricalAwards() {
+    String schema = newSchema();
+    try {
+      var config = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history");
+      config.target("54").load().migrate();
+      db.update("INSERT INTO " + schema + ".achievement_rule_versions"
+          + "(revision,rule_id,name,description,icon,minimum_score,enabled)"
+          + " VALUES (7,'legacy','Legacy rule','Historical scoring','first',100,true)");
+
+      assertEquals(1, config.target("55").load().migrate().migrationsExecuted);
+      assertTrue(db.queryForObject("SELECT to_regclass(?) IS NULL", Boolean.class,
+          schema + ".idx_achievement_rule_versions_latest"));
+      assertEquals("Legacy rule", db.queryForObject(
+          "SELECT name FROM " + schema + ".achievement_rule_versions WHERE revision=7", String.class));
+      assertTrue(db.queryForObject("""
+          SELECT EXISTS (
+            SELECT 1 FROM pg_constraint fk JOIN pg_constraint pk ON pk.conindid = fk.conindid
+            WHERE fk.conrelid = ?::regclass AND fk.contype = 'f'
+              AND pk.conrelid = ?::regclass AND pk.contype = 'p')
+          """, Boolean.class, schema + ".player_achievements", schema + ".achievement_rule_versions"));
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @Test
+  void v56KeepsIndependentCountersForMatchingAuthBuckets() {
+    String schema = newSchema();
+    try {
+      var config = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history");
+      config.target("55").load().migrate();
+      db.update("INSERT INTO " + schema + ".email_registration_rate_limits VALUES "
+          + "('2026-01-01T10:00:00Z','same-key',5), ('2026-01-01T09:00:00Z','same-key',1)");
+      db.update("INSERT INTO " + schema + ".password_reset_rate_limits VALUES "
+          + "('2026-01-01T10:00:00Z','same-key',3)");
+
+      var upgrade = config.target("56").load();
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      String table = schema + ".auth_rate_limits";
+      assertEquals(List.of("password_reset:10:same-key:3", "registration:09:same-key:1", "registration:10:same-key:5"),
+          db.queryForList("SELECT flow || ':' || to_char(window_start AT TIME ZONE 'UTC','HH24')"
+              + " || ':' || bucket_key || ':' || attempts FROM " + table + " ORDER BY flow, window_start", String.class));
+      assertFalse(tableExists(schema, "email_registration_rate_limits"));
+      assertFalse(tableExists(schema, "password_reset_rate_limits"));
+      assertThrows(DataIntegrityViolationException.class, () -> db.update(
+          "INSERT INTO " + table + " VALUES ('registration','2026-01-01T10:00:00Z','same-key',2)"));
+      assertThrows(DataIntegrityViolationException.class, () -> db.update(
+          "INSERT INTO " + table + " VALUES ('registration',CURRENT_TIMESTAMP,'new-key',0)"));
+      assertThrows(DataIntegrityViolationException.class, () -> db.update(
+          "INSERT INTO " + table + " VALUES ('invalid',CURRENT_TIMESTAMP,'new-key',1)"));
+      upgrade.validate();
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"false,false,0", "true,false,7", "false,true,0"})
+  void v57RetiresOnlyTablesWithoutHistoricalData(boolean hasLink, boolean hasChallenge, int revision) {
+    String schema = newSchema();
+    try {
+      var config = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history");
+      config.target("56").load().migrate();
+      db.update("INSERT INTO " + schema + ".app_users(id,email,name,password_hash,role,status,google_subject)"
+          + " VALUES ('learner','legacy@example.test','Learner','fixture-hash',2,0,'current-subject')");
+      if (hasLink) db.update("INSERT INTO " + schema + ".google_account_links VALUES ('historical-subject','learner')");
+      if (hasChallenge) db.update("INSERT INTO " + schema + ".google_oidc_challenges"
+          + " VALUES ('historical-nonce','GAME',NULL,'2000-01-01T00:00:00Z')");
+      db.update("UPDATE " + schema + ".achievement_rule_clock SET revision=?", revision);
+      db.update("INSERT INTO " + schema + ".algorithms(id,topic_id,name,difficulty,status,config)"
+          + " VALUES ('lesson','sorting','Historical','Easy','Published','{}')");
+      db.update("INSERT INTO " + schema + ".accepted_attempts(user_id,client_attempt_id,lesson_id,stage,receipt_recorded,provenance)"
+          + " VALUES ('learner','attempt','lesson',1,true,'receipt')");
+      db.update("INSERT INTO " + schema + ".achievement_rule_versions(revision,rule_id,name,description,icon,minimum_score,enabled)"
+          + " VALUES (7,'legacy','Legacy rule','Historical scoring','first',100,true)");
+      db.update("INSERT INTO " + schema + ".player_achievements(user_id,achievement_id,revision,client_attempt_id)"
+          + " VALUES ('learner','legacy',7,'attempt')");
+      var retainedTables = new ArrayList<>(List.of("app_users", "achievement_rule_versions", "player_achievements"));
+      if (hasLink) retainedTables.add("google_account_links");
+      if (hasChallenge) retainedTables.add("google_oidc_challenges");
+      if (revision != 0) retainedTables.add("achievement_rule_clock");
+      var before = tableRows(schema, retainedTables);
+
+      var upgrade = config.target("57").load();
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      assertEquals(hasLink, tableExists(schema, "google_account_links"));
+      assertEquals(hasChallenge, tableExists(schema, "google_oidc_challenges"));
+      assertEquals(revision != 0, tableExists(schema, "achievement_rule_clock"));
+      assertEquals(before, tableRows(schema, retainedTables));
+      assertThrows(DataIntegrityViolationException.class, () ->
+          db.update("DELETE FROM " + schema + ".achievement_rule_versions WHERE revision=7"));
+      upgrade.validate();
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
 
   @Test
   void finalizesAlreadyUploadedAttemptsWithoutChangingExistingReceipts() throws Exception {

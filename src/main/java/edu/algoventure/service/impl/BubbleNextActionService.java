@@ -10,7 +10,6 @@ import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.service.AdaptiveService;
 import edu.algoventure.service.PortalService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -35,11 +34,12 @@ public class BubbleNextActionService {
                 .stream().findFirst().orElse(null);
     }
 
-    public BubbleNextActionResponse record(String userId, String attemptId) {
-        var existing = stored(userId, attemptId);
-        if (existing != null) return existing;
-        var recent = attempts.findFinishedMapBubbleAttempts(userId, PageRequest.of(0, 60));
-        var attempt = recent.stream().filter(row -> row.getClientAttemptId().equals(attemptId)).findFirst()
+    public void record(String userId, String attemptId) {
+        boolean recorded = jdbc.queryForObject("""
+                select exists (select 1 from bubble_next_actions where user_id = ? and client_attempt_id = ?)
+                """, Boolean.class, userId, attemptId);
+        if (recorded) return;
+        var attempt = attempts.findFinishedMapBubbleAttempt(userId, attemptId)
                 .orElseThrow(ResourceNotFoundException::new);
         var current = summarize(attempt);
         var replay = replay(userId, attemptId, current);
@@ -48,13 +48,6 @@ public class BubbleNextActionService {
                 insert into bubble_next_actions (user_id, client_attempt_id, action_json) values (?, ?, ?)
                 on conflict (user_id, client_attempt_id) do nothing
                 """, userId, attemptId, portal.encode(result));
-        return stored(userId, attemptId);
-    }
-
-    private BubbleNextActionResponse stored(String userId, String attemptId) {
-        return jdbc.query("select action_json from bubble_next_actions where user_id = ? and client_attempt_id = ?",
-                (row, index) -> portal.decode(row.getString(1), BubbleNextActionResponse.class), userId, attemptId)
-                .stream().findFirst().orElse(null);
     }
 
     private BubbleNextActionResponse choose(String id, Summary current, BubbleNextActionResponse.Replay replay) {

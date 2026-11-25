@@ -322,6 +322,14 @@ class BubbleInteractionIntegrationTest {
     var timeout = event(1, "timed_out", 300000);
     timeout.put("reason", "timeout");
     upload(token, attemptId, header(List.of(4, 1, 3, 2, 5), List.of(timeout))).andExpect(status().isOk());
+    // The Unity outbox can request the next action after newer attempts have synced.
+    fixtures.update("""
+        INSERT INTO learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, received_at, status)
+        SELECT user_id, CAST(gen_random_uuid() AS text), lesson_id, metadata, started_at,
+               received_at + INTERVAL '1 second', status
+        FROM learning_attempts CROSS JOIN generate_series(1, 60)
+        WHERE user_id=? AND client_attempt_id=?
+        """, accounts.byEmail("bubble.adaptive-timeout@example.test").id(), attemptId.toString());
     mvc.perform(post("/api/game/me/bubble-next-actions/" + attemptId).header("Authorization", token))
         .andExpect(status().isOk()).andExpect(jsonPath("$.kind").value("demo"))
         .andExpect(jsonPath("$.targetDifficulty").value("easy")).andExpect(jsonPath("$.source").value("rules"));
@@ -355,7 +363,7 @@ class BubbleInteractionIntegrationTest {
     UUID secondAttempt = verifiedHardAttempt(token, second);
     submitBubble(token, secondAttempt, second).andExpect(status().isOk());
     assertEquals(1, lessonCompletions.findAllByAssignmentIdAndUserId(second, learner).size());
-    assertEquals(0, lessonCompletions.findLeaderboardCompletions(List.of(learner)).size());
+    assertTrue(lessonCompletions.findAllByUserIdOrderByLessonIdAscStageAsc(learner).isEmpty());
   }
 
   @Test
@@ -383,7 +391,7 @@ class BubbleInteractionIntegrationTest {
 
       assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE receipt_recorded AND user_id=?", Integer.class, learner));
       assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?", Integer.class, learner));
-      assertEquals(1, lessonCompletions.findLeaderboardCompletions(List.of(learner)).size());
+      assertEquals(1, lessonCompletions.findAllByUserIdOrderByLessonIdAscStageAsc(learner).size());
       assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",
           Integer.class, assignmentId, learner));
       assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND progress_recorded AND assignment_id=? AND user_id=?",
@@ -392,7 +400,6 @@ class BubbleInteractionIntegrationTest {
     } finally {
       transaction.executeWithoutResult(status -> {
         var ownedTemplates=jdbc.queryForList("SELECT assignment_template_id FROM assignments WHERE class_id=?",String.class,classroom.getId());
-        jdbc.update("DELETE FROM lesson_attempt_scores WHERE user_id=?", learner);
         jdbc.update("DELETE FROM player_achievements WHERE user_id=?", learner);
         jdbc.update("DELETE FROM accepted_attempts WHERE user_id=?", learner);
         jdbc.update("DELETE FROM completion_records WHERE user_id=?", learner);
@@ -417,7 +424,7 @@ class BubbleInteractionIntegrationTest {
     String token = register(name);
     String learner = accounts.byEmail(name + "@example.test").id();
     String fault = "receipt_fault_" + suffix;
-    var tables = List.of("player_achievements", "lesson_attempt_scores", "accepted_attempts", "completion_records",
+    var tables = List.of("player_achievements", "accepted_attempts", "completion_records",
         "lesson_progress", "learner_activity_days");
     try {
       UUID attempt = verifiedHardAttempt(token, null);
@@ -433,7 +440,7 @@ class BubbleInteractionIntegrationTest {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE user_id=?",
             Integer.class, learner), table);
       }
-      assertTrue(lessonCompletions.findLeaderboardCompletions(List.of(learner)).isEmpty());
+      assertTrue(lessonCompletions.findAllByUserIdOrderByLessonIdAscStageAsc(learner).isEmpty());
       assertEquals(1, jdbc.queryForObject("""
           SELECT count(*) FROM learning_attempts WHERE user_id=? AND client_attempt_id=? AND status='completed'
           """, Integer.class, learner, attempt.toString()));
@@ -449,7 +456,10 @@ class BubbleInteractionIntegrationTest {
       assertEquals(1, jdbc.queryForObject("""
           select count(*) from player_achievements where user_id = ? and achievement_id = 'first'
           """, Integer.class, learner));
-      assertEquals(1, lessonCompletions.findLeaderboardCompletions(List.of(learner)).size());
+      assertEquals(1, jdbc.queryForObject("""
+          SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=? AND valid_moves IS NOT NULL
+          """, Integer.class, learner, attempt.toString()));
+      assertEquals(1, lessonCompletions.findAllByUserIdOrderByLessonIdAscStageAsc(learner).size());
     } finally {
       transaction.executeWithoutResult(status -> {
         for (String table : tables) jdbc.update("DELETE FROM " + table + " WHERE user_id=?", learner);

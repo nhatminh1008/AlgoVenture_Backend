@@ -1,14 +1,14 @@
-# Database hiện hành — Flyway V35
+# Database hiện hành — Flyway V58
 
-Schema có **31 bảng nghiệp vụ và 1 bảng hạ tầng Flyway**. V28 hợp nhất dữ liệu game, V29 thêm giới hạn thời gian cho từng đề, V30 và V31 cập nhật chủ đề lớp học, V32 thêm liên kết Google, V33 thêm tên đăng nhập và phiên hoàn thiện tài khoản, V34 thêm đề dùng chung và danh sách người nhận. V35 bổ sung chi tiết audit đổi vai trò. Dùng lịch sử Flyway để kiểm tra phiên bản của database đang triển khai.
+Schema tạo mới ở V58 có **41 bảng của ứng dụng**, view `admin_interaction_log` và bảng lịch sử `flyway_schema_history`. Database nâng cấp có thể có thêm bảng chứa dữ liệu lịch sử.
 
 Spring Data JPA/Hibernate ánh xạ các bảng; Flyway quản lý DDL và nâng cấp dữ liệu.
 
-Flyway nạp SQL từ `src/main/resources/db/migration` và ba migration Java trong package `db.migration`. V9 tách Stack/Queue, V10 tách các bài Tree và giữ tiến độ cũ, V14 chuyển role/status sang SMALLINT. Các phiên bản này đã phát hành dưới dạng JDBC và cần giữ để Flyway xác thực được lịch sử đã áp dụng.
+Flyway nạp SQL từ `src/main/resources/db/migration` và bốn migration Java trong package `db.migration`. V9 tách Stack/Queue, V10 tách các bài Tree, V14 chuyển role/status sang SMALLINT và V50 hoàn tất tính điểm cho những lượt chơi đã tải lên đủ dữ liệu.
 
 Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `AssignmentTemplateAlgorithmId` là kiểu khóa Java. Danh mục chủ đề nằm trong `curriculum.json`; `algorithms` lưu cấu hình và trạng thái của bài học.
 
-## 31 bảng nghiệp vụ
+## Các bảng của ứng dụng
 
 | Nhóm | Bảng | Dữ liệu |
 | --- | --- | --- |
@@ -16,11 +16,8 @@ Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `Assignme
 | Tài khoản | `google_onboarding_grants` | Phiên hoàn thiện tài khoản Google, lưu hash token và thời hạn |
 | Tài khoản | `password_reset_tokens` | Hash token đặt lại mật khẩu, thời hạn và trạng thái sử dụng |
 | Xác thực | `email_registrations` | Email chờ xác thực, MAC của OTP, hash link, thời hạn và số lần thử sai |
-| Xác thực | `email_registration_rate_limits` | Bộ đếm yêu cầu đăng ký theo cửa sổ thời gian và khóa giới hạn |
+| Xác thực | `auth_rate_limits` | Bộ đếm theo luồng xác thực, cửa sổ thời gian và khóa giới hạn |
 | Xác thực | `password_reset_otps` | MAC của OTP đặt lại mật khẩu, phiên bản tài khoản, thời hạn và giới hạn thử/gửi |
-| Xác thực | `password_reset_rate_limits` | Bộ đếm yêu cầu đặt lại mật khẩu theo cửa sổ thời gian và khóa giới hạn |
-| Xác thực | `google_account_links` | Bảng liên kết tài khoản từ migration OIDC V26 |
-| Xác thực | `google_oidc_challenges` | Bảng challenge OIDC theo loại client và thời hạn từ V26 |
 | Lớp học | `classrooms` | Lớp, giảng viên, mã mời và trạng thái lưu trữ |
 | Lớp học | `enrollments` | Thành viên của lớp |
 | Bài giao | `assignment_templates` | Đề gốc của giảng viên và thời điểm khóa nội dung |
@@ -38,11 +35,24 @@ Các lớp ID ghép như `LearningAttemptId`, `LearningInteractionId`, `Assignme
 | Gameplay | `game_challenges` | Đề server đã cấp cho Bubble và các bài khác |
 | Gameplay | `learning_attempts` | Metadata, trạng thái và số sự kiện của lượt chơi |
 | Gameplay | `learning_interactions` | Sự kiện gốc theo thứ tự và kết quả server đánh giá |
-| Hoàn thành | `accepted_attempts` | Biên nhận chống ghi trùng và lịch sử thực hành đã được chấp nhận |
+| Hoàn thành | `accepted_attempts` | Biên nhận chống ghi trùng, lịch sử thực hành và kết quả chấm của lượt chơi |
 | Hoàn thành | `completion_records` | Hoàn thành trên bản đồ và kết quả/tiến độ bài giao |
 | Tiến độ | `lesson_progress` | Dữ liệu tổng hợp tiến độ bài học |
 | Tiến độ | `learner_activity_days` | Ngày hoạt động phục vụ hồ sơ/streak |
 | AI | `adaptive_recommendations` | Ngữ cảnh, phản hồi và trạng thái lần yêu cầu AI |
+| Gameplay | `bubble_next_actions` | Hành động kế tiếp của từng lượt Bubble |
+| Gameplay | `guest_bubble_transfers` | Biên nhận chuyển tiến độ Bubble của khách sang tài khoản |
+| Gameplay | `game_map_courses` | Kế hoạch chơi trên bản đồ và chặng đã vượt qua |
+| Chấm điểm | `lesson_scoring_versions` | Phiên bản cấu hình chấm điểm của bài học |
+| Chấm điểm | `game_stage_scores` | Điểm đã xác minh theo chặng và điều kiện xếp hạng |
+| Thành tích | `achievement_rule_versions` | Các phiên bản luật dùng để đối chiếu lần trao thưởng cũ |
+| Thành tích | `player_achievements` | Các thành tích người chơi đã nhận |
+| Thành tích | `achievement_availability` | Trạng thái bật/tắt của danh mục thành tích cố định |
+| Cache | `leaderboard_outbox` | Người chơi cần đồng bộ lại điểm trên bảng xếp hạng Redis |
+| Cache | `shared_cache_versions` | Phiên bản dữ liệu dùng để kiểm tra cache |
+| Audit | `gameplay_log_player_codes` | Mã thay cho ID người chơi trong view log dành cho quản trị |
+| Phiên Portal | `spring_session` | Thông tin phiên, principal và thời hạn |
+| Phiên Portal | `spring_session_attributes` | Các thuộc tính theo phiên Spring Session JDBC |
 
 ## Dữ liệu trước khi hợp nhất ở V28 được chuyển đi đâu?
 
@@ -71,7 +81,7 @@ Tên tài khoản `name` và tên game `display_name` giữ ý nghĩa độc l�
 
 Portal dùng cookie phiên và CSRF. Game/Learner dùng JWT; logout xóa token ở client, không ghi bảng phiên. Backend kiểm tra trạng thái tài khoản và `auth_version`. Đổi mật khẩu hoặc thay đổi tài khoản theo quy tắc thu hồi sẽ làm token cũ mất hiệu lực.
 
-V24 giữ `email_registrations` với khóa UUID `id`, email duy nhất, `otp_mac`, `link_hash`, `issued_at`, `expires_at`, `failed_attempts` và `verified_at`. `email_registration_rate_limits` và bảng V27 `password_reset_rate_limits` dùng khóa ghép `(window_start, bucket_key)` cùng bộ đếm `attempts`.
+V24 tạo `email_registrations` với khóa UUID `id`, email duy nhất, `otp_mac`, `link_hash`, `issued_at`, `expires_at`, `failed_attempts` và `verified_at`. Từ V56, `auth_rate_limits` dùng khóa `(flow, window_start, bucket_key)`. Đăng ký và Google dùng `registration`, đặt lại mật khẩu dùng `password_reset`.
 
 V25 giữ `password_reset_otps` với khóa `user_id` tham chiếu `app_users`, các cột `code_mac`, `account_version`, `issued_at`, `expires_at`, `window_started_at`, `sent_in_window`, `failed_attempts` và `verified_at`. Migration này còn thêm `password_reset_tokens.otp_grant` (`BOOLEAN NOT NULL DEFAULT FALSE`) để phân biệt token cấp sau khi xác thực OTP. V28 không gộp hoặc xóa các bảng xác thực này.
 
@@ -81,10 +91,12 @@ Gộp bảng không gộp ý nghĩa nghiệp vụ. Khi viết SQL hoặc exporte
 
 | Mục đích | Điều kiện |
 | --- | --- |
-| Hoàn thành bản đồ/leaderboard | `completion_records.assignment_id IS NULL AND award_recorded` |
+| Hoàn thành bản đồ | `completion_records.assignment_id IS NULL AND award_recorded` |
+| Bảng xếp hạng | Điểm tốt nhất theo người chơi, bài và chặng trong `game_stage_scores` với `ranked = true`, lọc theo thời điểm của kỳ xếp hạng |
 | Kết quả được công nhận của bài giao | `completion_records.assignment_id IS NOT NULL AND award_recorded` |
 | Tiến độ bài giao đã lưu | `completion_records.assignment_id IS NOT NULL AND progress_recorded`; đọc `progress_status`, `progress_completed_at` |
 | Kiểm tra lần nộp đã được chấp nhận | `accepted_attempts.receipt_recorded` |
+| Lượt đã có kết quả chấm | `accepted_attempts.valid_moves IS NOT NULL`. Kết quả có thể chứa `score IS NULL` hoặc `time_score IS NULL` |
 | Lịch sử thực hành bản đồ | `accepted_attempts.assignment_id IS NULL AND practice_event_id IS NOT NULL`; sắp `completed_at DESC, practice_event_id DESC` |
 
 Bản ghi lịch sử thực hành cũ không có biên nhận mang `provenance='legacy_practice'`; nó không tự trở thành bằng chứng hoàn thành mới. Tương tự, dòng tiến độ assignment không có `award_recorded` không tự được tính như kết quả công nhận. Điểm linked lesson vẫn cần đủ ba chặng hợp lệ; số lần thử lại không làm tăng điểm.
@@ -100,6 +112,16 @@ Backend tạo observation từ đánh giá của server, giữ phân biệt ngu�
 AdminUI và Unity gọi REST API, không đọc các bảng này trực tiếp. Exporter phục vụ AI đọc log/đánh giá đã lưu; việc hợp nhất các bảng hoàn thành không chuyển dữ liệu huấn luyện sang `completion_records`.
 
 ## Nâng cấp và kiểm chứng
+
+Khi nâng từ V55, dừng các instance backend cũ và chờ request đang xử lý kết thúc trước khi khởi động bản mới. V56 và V58 thay bảng mà bản cũ còn đọc và ghi. Chỉ mở lại lưu lượng sau khi Flyway hoàn tất và `GET /api/health` trả `UP`.
+
+V56 chuyển toàn bộ bộ đếm từ `email_registration_rate_limits` và `password_reset_rate_limits` vào `auth_rate_limits`, giữ nguyên số lần thử và thời điểm. V57 bỏ từng bảng `google_account_links` và `google_oidc_challenges` khi bảng đó trống. V57 cũng bỏ `achievement_rule_clock` khi chưa ghi nhận revision khác 0. Database có dữ liệu lịch sử giữ nguyên bảng tương ứng và các bản ghi.
+
+V58 chuyển các cột của `lesson_attempt_scores` vào đúng biên nhận theo `(user_id, client_attempt_id)`. Migration giữ khóa ngoại đến `lesson_scoring_versions`, kiểm tra số dòng đã chuyển rồi mới bỏ bảng điểm cũ trong cùng transaction. Dữ liệu theo chặng của bảng xếp hạng tiếp tục nằm ở `game_stage_scores`.
+
+V55 bỏ index `idx_achievement_rule_versions_latest` từng dùng để tra luật mới nhất theo từng thành tích. Phần thưởng lịch sử tiếp tục tham chiếu khóa chính `achievement_rule_versions.revision`.
+
+V54 bỏ hàm trigger `snapshot_achievement_rules()` sau khi V45 đã gỡ trigger gọi hàm. V54 cũng bỏ index `idx_learner_activity_days_user_date`. Khóa chính `(user_id, activity_date)` phục vụ truy vấn lịch sử hoạt động theo thứ tự ngày của từng người chơi.
 
 Giữ nguyên các migration đã phát hành V1–V23, V24 xác thực email, V25 OTP và V27 giới hạn yêu cầu đặt lại mật khẩu. Migration hợp nhất được đặt ở V28 để không trùng số V24 xác thực email. V28 khóa các bảng nguồn, kiểm tra xung đột, sao chép/đối chiếu dữ liệu rồi mới bỏ bảng/cột cũ trong transaction PostgreSQL. Nếu có nguồn mâu thuẫn, migration dừng thay vì tự chọn một bản ghi.
 

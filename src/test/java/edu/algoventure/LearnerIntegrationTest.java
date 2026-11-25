@@ -340,6 +340,23 @@ class LearnerIntegrationTest {
     assertEquals(100, row.path("progressPercent").asInt());
   }
 
+  @Test void directAssignmentOnlyRequiresPublicationWhenTheInstructorDeliversIt() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Direct assignment publication", "description", "", "level", "basic"));
+    String path = "/api/instructor/assignments";
+    var request = new HashMap<String, Object>(Map.of("classId", classroom.path("id").asText(),
+        "title", "Draft selection", "description", "", "lessonIds", List.of("selection"), "status", "Draft",
+        "due", "2099-12-01"));
+    fixtures.update("UPDATE algorithms SET status='Draft' WHERE id='selection'");
+    String draft = postJson(path, teacher, request).path("id").asText();
+    request.put("status", "Active");
+    assertTrue(deliveryFailure(path, teacher, request).contains("selection"));
+    mvc.perform(put(path + "/" + draft).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(request))).andExpect(status().isBadRequest());
+    assertEquals("Draft", fixtures.scalar("SELECT status FROM assignments WHERE id=?", String.class, draft));
+  }
+
   @Test void publishedLessonsAreRecheckedWhenDeliveringAnExistingTemplate() throws Exception {
     var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
     var classroom = postJson("/api/instructor/classes", teacher,

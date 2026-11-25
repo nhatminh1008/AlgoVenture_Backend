@@ -33,8 +33,6 @@ import edu.algoventure.service.PracticeCatalogService;
 import java.time.Instant;
 import java.util.*;
 
-import lombok.AllArgsConstructor;
-import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.beans.factory.annotation.Value;
@@ -79,7 +77,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
   }
 
     public String owner(Authentication auth) {
-        return users.byEmail(auth.getName()).id();
+        return users.idByEmail(auth.getName());
     }
 
   private Algorithm eligibleLesson(String uid, UUID assignmentId, String lessonId) {
@@ -145,10 +143,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     else if (snapshot.modelHistory().isEmpty()) result = AdaptiveGateway.unavailable("insufficient_history", "no_verified_observations");
     else if (snapshot.exercises().isEmpty()) result = AdaptiveGateway.unavailable("model_not_ready", "no_eligible_exercises");
     else {
-      var input = new AdaptiveGateway.Request(1, target(lessonId), encoding(lessonId), snapshot.modelHistory(),
-          snapshot.exercises().stream().map(this::candidate).toList(), lessonId);
-      if ("bubble".equals(lessonId)) input.setHistoryScope(bubbleHistoryScope());
-      result = gateway.recommend(input);
+      result = infer(lessonId, snapshot.modelHistory(), snapshot.exercises());
       if ("ready".equals(result.getStatus()) && result.getCandidatePredictions() == null)
         result = AdaptiveGateway.unavailable("model_not_ready", "reference_predictions_unavailable");
     }
@@ -233,31 +228,25 @@ public class AdaptiveServiceImpl implements AdaptiveService {
         loadRecommendContext(uid, context, clientRequestId, assignmentId, lessonId, sourceAttemptId, maximumDifficulty));
 
     // Early return if this clientRequestId was already processed (idempotency).
-    if (ctx.getCachedResponse() != null) {
-      return ctx.getCachedResponse();
+    if (ctx.cachedResponse() != null) {
+      return ctx.cachedResponse();
     }
 
     // Phase 2: call external AI service — no DB connection held here.
     AdaptiveGateway.Result result;
-    if (ctx.getHistory().isEmpty() && !"bubble".equals(lessonId))
+    if (ctx.history().isEmpty() && !"bubble".equals(lessonId))
       result = AdaptiveGateway.unavailable("insufficient_history", "no_verified_observations");
-    else if (ctx.getExercises().isEmpty())
+    else if (ctx.exercises().isEmpty())
       result = AdaptiveGateway.unavailable("model_not_ready", "no_eligible_exercises");
-    else if (ctx.getHistory().isEmpty())
+    else if (ctx.history().isEmpty())
       result = AdaptiveGateway.unavailable("insufficient_history", "no_observations");
-    else {
-      var input = new AdaptiveGateway.Request(1, target(lessonId), encoding(lessonId), ctx.getHistory(),
-          ctx.getExercises().stream().map(this::candidate).toList(), lessonId);
-      if ("bubble".equals(lessonId))
-        input.setHistoryScope(bubbleHistoryScope());
-      result = gateway.recommend(input);
-    }
+    else result = infer(lessonId, ctx.history(), ctx.exercises());
 
     String id = s.id();
     boolean ready = "ready".equals(result.getStatus());
     var response = new PracticeRecommendationResponse(id, result.getStatus(), ready ? result.getExerciseId() : null,
         ready ? result.getPredictedCorrectness() : null, result.getModelVersion(), result.getPolicyVersion(),
-        result.getReasonCode(), target(lessonId), ctx.getHistory().size(), result.getHistoryUsed(),
+        result.getReasonCode(), target(lessonId), ctx.history().size(), result.getHistoryUsed(),
         result.getHistorySkipped(), lessonId, encoding(lessonId),
         "bubble".equals(lessonId) ? "playable_exercise" : "review_state", result.getTestOnly(),
         result.getModelArchitecture(), result.getExperimental(), result.getQualityValidated(), result.getDeploymentPurpose());
@@ -269,16 +258,16 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     return transaction.execute(status -> saveRecommendation(uid, clientRequestId, context, id, response, lessonId));
   }
 
-    /**
-     * Phase 1 data carrier — immutable snapshot of everything needed before the HTTP call.
-     */
-  @Getter
-  @AllArgsConstructor
-  private static class RecommendContext {
-    private final PracticeRecommendationResponse cachedResponse;
-    private final List<PracticeCatalogService.Exercise> exercises;
-    private final List<AdaptiveGateway.Observation> history;
+  private AdaptiveGateway.Result infer(String lessonId, List<AdaptiveGateway.Observation> history,
+      List<PracticeCatalogService.Exercise> exercises) {
+    var input = new AdaptiveGateway.Request(1, target(lessonId), encoding(lessonId), history,
+        exercises.stream().map(this::candidate).toList(), lessonId);
+    if ("bubble".equals(lessonId)) input.setHistoryScope(bubbleHistoryScope());
+    return gateway.recommend(input);
   }
+
+  private record RecommendContext(PracticeRecommendationResponse cachedResponse,
+      List<PracticeCatalogService.Exercise> exercises, List<AdaptiveGateway.Observation> history) {}
 
   /**
    * Acquires the per-user serialization lock, checks idempotency, and loads history.

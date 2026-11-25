@@ -74,10 +74,4 @@ public class GameAuthServiceImpl implements GameAuthService {
     public GameTokenResponse login(LoginRequest body) {
         return jwtTokenService.issueToken(users.authenticate(body.identifier(), body.getPassword()));
     }
-
-    public void logout(String authorization) {
-        // JWT không cần server-side revoke
-        // Client chỉ cần xóa token locally
-        // Token sẽ tự hết hạn sau 8 giờ
-    }
 }

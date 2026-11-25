@@ -53,7 +53,7 @@ public class CollectionChallengeService {
             throw ApplicationException.validationFailed("Phiên bản bài Stack/Queue không được hỗ trợ.");
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
-        String userId = accounts.byEmail(auth.getName()).id();
+        String userId = accounts.idByEmail(auth.getName());
         var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
         var config = assignment == null ? null : assignment.getLessonConfigs().get(lessonId);
         GameDifficulty difficulty;
@@ -64,8 +64,9 @@ public class CollectionChallengeService {
             var requested = requestedDifficulty == null ? minimum : GameDifficulty.fromValue(requestedDifficulty);
             difficulty = requested.compareTo(minimum) < 0 ? minimum : requested;
         }
-        int timeLimit = config != null && config.get("timeLimitSeconds") instanceof Number time ? time.intValue()
-                : LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class)).timeLimitFor(difficulty.value());
+        int timeLimit = LessonConfiguration.assignmentTimeLimit(config)
+                .orElseGet(() -> LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class))
+                        .timeLimitFor(difficulty.value()));
         List<Integer> input = config != null && CollectionTrace.supportsCustomInput(lessonId) && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(difficulty);
         boolean mixed = CollectionMixedTrace.supports(lessonId);
@@ -114,9 +115,8 @@ public class CollectionChallengeService {
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {
-        var challenge = challenges.findById(request.getClientAttemptId().toString())
-                .filter(row -> userId.equals(row.getUserId()) && request.getLessonId().equals(row.getLessonId())
-                        && Objects.equals(request.getAssignmentId(), row.getAssignmentId()))
+        var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId,
+                        request.getLessonId(), request.getAssignmentId())
                 .orElseThrow(() -> ApplicationException.validationFailed("Lượt Stack/Queue không khớp đề máy chủ đã cấp."));
         var actions = request.getActions();
         var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());

@@ -62,13 +62,6 @@ public interface AccountRepository extends JpaRepository<Account, String> {
             """, nativeQuery = true)
     Optional<GameProfile> findGameProfile(String id);
 
-    @Query(value = """
-            select id as "userId", game_id as "gameId", display_name as "displayName",
-                   avatar, avatar_image as "avatarImage"
-              from app_users where role = :role and status = :status and game_id is not null
-            """, nativeQuery = true)
-    List<GameProfile> findActiveGameProfiles(int role, int status);
-
     @Modifying(flushAutomatically = true)
     @Query(value = """
             update app_users set game_id = nextval('app_users_game_id_seq'),

@@ -30,13 +30,13 @@ public class PasswordResetOtpService {
     private final AccountRepository accounts;
     private final PasswordResetOtpRepository codes;
     private final PasswordResetTokenRepository tokens;
-    private final PasswordResetRateLimiter rateLimiter;
+    private final AuthRateLimiter rateLimiter;
     private final PasswordResetMail mail;
     private final ApplicationEventPublisher events;
     private final OtpProofs proofs;
 
     public PasswordResetOtpService(AccountRepository accounts, PasswordResetOtpRepository codes,
-                                   PasswordResetTokenRepository tokens, PasswordResetRateLimiter rateLimiter, PasswordResetMail mail,
+                                   PasswordResetTokenRepository tokens, AuthRateLimiter rateLimiter, PasswordResetMail mail,
                                    ApplicationEventPublisher events,
                                    @Value("${app.auth.password-reset.otp-secret:}") String encodedKey) {
         this.accounts = accounts;
@@ -53,7 +53,7 @@ public class PasswordResetOtpService {
         if (!proofs.enabled() || !mail.enabled()) {
             throw ApplicationException.serviceUnavailable("Dịch vụ gửi mã đặt lại mật khẩu chưa sẵn sàng. Vui lòng thử lại sau.");
         }
-        rateLimiter.check("reset-send-ip", source, SEND_LIMIT_PER_SOURCE);
+        rateLimiter.checkPasswordReset("reset-send-ip", source, SEND_LIMIT_PER_SOURCE);
 
         var account = lockEligibleAccount(email);
         if (account == null) return;
@@ -70,7 +70,7 @@ public class PasswordResetOtpService {
 
     @Transactional(noRollbackFor = InvalidOtp.class)
     public Verified verify(String email, String otp, String source) {
-        rateLimiter.check("reset-verify-ip", source, VERIFY_LIMIT_PER_SOURCE);
+        rateLimiter.checkPasswordReset("reset-verify-ip", source, VERIFY_LIMIT_PER_SOURCE);
         if (!proofs.enabled()) throw new InvalidOtp();
 
         var account = lockEligibleAccount(email);

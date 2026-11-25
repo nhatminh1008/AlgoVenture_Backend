@@ -34,7 +34,7 @@ public class QuizServiceImpl implements QuizService {
     private final PortalService portal;
     private final AuditService auditService;
 
-    public void validate(SaveQuizRequest request) {
+    private void validate(SaveQuizRequest request) {
         if (request.getStatus() == QuizStatus.CLOSED)
             throw ApplicationException.validationFailed("Hãy dùng thao tác đóng bài đã công bố.");
         if (request.getStatus() == QuizStatus.PUBLISHED && request.getQuestions().isEmpty())
@@ -53,11 +53,11 @@ public class QuizServiceImpl implements QuizService {
             if (request.getStatus() == QuizStatus.PUBLISHED && (question.getPrompt().isBlank() || question.getCorrectOptionId().isBlank()))
                 throw ApplicationException.validationFailed("Câu hỏi cần có nội dung và đáp án đúng.");
         }
-        if (new HashSet<>(request.getMaterialIds()).size() != request.getMaterialIds().size())
+        var materialIds = request.getMaterialIds();
+        if (new HashSet<>(materialIds).size() != materialIds.size())
             throw ApplicationException.validationFailed("Tài liệu bị trùng.");
-        for (String materialId : request.getMaterialIds())
-            if (materials.findByIdAndClassId(materialId, request.getClassId()).isEmpty())
-                throw ApplicationException.validationFailed("Tài liệu không thuộc lớp này.");
+        if (!materialIds.isEmpty() && materials.countByClassIdAndIdIn(request.getClassId(), materialIds) != materialIds.size())
+            throw ApplicationException.validationFailed("Tài liệu không thuộc lớp này.");
     }
 
     public QuizResponse save(String owner, String quizId, SaveQuizRequest request) {

@@ -10,6 +10,7 @@ import edu.algoventure.model.EmailRegistration;
 import edu.algoventure.repository.EmailRegistrationRepository;
 import edu.algoventure.security.PasswordPolicy;
 import edu.algoventure.security.RegistrationProofs;
+import edu.algoventure.security.OtpProofs;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -32,7 +33,7 @@ public class EmailRegistrationService {
     private static final int VERIFY_LIMIT_PER_SOURCE = 60;
 
     private final EmailRegistrationRepository registrations;
-    private final RegistrationRateLimiter rateLimiter;
+    private final AuthRateLimiter rateLimiter;
     private final RegistrationProofs proofs;
     private final AccountService accounts;
     private final AuditService audit;
@@ -45,8 +46,8 @@ public class EmailRegistrationService {
     public Challenge start(String email, String source) {
         requireEnabled();
         String normalized = email.toLowerCase(Locale.ROOT);
-        rateLimiter.check("send-ip", source, SEND_LIMIT_PER_SOURCE);
-        rateLimiter.check("send-email", normalized, SEND_LIMIT_PER_EMAIL);
+        rateLimiter.checkRegistration("send-ip", source, SEND_LIMIT_PER_SOURCE);
+        rateLimiter.checkRegistration("send-email", normalized, SEND_LIMIT_PER_EMAIL);
         rejectExistingAccount(normalized);
         var now = Instant.now();
         registrations.deleteExpired(now.minus(Duration.ofDays(1)));
@@ -61,16 +62,16 @@ public class EmailRegistrationService {
     @Transactional
     public Challenge resend(UUID id, String source) {
         requireEnabled();
-        rateLimiter.check("send-ip", source, SEND_LIMIT_PER_SOURCE);
+        rateLimiter.checkRegistration("send-ip", source, SEND_LIMIT_PER_SOURCE);
         var email = registrations.findEmailById(id).orElseThrow(this::invalidProof);
-        rateLimiter.check("send-email", email, SEND_LIMIT_PER_EMAIL);
+        rateLimiter.checkRegistration("send-email", email, SEND_LIMIT_PER_EMAIL);
         return reissue(registrations.lockById(id).orElseThrow(this::invalidProof), Instant.now());
     }
 
     @Transactional(noRollbackFor = InvalidProof.class)
     public Verified verify(RegistrationRequests.Verify request, String source) {
         requireEnabled();
-        rateLimiter.check("verify-ip", source, VERIFY_LIMIT_PER_SOURCE);
+        rateLimiter.checkRegistration("verify-ip", source, VERIFY_LIMIT_PER_SOURCE);
         if ((request.otp() == null) == (request.token() == null)) {
             throw ApplicationException.validationFailed("Hãy gửi mã OTP hoặc token trong liên kết xác thực.");
         }
@@ -86,8 +87,8 @@ public class EmailRegistrationService {
         }
 
         boolean valid = request.otp() != null
-                ? RegistrationProofs.matches(registration.getOtpMac(), proofs.otpMac(registration.getId(), request.otp()))
-                : RegistrationProofs.matches(registration.getLinkHash(), RegistrationProofs.hash(request.token()));
+                ? OtpProofs.matches(registration.getOtpMac(), proofs.otpMac(registration.getId(), request.otp()))
+                : OtpProofs.matches(registration.getLinkHash(), OtpProofs.hash(request.token()));
         if (!valid) {
             registration.recordFailedAttempt();
             throw invalidProof();

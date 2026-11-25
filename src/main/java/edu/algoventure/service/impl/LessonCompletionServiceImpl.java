@@ -46,10 +46,7 @@ import edu.algoventure.service.SearchChallengeService;
 import edu.algoventure.service.CollectionChallengeService;
 import edu.algoventure.service.GraphChallengeService;
 import edu.algoventure.service.SortChallengeService;
-import edu.algoventure.service.OfficialLessonScores;
 import edu.algoventure.service.GameStageScores;
-import edu.algoventure.service.AchievementService;
-import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.LinkedRouteChallengeService;
 import edu.algoventure.service.TreeTraversalChallengeService;
 import edu.algoventure.service.TreeWorkChallengeService;
@@ -88,10 +85,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final GameDatabaseClock gameClock;
   private final GraphChallengeService graphChallenges;
   private final SortChallengeService sortChallenges;
-  private final OfficialLessonScores officialScores;
   private final GameStageScores stageScores;
-  private final AchievementService achievements;
-  private final GameStateService gameState;
   private final LinkedRouteChallengeService linkedRoutes;
   private final TreeTraversalChallengeService treeTraversals;
   private final TreeWorkChallengeService treeWork;
@@ -99,7 +93,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final MapCourseService mapCourses;
 
   @Override
-  public LessonAttemptScore complete(String userId, CompleteLessonRequest request) {
+  public Result complete(String userId, CompleteLessonRequest request) {
     Instant submittedAt = gameClock.now();
     String lessonId = request.getLessonId();
     String assignmentId = request.getAssignmentId();
@@ -109,8 +103,11 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
 
     // Serialize receipt checks, evidence reads and award writes for this learner.
     accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
-    if (alreadyAccepted(userId, attemptId, lessonId, stage, assignmentId)) {
-      return officialScores.find(userId, attemptId).orElse(null);
+    var previous = acceptedAttempts.findById(new AcceptedAttemptId(userId, attemptId));
+    if (previous.isPresent()) {
+      var receipt = previous.get();
+      validateRetry(receipt, lessonId, stage, assignmentId);
+      return new Result(receipt.attemptScore(), false);
     }
     if (LessonConfiguration.hasCourseStageTimeLimits(lessonId)) {
       var issued = challenges.findById(attemptId)
@@ -160,14 +157,12 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
         ? completeMapLesson(userId, lessonId, stage, unlocksMap)
         : completeAssignedAttempt(userId, assignment, lessonId, stage, custom);
     var receipt = AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
-        assignment == null ? portal.id() : null, completedAt);
+        assignment == null ? portal.id() : null, completedAt, score);
     acceptedAttempts.saveAndFlush(receipt);
-    if (score != null) officialScores.persist(userId, score);
-    achievements.award(userId, gameState.state(userId), attemptId);
-    return score;
+    return new Result(score, true);
   }
 
-  private LessonAttemptScore completeMapCourseStage(String userId, CompleteLessonRequest request,
+  private Result completeMapCourseStage(String userId, CompleteLessonRequest request,
       MapCourseService.Stage stage) {
     String attemptId = request.getClientAttemptId().toString();
     String lessonId = request.getLessonId();
@@ -191,19 +186,16 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     boolean finished = mapCourses.accept(userId, lessonId, stage, score) && stage.number() == 3;
     Instant completedAt = finished ? completeMapLesson(userId, lessonId, 1, true) : null;
     acceptedAttempts.saveAndFlush(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage.number(),
-        null, finished ? portal.id() : null, completedAt));
-    officialScores.persist(userId, score);
-    if (finished) achievements.award(userId, gameState.state(userId), attemptId);
-    return score;
+        null, finished ? portal.id() : null, completedAt, score));
+    return new Result(score, finished);
   }
 
   private void verifyWithoutFinalizedScore(String userId, CompleteLessonRequest request, AttemptStatus status,
       Instant submittedAt) {
     String lesson = request.getLessonId();
     boolean courseOnMap = request.getAssignmentId() == null && LessonConfiguration.hasCourseStageTimeLimits(lesson);
-    var challenge = challenges.findById(request.getClientAttemptId().toString())
-        .filter(row -> userId.equals(row.getUserId()) && lesson.equals(row.getLessonId())
-            && Objects.equals(request.getAssignmentId(), row.getAssignmentId())).orElse(null);
+    var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId, lesson, request.getAssignmentId())
+        .orElse(null);
     if (challenge == null) return;
     boolean treeTraversal = TreeTraversalTrace.supports(lesson);
     JsonNode issuedInput = courseOnMap || treeTraversal ? portal.decode(challenge.getInputJson(), JsonNode.class) : null;
@@ -249,16 +241,12 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (!verified) throw ApplicationException.validationFailed("Máy chủ chưa xác minh đủ ba chặng Matrix.");
   }
 
-  private boolean alreadyAccepted(String userId, String attemptId, String lessonId, int stage, String assignmentId) {
-    var previous = acceptedAttempts.findById(new AcceptedAttemptId(userId, attemptId));
-    if (previous.isEmpty()) return false;
-    var accepted = previous.get();
+  private void validateRetry(AcceptedAttempt accepted, String lessonId, int stage, String assignmentId) {
+    // Practice-only legacy rows have unknown assignment provenance.
     if (!accepted.getLessonId().equals(lessonId) || accepted.getStage() != stage
         || accepted.isReceiptRecorded() && !Objects.equals(accepted.getAssignmentId(), assignmentId)) {
       throw ApplicationException.validationFailed("Mã lượt chơi đã được dùng với cấu hình khác.");
     }
-    // Practice-only legacy rows have unknown assignment provenance, matching the old retry rule.
-    return true;
   }
 
   private Instant completeMapLesson(String userId, String lessonId, int stage, boolean unlocksMap) {
@@ -379,8 +367,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var attempt = learningAttempts.findById(new LearningAttemptId(userId, attemptId))
         .filter(log -> log.getStatus() == AttemptStatus.COMPLETED && "bubble".equals(log.getLessonId()))
         .orElseThrow(() -> ApplicationException.validationFailed("Chưa có nhật ký hoàn thành Bubble Sort hợp lệ."));
-    var challenge = challenges.findById(attemptId)
-        .filter(row -> "bubble".equals(row.getLessonId()) && userId.equals(row.getUserId()) && Objects.equals(row.getAssignmentId(), assignmentId))
+    var challenge = challenges.findIssued(attemptId, userId, "bubble", assignmentId)
         .orElseThrow(() -> ApplicationException.validationFailed("Chưa có nhật ký hoàn thành Bubble Sort hợp lệ."));
     var metadata = (Map<?, ?>) portal.decode(attempt.getMetadata());
     var source = assignmentId == null ? PracticeSource.MAP : PracticeSource.CLASSROOM;

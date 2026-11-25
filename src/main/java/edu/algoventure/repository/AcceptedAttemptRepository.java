@@ -9,7 +9,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 public interface AcceptedAttemptRepository extends JpaRepository<AcceptedAttempt, AcceptedAttemptId> {
-  List<AcceptedAttempt> findTop50ByUserIdAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(String userId);
   List<AcceptedAttempt> findTop50ByUserIdAndAssignmentIdIsNullAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(String userId);
 
   @Query("""

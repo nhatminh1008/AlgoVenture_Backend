@@ -26,6 +26,27 @@ class NormalizedAssignmentIntegrationTest {
   @Autowired EntityManager entities;
   @Autowired PersistenceFixture db;
 
+  @Test void assignmentsSortByTheTemplateTitleVisibleToTheInstructorAndRecipient() {
+    String owner = accounts.idByEmail("instructor@algoventure.edu");
+    String classroom = classrooms.save(owner, null,
+        new SaveClassroomRequest("Assignment title order", "", ClassroomLevel.BASIC)).getId();
+    String learner = UUID.randomUUID().toString();
+    accounts.create(learner, "title-order@example.test", "Learner", "fixture", UserRole.LEARNER, UserStatus.ACTIVE);
+    db.update("INSERT INTO enrollments(id, class_id, user_id) VALUES (?, ?, ?)",
+        UUID.randomUUID().toString(), classroom, learner);
+    for (String title : List.of("Alpha", "Beta")) {
+      assignments.save(owner, null, new SaveAssignmentRequest(classroom, title, "", AssignmentStatus.ACTIVE,
+          java.time.LocalDate.now().plusDays(2), List.of("bubble")));
+    }
+    // A historical template rename can leave the original assignment title in place.
+    db.update("UPDATE assignment_templates SET title='Zulu' WHERE instructor_id=? AND title='Alpha'", owner);
+    entities.clear();
+    var expected = List.of("Beta", "Zulu");
+    assertEquals(expected, repository.findClassAssignments(List.of(classroom)).stream().map(Assignment::getTitle).toList());
+    assertEquals(expected, repository.findStudentAssignments(classroom, learner, true).stream().map(Assignment::getTitle).toList());
+    assertEquals(expected, repository.findStudentAssignments(classroom, learner, false).stream().map(Assignment::getTitle).toList());
+  }
+
   @Test void draftUpdateReusesKeysReordersRemovesAndRetainsCustomConfiguration() throws Exception {
     String owner=accounts.byEmail("instructor@algoventure.edu").id();
     String classroom=classrooms.save(owner,null,new SaveClassroomRequest("Normalized order", "", ClassroomLevel.BASIC)).getId();

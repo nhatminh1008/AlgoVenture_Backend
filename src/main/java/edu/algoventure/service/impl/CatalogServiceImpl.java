@@ -21,15 +21,6 @@ public class CatalogServiceImpl implements CatalogService {
     private final JsonNode topics;
     private final VersionedCache cache;
 
-    // Old combined assignments require all three current operations. Keep their stored IDs/history.
-    public static List<String> currentLessons(String id) {
-        return switch (id) {
-            case "stack" -> List.of("stack-push", "stack-pop", "stack-peek");
-            case "queue" -> List.of("queue-enqueue", "queue-dequeue", "queue-peek");
-            default -> List.of(id);
-        };
-    }
-
     public CatalogServiceImpl(ObjectMapper json, AlgorithmRepository algorithms, VersionedCache cache) throws IOException {
         this.json = json;
         this.algorithms = algorithms;

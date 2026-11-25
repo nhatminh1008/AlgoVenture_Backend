@@ -220,7 +220,7 @@ public class PortalServiceImpl implements PortalService {
     List<Classroom> owned = classrooms.findAllByInstructorIdOrderByCreatedAt(owner);
     List<String> classIds = owned.stream().map(Classroom::getId).toList();
     if (classIds.isEmpty()) return new InstructorStateResponse(List.of(), List.of(), List.of(), List.of());
-    var assigned = assignments.findAllByClassIdInOrderByTitle(classIds);
+    var assigned = assignments.findClassAssignments(classIds);
     var enrolled = enrollments.findLearnerEnrollmentsByClassIdIn(classIds);
     var userIds = enrolled.stream().map(Enrollment::getUserId).distinct().toList();
     var accountById = accounts.findAllById(userIds).stream().collect(Collectors.toMap(Account::getId, account -> account));
@@ -275,7 +275,7 @@ public class PortalServiceImpl implements PortalService {
   public StudentProgressResponse student(String enrollmentId, String userId, String classId, String name, String email) {
     var now = Instant.now();
     boolean archived = classrooms.findById(classId).orElseThrow(ResourceNotFoundException::new).getArchivedAt() != null;
-    var assigned = assignments.findStudentAssignments(classId, userId);
+    var assigned = assignments.findStudentAssignments(classId, userId, false);
     var lessons = assigned.stream().collect(Collectors.toMap(Assignment::getId, assignment -> lessonIds(this, assignment)));
     var completions = lessons.isEmpty() ? List.<CompletionRecord>of()
         : assignmentCompletions.findAllByAssignmentIdInAndUserIdIn(List.copyOf(lessons.keySet()), List.of(userId));

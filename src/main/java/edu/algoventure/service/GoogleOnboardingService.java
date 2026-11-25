@@ -10,7 +10,7 @@ import edu.algoventure.integration.GoogleOpenId.Identity;
 import edu.algoventure.model.Account;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.security.PasswordPolicy;
-import edu.algoventure.security.RegistrationProofs;
+import edu.algoventure.security.OtpProofs;
 import edu.algoventure.security.UsernamePolicy;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -49,13 +49,13 @@ public class GoogleOnboardingService {
         jdbc.update("""
                 INSERT INTO google_onboarding_grants(token_hash, google_subject, email, portal, expires_at)
                 VALUES (?, ?, ?, ?, ?)
-                """, RegistrationProofs.hash(token), identity.subject(), identity.email(), portal, Timestamp.from(expires));
+                """, OtpProofs.hash(token), identity.subject(), identity.email(), portal, Timestamp.from(expires));
         return new Grant(token, identity.email(), expires);
     }
 
     @Transactional
     public AccountResponse complete(String token, Form form, boolean portal) {
-        String hash = RegistrationProofs.hash(token);
+        String hash = OtpProofs.hash(token);
         var identities = jdbc.query("""
                 SELECT google_subject, email FROM google_onboarding_grants
                 WHERE token_hash = ? AND portal = ? AND expires_at > ? FOR UPDATE

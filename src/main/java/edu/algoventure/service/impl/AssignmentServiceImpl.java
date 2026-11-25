@@ -78,26 +78,28 @@ public class AssignmentServiceImpl implements AssignmentService {
   public AssignmentResponse save(String owner, String assignmentId, SaveAssignmentRequest request) {
     portal.activeOwnedClassForWrite(request.getClassId(), owner);
     var configs = validateAlgorithms(request.getLessonIds(), request.getLessonConfigs());
-    if (request.getStatus() == AssignmentStatus.ACTIVE && request.getDue() == null)
+    boolean delivering = request.getStatus() == AssignmentStatus.ACTIVE;
+    if (delivering && request.getDue() == null)
       throw ApplicationException.validationFailed("Hãy đặt hạn hoàn thành trước khi giao bài.");
     if (request.getStatus() == AssignmentStatus.CLOSED) throw ApplicationException.validationFailed("Chỉ có thể lưu bản nháp hoặc giao bài.");
-    var recipientUserIds = request.getStatus() == AssignmentStatus.ACTIVE ? enrolledUserIds(request.getClassId()) : List.<String>of();
+    var recipientUserIds = delivering ? enrolledUserIds(request.getClassId()) : List.<String>of();
+    Assignment assignment;
     if (assignmentId != null) {
-      var assignment = assignments.findByIdAndClassId(assignmentId, request.getClassId()).orElseThrow(ResourceNotFoundException::new);
+      assignment = assignments.findByIdAndClassId(assignmentId, request.getClassId()).orElseThrow(ResourceNotFoundException::new);
       if (assignment.getArchivedAt() != null) throw ApplicationException.resourceConflict("Bài giao đã lưu trữ.");
       if (assignment.getStatus() != AssignmentStatus.DRAFT) throw ApplicationException.validationFailed("Chỉ có thể sửa bản nháp.");
       var template = ownedTemplate(owner, assignment.getAssignmentTemplate().getId());
+      if (delivering) requirePublished(request.getLessonIds());
       updateTemplate(template, request.getTitle(), request.getDescription(), request.getLessonIds(), configs);
-      if (request.getStatus() == AssignmentStatus.ACTIVE) template.lock(OffsetDateTime.now(ZoneOffset.UTC));
       assignment.updateDraft(request.getStatus(), request.getDue(), recipientUserIds);
-      auditService.log(owner, "assignment.save");
-      return portal.assignment(assignment);
+    } else {
+      if (delivering) requirePublished(request.getLessonIds());
+      var template = assignmentTemplates.save(new AssignmentTemplate(portal.id(), owner, trimTitle(request.getTitle()),
+          request.getDescription(), portal.encode(request.getLessonIds()), portal.encode(configs)));
+      assignment = assignments.save(new Assignment(portal.id(), request.getClassId(), template, request.getStatus(),
+          request.getDue(), recipientUserIds, null));
     }
-    var template = assignmentTemplates.save(new AssignmentTemplate(portal.id(), owner, trimTitle(request.getTitle()),
-        request.getDescription(), portal.encode(request.getLessonIds()), portal.encode(configs)));
-    if (request.getStatus() == AssignmentStatus.ACTIVE) template.lock(OffsetDateTime.now(ZoneOffset.UTC));
-    var assignment = assignments.save(new Assignment(portal.id(), request.getClassId(), template, request.getStatus(),
-        request.getDue(), recipientUserIds, null));
+    if (delivering) assignment.getAssignmentTemplate().lock(OffsetDateTime.now(ZoneOffset.UTC));
     auditService.log(owner, "assignment.save");
     return portal.assignment(assignment);
   }
@@ -183,15 +185,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     if (template.getAlgorithms().isEmpty())
       throw ApplicationException.validationFailed("Bộ thử thách cần có ít nhất một thuật toán.");
     var lessonIds = template.getAlgorithms().stream().map(AssignmentTemplateAlgorithm::getAlgorithmId).toList();
-    var published = new HashSet<String>();
-    algorithms.lockForDelivery(lessonIds).stream()
-        .filter(lesson -> lesson.getStatus() == AlgorithmStatus.PUBLISHED)
-        .forEach(lesson -> published.add(lesson.getId()));
-    var unavailable = lessonIds.stream().filter(id -> !published.contains(id)).toList();
-    if (!unavailable.isEmpty()) {
-      throw ApplicationException.validationFailed("Không thể giao bộ thử thách. Bài chưa công bố hoặc đã ngừng công bố: "
-          + String.join(", ", unavailable));
-    }
+    requirePublished(lessonIds);
     // The template write lock serializes the history check and insert across deliveries.
     if (!Collections.disjoint(recipientUserIds, assignments.findDeliveredRecipientIds(classroomId, template.getId()))) {
       throw ApplicationException.resourceConflict("Một số sinh viên đã nhận bộ thử thách này. Hãy chọn sinh viên chưa nhận.");
@@ -201,6 +195,18 @@ public class AssignmentServiceImpl implements AssignmentService {
         request.due(), recipientUserIds, request.deliveryRequestId()));
     auditService.log(instructorId, "assignment.deliver");
     return portal.assignment(assignment);
+  }
+
+  private void requirePublished(List<String> lessonIds) {
+    var published = new HashSet<String>();
+    algorithms.lockForDelivery(lessonIds).stream()
+        .filter(lesson -> lesson.getStatus() == AlgorithmStatus.PUBLISHED)
+        .forEach(lesson -> published.add(lesson.getId()));
+    var unavailable = lessonIds.stream().filter(id -> !published.contains(id)).toList();
+    if (!unavailable.isEmpty()) {
+      throw ApplicationException.validationFailed("Không thể giao bộ thử thách. Bài chưa công bố hoặc đã ngừng công bố: "
+          + String.join(", ", unavailable));
+    }
   }
 
   private List<String> enrolledUserIds(String classroomId) {

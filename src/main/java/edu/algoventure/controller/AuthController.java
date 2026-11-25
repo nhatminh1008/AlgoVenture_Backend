@@ -16,6 +16,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.availability.ApplicationAvailability;
+import org.springframework.boot.availability.ReadinessState;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
@@ -29,18 +33,21 @@ public class AuthController {
 
     private final AuthService authService;
     private final PasswordChangeService passwordChange;
+    private final ApplicationAvailability availability;
 
     // Kiểm tra trạng thái hoạt động của Backend.
     @GetMapping("/health")
     public ResponseEntity<HealthResponse> health() {
-        return ResponseEntity.ok(authService.health());
+        boolean ready = availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC;
+        return ResponseEntity.status(ready ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
+                .cacheControl(CacheControl.noStore()).body(new HealthResponse(ready ? "UP" : "OUT_OF_SERVICE"));
     }
 
     // Lấy token CSRF để gửi các yêu cầu thay đổi dữ liệu từ web.
     @GetMapping("/auth/csrf")
     public ResponseEntity<CsrfTokenResponse> getCsrfToken(
             @Parameter(hidden = true) CsrfToken csrfToken) {
-        return ResponseEntity.ok(authService.csrf(csrfToken));
+        return ResponseEntity.ok(new CsrfTokenResponse(csrfToken.getToken(), csrfToken.getHeaderName()));
     }
 
     @PostMapping("/auth/login")

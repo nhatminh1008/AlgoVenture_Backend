@@ -1,8 +1,6 @@
 package edu.algoventure.security;
 
-import edu.algoventure.enums.UserStatus;
-import edu.algoventure.exception.ResourceNotFoundException;
-import edu.algoventure.service.AccountService;
+import edu.algoventure.repository.AccountRepository;
 
 import java.util.Locale;
 
@@ -14,23 +12,20 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class AccountDetailsService implements UserDetailsService {
-    private final AccountService users;
+    private final AccountRepository accounts;
 
-    public AccountDetailsService(AccountService users) {
-        this.users = users;
+    public AccountDetailsService(AccountRepository accounts) {
+        this.accounts = accounts;
     }
 
     @Override
     public UserDetails loadUserByUsername(String email) {
-        try {
-            var account = users.byEmail(email);
-            return User.withUsername(account.email())
-                    .password(users.passwordHash(account.id()))
-                    .roles(account.role().toUpperCase(Locale.ROOT))
-                    .disabled(!account.status().equals(UserStatus.ACTIVE.value()))
-                    .build();
-        } catch (ResourceNotFoundException ex) {
-            throw new UsernameNotFoundException("Invalid credentials");
-        }
+        var account = accounts.findByEmail(email.toLowerCase(Locale.ROOT))
+                .orElseThrow(() -> new UsernameNotFoundException("Invalid credentials"));
+        return User.withUsername(account.getEmail())
+                .password(account.getPasswordHash())
+                .authorities(account.getRole().authority())
+                .disabled(!account.getStatus().allowsAuthentication())
+                .build();
     }
 }

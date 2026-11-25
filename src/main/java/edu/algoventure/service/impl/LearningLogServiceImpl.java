@@ -3,6 +3,7 @@ package edu.algoventure.service.impl;
 import edu.algoventure.service.GameDatabaseClock;
 import edu.algoventure.service.AttemptOutcome;
 import edu.algoventure.service.GameStageScores;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.SortOrder;
 
@@ -77,7 +78,7 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final AdminInteractionLog adminInteractionLog;
 
     public String owner(Authentication auth) {
-        return users.byEmail(auth.getName()).id();
+        return users.idByEmail(auth.getName());
     }
 
 
@@ -125,21 +126,21 @@ public class LearningLogServiceImpl implements LearningLogService {
         var old = oldRows.stream().map(LearningInteraction::getRawEvent).toList();
         boolean addsEvents = previous.isEmpty() || v.getEvents().size() > old.size();
         Instant receivedAt = addsEvents ? gameClock.now() : null;
-        int timeLimitMs = 300000;
+        int timeLimitSeconds = LessonConfiguration.DEFAULT_TIME_SECONDS;
         if (v.getAssignmentId() != null) {
             var item = s.learnerAssignment(uid, v.getAssignmentId().toString(), "bubble", addsEvents);
             var config = v.getActivity() == null ? item.getLessonConfigs().get("bubble") : null;
-            if (config != null && config.get("timeLimitSeconds") instanceof Number seconds)
-                timeLimitMs = seconds.intValue() * 1000;
+            timeLimitSeconds = LessonConfiguration.assignmentTimeLimit(config).orElse(timeLimitSeconds);
         }
         var issuedLimit = issued.map(challenge -> challenge.getTimeLimitSeconds()).orElse(null);
         if (issuedLimit != null) {
             if (v.getTimeLimitSeconds() != null && !issuedLimit.equals(v.getTimeLimitSeconds()))
                 throw ApplicationException.validationFailed("Giới hạn thời gian không khớp đề máy chủ đã cấp.");
-            timeLimitMs = issuedLimit * 1000;
+            timeLimitSeconds = issuedLimit;
         } else if (issued.isEmpty() && (v.getAssignmentId() == null || v.getActivity() != null) && v.getTimeLimitSeconds() != null) {
-            timeLimitMs = v.getTimeLimitSeconds() * 1000;
+            timeLimitSeconds = v.getTimeLimitSeconds();
         }
+        int timeLimitMs = timeLimitSeconds * 1000;
         for (int i = 0; i < Math.min(old.size(), v.getEvents().size()); i++)
             if (!old.get(i).equals(s.encode(v.getEvents().get(i))))
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");

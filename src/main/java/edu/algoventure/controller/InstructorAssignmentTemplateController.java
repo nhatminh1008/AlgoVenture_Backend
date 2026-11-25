@@ -69,6 +69,6 @@ public class InstructorAssignmentTemplateController {
     }
     // Tra ID giảng viên từ email của tài khoản đang đăng nhập.
     private String instructorId(Authentication authentication) {
-        return accounts.byEmail(authentication.getName()).id();
+        return accounts.idByEmail(authentication.getName());
     }
 }
