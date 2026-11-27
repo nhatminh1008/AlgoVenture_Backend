@@ -57,7 +57,7 @@ public class SortChallengeService {
                 : algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED))
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.idByEmail(auth.getName());
-        var config = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+        var config = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
                 .getLessonConfigs().get(lessonId);
         GameDifficulty difficulty = assignmentId == null ? requestedDifficulty
                 : config == null ? GameDifficulty.HARD : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));

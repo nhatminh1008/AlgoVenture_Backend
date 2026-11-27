@@ -117,6 +117,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     }
 
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
+    if (assignment != null) portal.requireAssignmentRetakeAllowed(assignment, userId, lessonId, stage);
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     boolean unlocksMap = !searchChallenges.supports(lessonId)
         || searchChallenges.verify(userId, request) == GameDifficulty.HARD;

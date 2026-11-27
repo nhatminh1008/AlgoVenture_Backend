@@ -3,6 +3,7 @@ package edu.algoventure.model;
 import edu.algoventure.enums.AssignmentStatus;
 import jakarta.persistence.*;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashSet;
@@ -31,6 +32,12 @@ public class Assignment {
     @Column(nullable = false, length = 20)
     private AssignmentStatus status;
     private LocalDate due;
+    @Column(name = "due_time")
+    private LocalTime dueTime;
+    @Column(name = "max_attempts")
+    private Integer maxAttempts;
+    @Column(name = "allow_retake")
+    private Boolean allowRetake;
     @Column(name = "archived_at")
     private OffsetDateTime archivedAt;
     @ElementCollection
@@ -78,6 +85,12 @@ public class Assignment {
 
     public void archive(OffsetDateTime at) {
         archivedAt = at;
+    }
+
+    public void configureAttempts(LocalTime dueTime, Integer maxAttempts, Boolean allowRetake) {
+        this.dueTime = dueTime;
+        this.maxAttempts = maxAttempts;
+        this.allowRetake = allowRetake;
     }
 
     public void close() {

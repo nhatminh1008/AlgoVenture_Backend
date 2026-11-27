@@ -48,7 +48,7 @@ public class GraphChallengeService {
             throw ApplicationException.validationFailed("Cấp độ đồ thị không hợp lệ.");
         }
         String userId = accounts.idByEmail(auth.getName());
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
                 .getLessonConfigs().get(lessonId);
         String difficulty = switch (level) {
             case 0 -> "easy";

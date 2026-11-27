@@ -8,6 +8,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import java.util.List;
 import java.util.Map;
 
@@ -32,11 +35,20 @@ public class SaveAssignmentRequest {
     @NotNull
     private AssignmentStatus status;
     private LocalDate due;
+    private LocalTime dueTime;
+    @Min(1) @Max(100)
+    private Integer maxAttempts;
+    private Boolean allowRetake;
     @NotEmpty
     @Size(max = 25)
     private List<@NotBlank String> lessonIds;
     @Size(max = 25)
     private Map<String, @NotNull @Valid AssignmentLessonConfigRequest> lessonConfigs;
+
+    public SaveAssignmentRequest(String classId, String title, String description, AssignmentStatus status,
+                                 LocalDate due, List<String> lessonIds, Map<String, AssignmentLessonConfigRequest> lessonConfigs) {
+        this(classId, title, description, status, due, null, null, null, lessonIds, lessonConfigs);
+    }
 
     public SaveAssignmentRequest(String classId, String title, String description, AssignmentStatus status, LocalDate due, List<String> lessonIds) {
         this(classId, title, description, status, due, lessonIds, Map.of());

@@ -105,7 +105,9 @@ public class GameServiceImpl implements GameService {
 
     @Override
     public void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId) {
-        s.learnerAssignment(users.idByEmail(auth.getName()), assignmentId, lessonId);
+        String userId = users.idByEmail(auth.getName());
+        if (lessonId.startsWith("linked-")) s.learnerAssignment(userId, assignmentId, lessonId);
+        else s.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1);
         if (algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty())
             throw new ResourceNotFoundException();
     }
@@ -137,7 +139,7 @@ public class GameServiceImpl implements GameService {
         List<Integer> input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
         Map<?, ?> custom = null;
         if (assignmentId != null) {
-            var assignment = s.learnerAssignment(uid, assignmentId, "bubble");
+            var assignment = s.learnerAssignmentForAttempt(uid, assignmentId, "bubble", 1);
             custom = assignment.getLessonConfigs().get("bubble");
             if (custom != null) {
                 if (custom.get("input") instanceof List<?> values)

@@ -59,7 +59,7 @@ public class LinkedRouteChallengeService {
         if (stage < 1 || stage > 3)
             throw ApplicationException.validationFailed("Chặng danh sách liên kết không hợp lệ.");
         String userId = accounts.idByEmail(auth.getName());
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, stage)
                 .getLessonConfigs().get(lessonId);
         Route route = randomInput ? randomRoute(lessonId, stage) : switch (lessonId) {
             case "linked-search" -> new Route(stage, LEGACY_SEARCH.get(stage - 1), LEGACY_TARGET, null);

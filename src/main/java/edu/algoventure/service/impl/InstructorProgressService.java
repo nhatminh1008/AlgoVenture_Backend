@@ -395,8 +395,9 @@ public class InstructorProgressService {
         int finished = (int) lessons.stream().filter(completed::containsKey).count();
         var reception = reception(assignment, archivedClass, now);
         var due = assignment.getDue();
-        return new AssignmentProgress(assignment.getId(), assignment.getTitle(), due, ClassroomDeadline.cutoff(due),
-                reception, timing(finished < lessons.size(), reception, due, now), finished, lessons.size());
+        var cutoff = ClassroomDeadline.cutoff(due, assignment.getDueTime());
+        return new AssignmentProgress(assignment.getId(), assignment.getTitle(), due, cutoff,
+                reception, timing(finished < lessons.size(), reception, cutoff, now), finished, lessons.size());
     }
 
     private static QuizProgress quizProgress(Quiz quiz, QuizStatisticsRow stats, boolean archivedClass, Instant now) {
@@ -404,8 +405,9 @@ public class InstructorProgressService {
                 : new QuizStatistics(stats.getSubmissions(), stats.getLatestScore(), stats.getBestScore(), stats.getLatestSubmittedAt());
         var reception = reception(quiz, archivedClass, now);
         var due = quiz.getDue();
-        return new QuizProgress(quiz.getId(), quiz.getTitle(), due, ClassroomDeadline.cutoff(due), reception,
-                timing(stats == null, reception, due, now), stats != null || applies(quiz, archivedClass), statistics);
+        var cutoff = ClassroomDeadline.cutoff(due, quiz.getDueTime());
+        return new QuizProgress(quiz.getId(), quiz.getTitle(), due, cutoff, reception,
+                timing(stats == null, reception, cutoff, now), stats != null || applies(quiz, archivedClass), statistics);
     }
 
     private static PageRequest pageRequest(int page) {

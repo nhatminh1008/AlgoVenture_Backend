@@ -5,6 +5,7 @@ import edu.algoventure.enums.QuizStatus;
 import jakarta.persistence.*;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
@@ -27,6 +28,12 @@ public class Quiz {
     private QuizStatus status;
     @Column
     private LocalDate due;
+    @Column(name = "due_time")
+    private LocalTime dueTime;
+    @Column(name = "max_attempts")
+    private Integer maxAttempts;
+    @Column(name = "allow_retake")
+    private Boolean allowRetake;
     @Column(nullable = false, columnDefinition = "TEXT")
     private String questions;
     @Column(name = "created_at", nullable = false)
@@ -51,6 +58,12 @@ public class Quiz {
         this.status = status;
         this.due = due;
         this.questions = questions;
+    }
+
+    public void configureAttempts(LocalTime dueTime, Integer maxAttempts, Boolean allowRetake) {
+        this.dueTime = dueTime;
+        this.maxAttempts = maxAttempts;
+        this.allowRetake = allowRetake;
     }
 
     public void close() {

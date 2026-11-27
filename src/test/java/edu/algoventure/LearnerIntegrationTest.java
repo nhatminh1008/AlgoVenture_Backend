@@ -16,6 +16,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.*;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
@@ -653,6 +654,84 @@ class LearnerIntegrationTest {
         JOIN app_users account ON account.id = completion.user_id
         WHERE account.email IN (?, ?) AND completion.award_recorded
         """, Integer.class, studentEmail, outsiderEmail));
+  }
+
+  @Test void timedQuizLimitsNewSubmissionsAndKeepsIdempotentRetries() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Timed quiz", "description", "", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    String student = learner("timed-quiz@example.test");
+    postJson("/api/learner/classes/join", student, Map.of("code", classroom.path("inviteCode").asText()));
+    var question = Map.of("id", "q1", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "A is correct", "points", 1);
+    for (boolean allowRetake : List.of(false, true)) {
+      var quiz = postJson("/api/instructor/quizzes", teacher, Map.of(
+          "classId", classId, "title", "Timed quiz " + allowRetake, "description", "", "status", "Published",
+          "due", "2099-12-01", "dueTime", "18:30", "maxAttempts", 2, "allowRetake", allowRetake,
+          "questions", List.of(question)));
+      assertEquals(LocalTime.of(18, 30), LocalTime.parse(quiz.path("dueTime").asText()));
+      String path = "/api/learner/assignments/" + quiz.path("id").asText();
+      mvc.perform(get(path).header("Authorization", student)).andExpect(status().isOk())
+          .andExpect(jsonPath("$.dueAt").value("2099-12-01T11:30:00Z"))
+          .andExpect(jsonPath("$.preciseDeadline").value(true))
+          .andExpect(jsonPath("$.allowRetake").value(allowRetake));
+      var first = Map.of("clientAttemptId", UUID.randomUUID(), "answers",
+          List.of(Map.of("questionId", "q1", "selectedIndex", 0)));
+      var result = postJson(path + "/attempts", student, first);
+      assertEquals(result, postJson(path + "/attempts", student, first));
+      if (allowRetake) {
+        mvc.perform(get(path).header("Authorization", student)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.questions[0].correctIndex").doesNotExist());
+        postJson(path + "/attempts", student, Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of()));
+      }
+      mvc.perform(get(path).header("Authorization", student)).andExpect(status().isConflict());
+      mvc.perform(post(path + "/attempts").header("Authorization", student).contentType("application/json")
+          .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of()))))
+          .andExpect(status().isConflict());
+      assertEquals(allowRetake ? 2 : 1, getJson(path + "/attempts", student).size());
+      fixtures.update("UPDATE quizzes SET due = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, due_time = TIME '00:00' WHERE id = ?",
+          quiz.path("id").asText());
+      assertEquals(result, postJson(path + "/attempts", student, first));
+      mvc.perform(post(path + "/attempts").header("Authorization", student).contentType("application/json")
+          .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of()))))
+          .andExpect(status().isBadRequest());
+    }
+  }
+
+  @Test void assignmentDeliveryStoresTimeAndEnforcesTheNumberOfStartsPerLesson() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Timed challenge", "description", "", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    String student = learner("timed-challenge@example.test");
+    postJson("/api/learner/classes/join", student, Map.of("code", classroom.path("inviteCode").asText()));
+    String userId = fixtures.scalar("SELECT id FROM app_users WHERE email = 'timed-challenge@example.test'", String.class);
+    var template = postJson("/api/instructor/assignment-templates", teacher, Map.of(
+        "title", "Search with one start", "description", "", "algorithmIds", List.of("linear", "binary")));
+    var delivery = postJson("/api/instructor/classes/" + classId + "/assignment-deliveries", teacher, Map.of(
+        "assignmentTemplateId", template.path("id").asText(), "recipientUserIds", List.of(userId),
+        "deliveryRequestId", UUID.randomUUID(), "due", "2099-12-01", "dueTime", "00:00",
+        "maxAttempts", 1, "allowRetake", false));
+    assertEquals(LocalTime.MIDNIGHT, LocalTime.parse(delivery.path("dueTime").asText()));
+    String assignmentId = delivery.path("id").asText();
+    assertEquals("2099-11-30T17:00:00Z",
+        getJson("/api/learner/assignments/" + assignmentId, student).path("dueAt").asText());
+    for (String lesson : List.of("linear", "binary")) {
+      var preflight = "/api/game/me/assignment-lesson-access";
+      mvc.perform(get(preflight).header("Authorization", student).param("assignmentId", assignmentId)
+          .param("lessonId", lesson)).andExpect(status().isNoContent());
+      mvc.perform(post("/api/game/me/search-challenges").header("Authorization", student)
+          .param("lessonId", lesson).param("difficulty", "hard").param("assignmentId", assignmentId))
+          .andExpect(status().isCreated());
+      mvc.perform(post("/api/game/me/search-challenges").header("Authorization", student)
+          .param("lessonId", lesson).param("difficulty", "hard").param("assignmentId", assignmentId))
+          .andExpect(status().isConflict());
+    }
+    fixtures.update("UPDATE assignments SET due = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date WHERE id = ?", assignmentId);
+    mvc.perform(get("/api/game/me/assignment-lesson-access").header("Authorization", student)
+        .param("assignmentId", assignmentId).param("lessonId", "linear")).andExpect(status().isBadRequest());
   }
 
   private void assertNoGameProfiles(String studentEmail, String outsiderEmail) {

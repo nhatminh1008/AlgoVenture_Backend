@@ -25,4 +25,9 @@ public class LearnerAssignmentResponse {
   Map<String, List<Integer>> linkedLevels;
   @JsonInclude(JsonInclude.Include.NON_NULL)
   String archivedAt;
+  boolean preciseDeadline;
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  Integer maxAttempts;
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  Boolean allowRetake;
 }

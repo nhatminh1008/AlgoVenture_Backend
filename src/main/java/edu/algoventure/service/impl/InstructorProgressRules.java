@@ -12,6 +12,7 @@ import edu.algoventure.service.PortalService;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -48,25 +49,24 @@ final class InstructorProgressRules {
 
     static Reception reception(Assignment assignment, boolean archivedClass, Instant now) {
         return reception(archivedClass || assignment.getArchivedAt() != null,
-                assignment.getStatus() == AssignmentStatus.CLOSED, assignment.getDue(), now);
+                assignment.getStatus() == AssignmentStatus.CLOSED, assignment.getDue(), assignment.getDueTime(), now);
     }
 
     static Reception reception(Quiz quiz, boolean archivedClass, Instant now) {
         return reception(archivedClass || quiz.getArchivedAt() != null,
-                quiz.getStatus() != QuizStatus.PUBLISHED, quiz.getDue(), now);
+                quiz.getStatus() != QuizStatus.PUBLISHED, quiz.getDue(), quiz.getDueTime(), now);
     }
 
-    private static Reception reception(boolean archived, boolean closed, LocalDate due, Instant now) {
+    private static Reception reception(boolean archived, boolean closed, LocalDate due, LocalTime dueTime, Instant now) {
         if (archived) return Reception.ARCHIVED;
         if (closed) return Reception.CLOSED;
-        return ClassroomDeadline.expired(due, now) ? Reception.EXPIRED : Reception.OPEN;
+        return ClassroomDeadline.expired(due, dueTime, now) ? Reception.EXPIRED : Reception.OPEN;
     }
 
-    static Timing timing(boolean outstanding, Reception reception, LocalDate due, Instant now) {
+    static Timing timing(boolean outstanding, Reception reception, Instant cutoff, Instant now) {
         if (!outstanding) return Timing.NONE;
         if (reception == Reception.EXPIRED) return Timing.OVERDUE;
-        if (reception == Reception.OPEN && due != null
-                && !now.plus(DUE_SOON).isBefore(ClassroomDeadline.cutoff(due))) return Timing.DUE_SOON;
+        if (reception == Reception.OPEN && cutoff != null && !now.plus(DUE_SOON).isBefore(cutoff)) return Timing.DUE_SOON;
         return Timing.NONE;
     }
 

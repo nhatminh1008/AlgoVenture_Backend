@@ -1,5 +1,6 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.dto.request.QuizOptionRequest;
 import edu.algoventure.dto.request.QuizQuestionRequest;
 import edu.algoventure.dto.request.SaveQuizRequest;
@@ -14,6 +15,7 @@ import edu.algoventure.service.PortalService;
 import edu.algoventure.service.QuizService;
 
 import java.util.*;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
@@ -30,6 +32,11 @@ public class QuizServiceImpl implements QuizService {
     private final AuditService auditService;
 
     private void validate(SaveQuizRequest request) {
+        if (request.getDueTime() != null && request.getDue() == null)
+            throw ApplicationException.validationFailed("Select a date before setting a deadline time.");
+        if (request.getStatus() == QuizStatus.PUBLISHED && request.getDueTime() != null
+                && ClassroomDeadline.expired(request.getDue(), request.getDueTime(), Instant.now()))
+            throw ApplicationException.validationFailed("The deadline must be in the future.");
         if (request.getStatus() == QuizStatus.CLOSED)
             throw ApplicationException.validationFailed("Hãy dùng thao tác đóng bài đã công bố.");
         if (request.getStatus() == QuizStatus.PUBLISHED && request.getQuestions().isEmpty())
@@ -59,11 +66,14 @@ public class QuizServiceImpl implements QuizService {
             if (entity.getStatus() != QuizStatus.DRAFT)
                 throw ApplicationException.validationFailed("Nội dung đã công bố được giữ nguyên.");
             entity.update(request.getTitle().trim(), request.getDescription(), request.getStatus(), request.getDue(), portal.encode(request.getQuestions()));
+            entity.configureAttempts(request.getDueTime(), request.getMaxAttempts(), request.getAllowRetake());
             quizzes.saveAndFlush(entity);
         } else {
             quizId = portal.id();
-            quizzes.saveAndFlush(new Quiz(quizId, request.getClassId(), request.getTitle().trim(), request.getDescription(),
-                    request.getStatus(), request.getDue(), portal.encode(request.getQuestions())));
+            var entity = new Quiz(quizId, request.getClassId(), request.getTitle().trim(), request.getDescription(),
+                    request.getStatus(), request.getDue(), portal.encode(request.getQuestions()));
+            entity.configureAttempts(request.getDueTime(), request.getMaxAttempts(), request.getAllowRetake());
+            quizzes.saveAndFlush(entity);
         }
         auditService.log(owner, "quiz.save");
         return portal.quiz(quizzes.findById(quizId).orElseThrow(ResourceNotFoundException::new));

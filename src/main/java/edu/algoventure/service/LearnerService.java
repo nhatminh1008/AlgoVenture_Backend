@@ -27,7 +27,7 @@ public interface LearnerService {
 
     void leave(Authentication a, String cid);
 
-    String deadline(Object date);
+    String deadline(Object date, java.time.LocalTime time);
 
 
     List<LearnerAssignmentResponse> assignments(Authentication a, String cid);

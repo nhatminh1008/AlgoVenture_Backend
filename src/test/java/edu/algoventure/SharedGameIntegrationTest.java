@@ -178,6 +178,43 @@ class SharedGameIntegrationTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void assignmentRetakePolicyAppliesToPreviouslyIssuedChallenges(boolean allowRetake) throws Exception {
+    var learner = register("assignment-retake-" + allowRetake + "@example.test");
+    String userId = learner.path("userId").asText();
+    String token = bearer(learner);
+    String teacher = fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'", String.class);
+    String classroom = classrooms.save(teacher, null, new SaveClassroomRequest("Retake QA", "", ClassroomLevel.BASIC)).getId();
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), classroom, userId);
+    var assignment = new SaveAssignmentRequest(classroom, "Retake QA", "", AssignmentStatus.ACTIVE,
+        LocalDate.now().plusDays(7), List.of("linear"));
+    assignment.setAllowRetake(allowRetake);
+    String assignmentId = assignments.save(teacher, null, assignment).getId();
+
+    var claims = new ArrayList<Map<String, Object>>();
+    for (int i = 0; i < 2; i++) {
+      var deck = json.readTree(mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
+          .param("lessonId", "linear").param("difficulty", "hard").param("assignmentId", assignmentId))
+          .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+      var claim = new LinkedHashMap<>(searchCompletion(deck, "linear"));
+      claim.put("assignmentId", assignmentId);
+      claims.add(claim);
+    }
+
+    submitSearch(token, claims.getFirst()).andExpect(status().isOk());
+    if (!allowRetake) {
+      mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
+          .param("lessonId", "linear").param("difficulty", "hard").param("assignmentId", assignmentId))
+          .andExpect(status().isConflict());
+    }
+    submitSearch(token, claims.getFirst()).andExpect(status().isOk());
+    submitSearch(token, claims.getLast()).andExpect(allowRetake ? status().isOk() : status().isConflict());
+    assertEquals(1, fixtures.scalar(
+        "SELECT count(*) FROM completion_records WHERE assignment_id=? AND user_id=? AND award_recorded",
+        Integer.class, assignmentId, userId));
+  }
+
   @Test void unityCanLogInAndLoadStateAndCurriculum() throws Exception {
     String email = "unity.login@example.test";
     var registered = register(email);

@@ -8,6 +8,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import java.util.List;
 
 import lombok.AllArgsConstructor;
@@ -31,6 +34,10 @@ public class SaveQuizRequest {
     @NotNull
     private QuizStatus status;
     private LocalDate due;
+    private LocalTime dueTime;
+    @Min(1) @Max(100)
+    private Integer maxAttempts;
+    private Boolean allowRetake;
     @NotNull
     @Size(max = 50)
     private List<@NotNull @Valid QuizQuestionRequest> questions;

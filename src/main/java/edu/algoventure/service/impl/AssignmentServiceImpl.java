@@ -1,5 +1,6 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.domain.game.SortOrder;
@@ -26,9 +27,8 @@ import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.service.AssignmentService;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.PortalService;
-import java.time.LocalDate;
+import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -79,6 +79,10 @@ public class AssignmentServiceImpl implements AssignmentService {
     portal.activeOwnedClassForWrite(request.getClassId(), owner);
     var configs = validateAlgorithms(request.getLessonIds(), request.getLessonConfigs());
     boolean delivering = request.getStatus() == AssignmentStatus.ACTIVE;
+    if (request.getDueTime() != null && request.getDue() == null)
+      throw ApplicationException.validationFailed("Select a date before setting a deadline time.");
+    if (delivering && request.getDueTime() != null && ClassroomDeadline.expired(request.getDue(), request.getDueTime(), Instant.now()))
+      throw ApplicationException.validationFailed("The deadline must be in the future.");
     if (delivering && request.getDue() == null)
       throw ApplicationException.validationFailed("Hãy đặt hạn hoàn thành trước khi giao bài.");
     if (request.getStatus() == AssignmentStatus.CLOSED) throw ApplicationException.validationFailed("Chỉ có thể lưu bản nháp hoặc giao bài.");
@@ -99,6 +103,7 @@ public class AssignmentServiceImpl implements AssignmentService {
       assignment = assignments.save(new Assignment(portal.id(), request.getClassId(), template, request.getStatus(),
           request.getDue(), recipientUserIds, null));
     }
+    assignment.configureAttempts(request.getDueTime(), request.getMaxAttempts(), request.getAllowRetake());
     if (delivering) assignment.getAssignmentTemplate().lock(OffsetDateTime.now(ZoneOffset.UTC));
     auditService.log(owner, "assignment.save");
     return portal.assignment(assignment);
@@ -169,14 +174,17 @@ public class AssignmentServiceImpl implements AssignmentService {
     if (existing.isPresent()) {
       var assignment = existing.get();
       if (!classroomId.equals(assignment.getClassId()) || !template.getId().equals(assignment.getAssignmentTemplate().getId())
-          || !request.due().equals(assignment.getDue()) || !recipientUserIds.equals(assignment.getRecipientUserIds())) {
+          || !request.due().equals(assignment.getDue()) || !Objects.equals(request.dueTime(), assignment.getDueTime())
+          || !Objects.equals(request.maxAttempts(), assignment.getMaxAttempts())
+          || !Objects.equals(request.allowRetake(), assignment.getAllowRetake())
+          || !recipientUserIds.equals(assignment.getRecipientUserIds())) {
         throw ApplicationException.resourceConflict("Mã giao bài đã được dùng với thông tin khác.");
       }
       return portal.assignment(assignment);
     }
     if (classroom.getArchivedAt() != null)
       throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
-    if (request.due().isBefore(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))))
+    if (ClassroomDeadline.expired(request.due(), request.dueTime(), Instant.now()))
       throw ApplicationException.validationFailed("Hạn hoàn thành không thể ở quá khứ.");
     if (recipientUserIds.isEmpty() || recipientUserIds.size() != request.recipientUserIds().size()
         || !new HashSet<>(enrolledUserIds(classroomId)).containsAll(recipientUserIds)) {
@@ -191,8 +199,10 @@ public class AssignmentServiceImpl implements AssignmentService {
       throw ApplicationException.resourceConflict("Một số sinh viên đã nhận bộ thử thách này. Hãy chọn sinh viên chưa nhận.");
     }
     template.lock(OffsetDateTime.now(ZoneOffset.UTC));
-    var assignment = assignments.saveAndFlush(new Assignment(portal.id(), classroomId, template, AssignmentStatus.ACTIVE,
-        request.due(), recipientUserIds, request.deliveryRequestId()));
+    var assignment = new Assignment(portal.id(), classroomId, template, AssignmentStatus.ACTIVE,
+        request.due(), recipientUserIds, request.deliveryRequestId());
+    assignment.configureAttempts(request.dueTime(), request.maxAttempts(), request.allowRetake());
+    assignments.saveAndFlush(assignment);
     auditService.log(instructorId, "assignment.deliver");
     return portal.assignment(assignment);
   }

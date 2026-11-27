@@ -1,7 +1,9 @@
 package edu.algoventure.dto.response;
 
+import java.time.LocalTime;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Value;
 
@@ -13,6 +15,10 @@ public class QuizResponse {
     String description;
     String status;
     String due;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    LocalTime dueTime;
+    Integer maxAttempts;
+    Boolean allowRetake;
     List<QuizQuestionResponse> questions;
     String createdAt;
     String updatedAt;

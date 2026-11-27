@@ -107,8 +107,8 @@ public class InstructorPreviewService {
             }
         }
         return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
-            assignment.getDescription(), learner.deadline(assignment.getDue()), "challenge", assignment.getLessonIds(), List.of(),
-            configs, null, null, null);
+            assignment.getDescription(), learner.deadline(assignment.getDue(), assignment.getDueTime()), "challenge", assignment.getLessonIds(), List.of(),
+            configs, null, null, null, assignment.getDueTime() != null, null, null);
     }
 
     private LearnerAssignmentResponse quiz(QuizResponse quiz) {
@@ -120,6 +120,6 @@ public class InstructorPreviewService {
                 q.getOptions().stream().map(QuizOptionResponse::getText).toList(), q.getPoints(), correct, q.getExplanation());
         }).toList();
         return new LearnerAssignmentResponse(quiz.getId(), quiz.getClassId(), quiz.getTitle(), quiz.getDescription(),
-            learner.deadline(quiz.getDue()), "quiz", List.of(), questions, null, null, null, null);
+            learner.deadline(quiz.getDue(), quiz.getDueTime()), "quiz", List.of(), questions, null, null, null, null, quiz.getDueTime() != null, null, null);
     }
 }

@@ -11,6 +11,9 @@ import org.springframework.data.jpa.repository.Query;
 public interface AcceptedAttemptRepository extends JpaRepository<AcceptedAttempt, AcceptedAttemptId> {
   List<AcceptedAttempt> findTop50ByUserIdAndAssignmentIdIsNullAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(String userId);
 
+  boolean existsByAssignmentIdAndUserIdAndLessonIdAndStageAndReceiptRecordedTrue(
+          String assignmentId, String userId, String lessonId, int stage);
+
   @Query("""
       select attempt from AcceptedAttempt attempt
       where attempt.userId = :userId and attempt.assignmentId in :assignmentIds

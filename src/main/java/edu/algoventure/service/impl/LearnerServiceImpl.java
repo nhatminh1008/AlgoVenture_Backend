@@ -112,15 +112,21 @@ public class LearnerServiceImpl implements LearnerService {
         row.getArchivedAt() == null ? null : row.getArchivedAt().toInstant().toString());
   }
 
-  public String deadline(Object date) {
+  public String deadline(Object date, java.time.LocalTime time) {
         String text = Objects.toString(date, "");
-        return text.isEmpty() ? "" : ClassroomDeadline.cutoff(LocalDate.parse(text)).toString();
+        return text.isEmpty() ? "" : ClassroomDeadline.cutoff(LocalDate.parse(text), time).toString();
   }
 
   private void beforeDue(QuizResponse quiz) {
-    String due = deadline(quiz.getDue());
+    String due = deadline(quiz.getDue(), quiz.getDueTime());
     if (!due.isEmpty() && !Instant.now().isBefore(Instant.parse(due)))
       throw ApplicationException.validationFailed("Bài đã quá hạn. Không thể nộp thêm lượt làm bài.");
+  }
+
+  private void requireQuizAttemptAvailable(QuizResponse quiz, String userId) {
+    Integer limit = Boolean.FALSE.equals(quiz.getAllowRetake()) ? Integer.valueOf(1) : quiz.getMaxAttempts();
+    if (limit != null && attempts.countByUserIdAndQuizId(userId, quiz.getId()) >= limit)
+      throw ApplicationException.resourceConflict("No quiz attempts remaining.");
   }
 
   private LearnerAssignmentResponse quizItem(QuizResponse quiz, boolean reveal, String classArchivedAt) {
@@ -128,8 +134,9 @@ public class LearnerServiceImpl implements LearnerService {
         question.getId(), question.getPrompt(), question.getOptions().stream().map(QuizOptionResponse::getText).toList(),
         question.getPoints(), reveal ? correctIndex(question) : null, reveal ? question.getExplanation() : null)).toList();
     return new LearnerAssignmentResponse(quiz.getId(), quiz.getClassId(), quiz.getTitle(), quiz.getDescription(),
-        deadline(quiz.getDue()), "quiz", List.of(), questions, null, null, null,
-        quiz.getArchivedAt() == null ? classArchivedAt : quiz.getArchivedAt());
+        deadline(quiz.getDue(), quiz.getDueTime()), "quiz", List.of(), questions, null, null, null,
+        quiz.getArchivedAt() == null ? classArchivedAt : quiz.getArchivedAt(),
+        quiz.getDueTime() != null, quiz.getMaxAttempts(), quiz.getAllowRetake());
   }
 
   private int correctIndex(QuizQuestionResponse question) {
@@ -143,9 +150,10 @@ public class LearnerServiceImpl implements LearnerService {
   private LearnerAssignmentResponse challengeItem(AssignmentResponse assignment, List<String> completed,
       LessonCompletionSnapshot progress, String classArchivedAt) {
     return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
-        assignment.getDescription(), deadline(assignment.getDue()), "challenge", assignment.getLessonIds(),
+        assignment.getDescription(), deadline(assignment.getDue(), assignment.getDueTime()), "challenge", assignment.getLessonIds(),
         List.of(), assignment.getLessonConfigs(), completed, progress == null ? null : progress.linkedLevels(),
-        assignment.getArchivedAt() == null ? classArchivedAt : assignment.getArchivedAt());
+        assignment.getArchivedAt() == null ? classArchivedAt : assignment.getArchivedAt(),
+        assignment.getDueTime() != null, assignment.getMaxAttempts(), assignment.getAllowRetake());
   }
 
   private Assignment visibleAssignment(String uid, String id) {
@@ -192,8 +200,16 @@ public class LearnerServiceImpl implements LearnerService {
     String uid = user(a);
     var quiz = visibleQuiz(id);
     if (quiz.isPresent()) {
-      enrolled(uid, quiz.get().getClassId());
-      return quizItem(s.quiz(quiz.get()), attempts.existsByUserIdAndQuizId(uid, id), classArchivedAt(quiz.get().getClassId()));
+      var entity = quiz.get();
+      enrolled(uid, entity.getClassId());
+      var response = s.quiz(entity);
+      var archivedAt = classArchivedAt(entity.getClassId());
+      var expiry = ClassroomDeadline.cutoff(entity.getDue(), entity.getDueTime());
+      boolean open = archivedAt == null && entity.getArchivedAt() == null && entity.getStatus() == QuizStatus.PUBLISHED
+          && (expiry == null || Instant.now().isBefore(expiry));
+      if (open) requireQuizAttemptAvailable(response, uid);
+      boolean legacyReview = entity.getAllowRetake() == null && entity.getMaxAttempts() == null;
+      return quizItem(response, (!open || legacyReview) && attempts.existsByUserIdAndQuizId(uid, id), archivedAt);
     }
     var assignment = visibleAssignment(uid, id);
     return challengeItem(s.assignment(assignment),
@@ -247,6 +263,7 @@ public class LearnerServiceImpl implements LearnerService {
       throw ApplicationException.resourceConflict("Bài giao đã đóng.");
     var quiz = s.quiz(quizRow.get());
     beforeDue(quiz);
+    requireQuizAttemptAvailable(quiz, uid);
     var questions = quiz.getQuestions();
         Map<String, Integer> input = new HashMap<>();
     Set<String> ids = questions.stream().map(QuizQuestionResponse::getId).collect(Collectors.toSet());
