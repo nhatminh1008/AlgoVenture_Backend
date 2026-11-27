@@ -15,6 +15,8 @@ import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.model.Quiz;
 import edu.algoventure.model.QuizAttempt;
+import edu.algoventure.repository.AcceptedAttemptRepository;
+import edu.algoventure.repository.AcceptedAttemptRepository.AssignmentLessonScore;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.EnrollmentRepository;
@@ -67,6 +69,7 @@ public class InstructorProgressService {
     private final EnrollmentRepository enrollments;
     private final AssignmentRepository assignments;
     private final CompletionRecordRepository completions;
+    private final AcceptedAttemptRepository acceptedAttempts;
     private final QuizRepository quizzes;
     private final QuizAttemptRepository attempts;
     private final LearningAttemptRepository learningAttempts;
@@ -78,18 +81,22 @@ public class InstructorProgressService {
         var now = Instant.now();
         boolean archived = classroom.getArchivedAt() != null;
         var assigned = assignments.findStudentAssignments(classId, student.getUserId(), false);
-        var records = assigned.isEmpty() ? Map.<String, List<CompletionRecord>>of()
-                : completions.findAllByAssignmentIdInAndUserIdIn(
-                        assigned.stream().map(Assignment::getId).toList(), List.of(student.getUserId())).stream()
+        var assignmentIds = assigned.stream().map(Assignment::getId).toList();
+        var records = assignmentIds.isEmpty() ? Map.<String, List<CompletionRecord>>of()
+                : completions.findAllByAssignmentIdInAndUserIdIn(assignmentIds, List.of(student.getUserId())).stream()
                         .collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));
+        var practiceScores = bestPracticeScores(student.getUserId(), assignmentIds);
         var practice = new ArrayList<AssignmentProgress>();
         var assignmentItems = new LinkedHashMap<String, List<PracticeCompletion>>();
         for (var assignment : assigned) {
             var lessons = lessonIds(portal, assignment);
             var completed = completionTimes(records.getOrDefault(assignment.getId(), List.of()));
+            var scoresByLesson = practiceScores.getOrDefault(assignment.getId(), Map.of());
             practice.add(assignmentProgress(assignment, lessons, completed, archived, now));
-            assignmentItems.put(assignment.getId(), lessons.stream()
-                    .map(lessonId -> new PracticeCompletion(lessonId, completed.get(lessonId))).toList());
+            assignmentItems.put(assignment.getId(), lessons.stream().map(lessonId -> {
+                var completedAt = completed.get(lessonId);
+                return new PracticeCompletion(lessonId, completedAt, practiceScore(lessonId, completedAt, scoresByLesson));
+            }).toList());
         }
         var classQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream()
                 .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT).toList();
@@ -115,8 +122,13 @@ public class InstructorProgressService {
         var lessonIds = lessonIds(portal, assignment);
         var configurations = portal.decode(assignment.getLessonConfigs(),
                 new TypeReference<Map<String, Map<String, Object>>>() {});
-        var items = lessonIds.stream().map(id -> new PracticeItem(id, completed.get(id),
-                configurations.getOrDefault(id, Map.of()))).toList();
+        var scoresByLesson = bestPracticeScores(student.getUserId(), List.of(assignmentId))
+                .getOrDefault(assignmentId, Map.of());
+        var items = lessonIds.stream().map(id -> {
+            var completedAt = completed.get(id);
+            return new PracticeItem(id, completedAt, configurations.getOrDefault(id, Map.of()),
+                    practiceScore(id, completedAt, scoresByLesson));
+        }).toList();
         var practice = learningAttempts.findClassroomPractice(classId, assignmentId, student.getUserId());
         var evidence = lessonIds.stream().map(id -> practiceEvidence(id, practice))
                 .filter(row -> row.minigameAttempts() > 0 || row.supplementaryAttempts() > 0).toList();
@@ -186,6 +198,19 @@ public class InstructorProgressService {
         private PracticeContext practiceContext(String lessonId) {
             return new PracticeContext(classroom.getName(), studentIdentity(student), assignment.getTitle(), lessonId);
         }
+    }
+
+    private Map<String, Map<String, Integer>> bestPracticeScores(String userId, List<String> assignmentIds) {
+        if (assignmentIds.isEmpty()) return Map.of();
+        return acceptedAttempts.findBestAssignmentScores(userId, assignmentIds).stream()
+                .collect(Collectors.groupingBy(AssignmentLessonScore::getAssignmentId,
+                        Collectors.toMap(AssignmentLessonScore::getLessonId, AssignmentLessonScore::getScore)));
+    }
+
+    private static Integer practiceScore(String lessonId, Instant completedAt, Map<String, Integer> scoresByLesson) {
+        if (completedAt == null) return null;
+        return practiceLessonIds(lessonId).stream().map(scoresByLesson::get).filter(Objects::nonNull)
+                .max(Integer::compareTo).orElse(null);
     }
 
     private static List<String> practiceLessonIds(String lessonId) {

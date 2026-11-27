@@ -1,11 +1,13 @@
 package edu.algoventure;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.algoventure.dto.response.LessonAttemptScore;
 import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.enums.ClassroomLevel;
 import edu.algoventure.enums.QuizStatus;
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.enums.UserStatus;
+import edu.algoventure.model.AcceptedAttempt;
 import edu.algoventure.model.Assignment;
 import edu.algoventure.model.AssignmentTemplate;
 import edu.algoventure.model.Classroom;
@@ -75,6 +77,14 @@ class InstructorProgressIntegrationTest {
     @Autowired ObjectMapper json;
     private MockHttpSession session;
 
+    private void practiceScore(String userId, String assignmentId, String lessonId, Instant completedAt,
+            int score, Integer timeScore) {
+        String attemptId = id();
+        String practiceEventId = assignmentId == null ? id() : null;
+        em.persist(AcceptedAttempt.accepted(userId, attemptId, lessonId, 1, assignmentId, practiceEventId,
+                completedAt, new LessonAttemptScore(attemptId, null, 1, 0, score, 3, timeScore)));
+    }
+
     @Test
     void reportsUseRecipientsEnrollmentScopeAndSavedQuizEvidence() throws Exception {
         session = login(INSTRUCTOR, "Instructor@Test123");
@@ -100,6 +110,12 @@ class InstructorProgressIntegrationTest {
         var outsideAssignment = assignment(second, owner, "Other practice", AssignmentStatus.ACTIVE, userId);
         em.persist(CompletionRecord.assignment(id(), closed.getId(), userId, "bubble", FIRST.toInstant()));
         em.persist(CompletionRecord.assignment(id(), archived.getId(), userId, "bubble", LATEST.toInstant()));
+        practiceScore(userId, closed.getId(), "bubble", FIRST.toInstant(), 450, 906);
+        practiceScore(userId, closed.getId(), "bubble", LATEST.toInstant(), 950, 800);
+        practiceScore(namesake, closed.getId(), "bubble", LATEST.toInstant(), 999, 999);
+        practiceScore(userId, null, "bubble", LATEST.toInstant(), 1000, 1000);
+        practiceScore(userId, selective.getId(), "bubble", FIRST.toInstant(), 0, null);
+        practiceScore(userId, selective.getId(), "selection", FIRST.toInstant(), 720, 720);
 
         String gradedQuiz = quiz(first, "A quiz", QuizStatus.PUBLISHED, PAST_DUE);
         // IDs enforce deterministic ordering when two attempts have the same timestamp.
@@ -156,6 +172,10 @@ class InstructorProgressIntegrationTest {
                 .andExpect(jsonPath("$.assignments.length()").value(3))
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].lessonId", closed.getId()).value("bubble"))
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].completedAt", closed.getId()).value(FIRST.toInstant().toString()))
+                .andExpect(jsonPath("$.assignmentItems['%s'][0].score", closed.getId()).value(906))
+                .andExpect(jsonPath("$.assignmentItems['%s'][0].score", archived.getId()).isEmpty())
+                .andExpect(jsonPath("$.assignmentItems['%s'][0].score", selective.getId()).value(0))
+                .andExpect(jsonPath("$.assignmentItems['%s'][1].score", selective.getId()).isEmpty())
                 .andExpect(jsonPath("$.assignmentItems['%s'][1].lessonId", closed.getId()).value("selection"))
                 .andExpect(jsonPath("$.assignmentItems['%s'][1].completedAt", closed.getId()).isEmpty());
         report(other + "/progress").andExpect(status().isOk())
@@ -202,6 +222,7 @@ class InstructorProgressIntegrationTest {
                 .andExpect(jsonPath("$.students[?(@.userId == '%s')].minigameAttempts", userId).value(contains(1)))
                 .andExpect(jsonPath("$.students[?(@.userId == '%s')].minigameAttempts", namesake).value(contains(0)));
         report(student + "/assignments/" + closed.getId()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].score").value(906))
                 .andExpect(jsonPath("$.assignment.reception").value("CLOSED"))
                 .andExpect(jsonPath("$.assignment.timing").value("NONE"));
         report(student + "/assignments/" + archived.getId()).andExpect(status().isOk())
