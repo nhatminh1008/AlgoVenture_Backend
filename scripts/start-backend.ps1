@@ -177,9 +177,9 @@ try {
     if (-not (Test-Path -LiteralPath $runtime.ConfigFile)) {
         $configuration = @(
             '# Generated for this portable development instance. Keep this file out of Git.'
-            "spring.datasource.url=jdbc:postgresql://127.0.0.1:$DatabasePort/algoventure"
-            'spring.datasource.username=algoventure'
-            ('spring.datasource.password=' + (ConvertTo-DevProperty $secrets.databasePassword))
+            "DB_URL=jdbc:postgresql://127.0.0.1:$DatabasePort/algoventure"
+            'DB_USER=algoventure'
+            ('DB_PASSWORD=' + (ConvertTo-DevProperty $secrets.databasePassword))
             'spring.datasource.hikari.maximum-pool-size=${DB_POOL_MAX_SIZE:5}'
             'spring.datasource.hikari.minimum-idle=${DB_POOL_MIN_IDLE:0}'
             'app.local-postgres.enabled=${LOCAL_POSTGRES_ENABLED:true}'

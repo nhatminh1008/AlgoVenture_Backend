@@ -58,12 +58,43 @@ class LocalDevelopmentBootstrapTest {
   void sharedDotEnvOverridesTheGeneratedDatabaseForNonTestProfiles(String profile) throws Exception {
     writeGeneratedConfig();
     Files.writeString(project.resolve(".env"), """
-        spring.datasource.url=jdbc:postgresql://127.0.0.1:55999/shared
-        spring.datasource.password=shared-database-password
+        DB_URL=jdbc:postgresql://example.neon.tech/shared?sslmode=require
+        DB_USER=shared-role
+        DB_PASSWORD=shared-database-password
+        LOCAL_POSTGRES_ENABLED=false
+        SEED_ENABLED=false
         """);
     var environment = loadConfigData(profile);
-    assertEquals("jdbc:postgresql://127.0.0.1:55999/shared", environment.getProperty("spring.datasource.url"));
+    assertEquals("jdbc:postgresql://example.neon.tech/shared?sslmode=require", environment.getProperty("spring.datasource.url"));
+    assertEquals("shared-role", environment.getProperty("spring.datasource.username"));
     assertEquals("shared-database-password", environment.getProperty("spring.datasource.password"));
+    assertEquals("false", environment.getProperty("app.local-postgres.enabled"));
+    assertEquals("false", environment.getProperty("app.seed.enabled"));
+  }
+
+  @Test
+  void sharedDotEnvSelectsNeonWithAnOlderLiteralPortableConfig() throws Exception {
+    Files.createDirectories(project.resolve(".runtime"));
+    Files.writeString(project.resolve(".runtime/application-local.properties"), """
+        spring.datasource.url=jdbc:postgresql://127.0.0.1:55433/algoventure
+        spring.datasource.username=portable-role
+        spring.datasource.password=portable-password
+        app.local-postgres.enabled=true
+        """);
+    Files.writeString(project.resolve(".env"), """
+        DB_URL=jdbc:postgresql://example.neon.tech/shared?sslmode=require
+        DB_USER=shared-role
+        DB_PASSWORD=shared-database-password
+        spring.datasource.url=${DB_URL}
+        spring.datasource.username=${DB_USER}
+        spring.datasource.password=${DB_PASSWORD}
+        app.local-postgres.enabled=${LOCAL_POSTGRES_ENABLED:false}
+        """);
+    var environment = loadConfigData("default");
+    assertEquals(environment.getProperty("DB_URL"), environment.getProperty("spring.datasource.url"));
+    assertEquals("shared-role", environment.getProperty("spring.datasource.username"));
+    assertEquals("shared-database-password", environment.getProperty("spring.datasource.password"));
+    assertEquals("false", environment.getProperty("app.local-postgres.enabled"));
   }
 
   @Test
@@ -211,8 +242,10 @@ class LocalDevelopmentBootstrapTest {
   private void writeGeneratedConfig() throws Exception {
     Files.createDirectories(project.resolve(".runtime"));
     Files.writeString(project.resolve(".runtime/application-local.properties"), """
-        spring.datasource.url=jdbc:postgresql://127.0.0.1:55434/algoventure
-        spring.datasource.password=generated-database-password
+        DB_URL=jdbc:postgresql://127.0.0.1:55434/algoventure
+        DB_USER=algoventure
+        DB_PASSWORD=generated-database-password
+        app.local-postgres.enabled=${LOCAL_POSTGRES_ENABLED:true}
         app.seed.enabled=${SEED_ENABLED:true}
         app.seed.admin-password=generated-admin-password
         app.seed.instructor-password=generated-instructor-password

@@ -12,6 +12,25 @@ Backend Spring Boot độc lập cho Admin, Instructor, Learner và Game. Java 2
 
 Khởi động lại ứng dụng liên quan sau khi sửa cấu hình. Với database đã có, chuyển giá trị từ cấu hình local cũ sang các biến tương ứng và bỏ các khai báo trùng trong file cũ. Có thể giữ đường dẫn PostgreSQL của máy trong `.runtime/application-local.properties` để Backend tự bật PostgreSQL local. Khi chuyển sang PostgreSQL do bạn quản lý, đặt `LOCAL_POSTGRES_ENABLED=false`.
 
+## Chạy API local với database Neon hiện có
+
+Từ thư mục `AlgoVenture_Backend`, dùng file `.env` hiện có. Trên máy mới, sao chép `.env.example` thành `.env`, điền `DB_URL` dạng JDBC của đúng database/nhánh Neon với `sslmode=require`, cùng `DB_USER` và `DB_PASSWORD`. Đặt `LOCAL_POSTGRES_ENABLED=false`, `SEED_ENABLED=false` và `COOKIE_SECURE=false`. Backend kết nối trực tiếp tới Neon qua TLS.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -Background
+```
+
+Để dùng Neon, chạy lệnh trên với các giá trị mặc định. Các tùy chọn `-PrepareOnly`, `-DatabasePort` và `-DatabaseRuntimeDirectory` dành cho PostgreSQL portable. Nếu chuyển từ phiên bản cũ đã ghi cứng thông tin PostgreSQL trong `.runtime/application-local.properties`, thêm các dòng dưới vào `.env` để cấu hình Neon được ưu tiên trong cả IDE và terminal.
+
+```properties
+spring.datasource.url=${DB_URL}
+spring.datasource.username=${DB_USER}
+spring.datasource.password=${DB_PASSWORD}
+app.local-postgres.enabled=${LOCAL_POSTGRES_ENABLED:false}
+```
+
+API health ở `http://127.0.0.1:8081/api/health`. Portal ở `http://127.0.0.1:5174` và Unity WebGL ở `http://localhost:5175` chuyển tiếp `/api` đến cùng backend. Backend áp dụng các migration Flyway còn thiếu khi khởi động.
+
 ## Máy mới: mở project và bấm Run
 
 Trên Windows, **clone repo, mở project bằng JDK 21 rồi Run `AlgoVentureApplication`**. Lần chạy đầu tự tạo cấu hình local, database và mật khẩu riêng của máy, sau đó khởi động API trong cùng lần Run. Repo chứa mã nguồn và migration; dữ liệu, mật khẩu và `.runtime` được tạo tại máy đang chạy. Không cần sao chép cấu hình từ máy người khác hoặc clone AdminUI để chạy API.
@@ -233,26 +252,6 @@ Seed tài khoản mặc định tắt. Khi bootstrap database mới, đặt `SEE
 
 Bootstrap tự động và các script PowerShell là tiện ích phát triển Windows. Database local mặc định bắt đầu tìm cổng ở **55433** khi bootstrap tự động; PostgreSQL có sẵn thường dùng **5432**. URL trong cấu hình local xác định database thực tế. Production cần HTTPS, `COOKIE_SECURE=true`, seed tắt sau bootstrap và reverse proxy `/api` cùng origin với frontend.
 
-### Chạy backend trên Vercel với Neon
-
-Project Vercel dùng thư mục gốc của repo này. `vercel.json` chọn preset Container và `Dockerfile` đóng gói Spring Boot bằng Java 21. Container phục vụ trực tiếp các đường dẫn `/api`. [Vercel Container Runtime](https://vercel.com/docs/functions/runtimes/container)
-
-Backend chạy ở Singapore (`sin1`), cùng vùng với database Neon (`ap-southeast-1`). Trong profile `vercel`, Tomcat mở cổng TCP khi khởi tạo để Vercel kết nối được trong lúc Spring chờ database. Các yêu cầu HTTP chờ Flyway và Hibernate khởi tạo xong mới được xử lý.
-
-1. Kết nối **database Neon hiện có** với project `algoventure` và chọn môi trường **Production**. Profile `vercel` dùng các biến mặc định `PGHOST`, `PGUSER`, `PGDATABASE` và `PGPASSWORD`. Flyway dùng `PGHOST_UNPOOLED` khi có. Nếu nhóm cấu hình kết nối thủ công, dùng `DB_URL` dạng JDBC có TLS, `DB_USER` và `DB_PASSWORD`. [Biến môi trường Neon trên Vercel](https://neon.com/docs/guides/vercel-managed-integration)
-2. Trong **Settings → Environment Variables**, thêm biến Sensitive `GAME_JWT_SIGNING_KEY_BASE64` vào Production. Giá trị là khóa riêng RSA PKCS#8 dạng DER mã hóa Base64 một dòng. Dùng cùng khóa cho các lần deploy để giữ phiên Unity. Các lệnh PowerShell 7 dưới đây tạo khóa mới và sao chép thẳng vào clipboard.
-
-   ```powershell
-   $signingKey = [System.Security.Cryptography.RSA]::Create()
-   try {
-       $signingKey.KeySize = 2048
-       Set-Clipboard -Value ([Convert]::ToBase64String($signingKey.ExportPkcs8PrivateKey()))
-   } finally {
-       $signingKey.Dispose()
-   }
-   ```
-
-3. Kiểm tra database/nhánh Neon đã chọn trước khi deploy. Spring Boot áp dụng các migration Flyway còn thiếu khi khởi động. Sau khi deploy, kiểm tra `/api/health` và `/api/game/settings` trên tên miền Production. Cả hai phải trả HTTP 200 và JSON. Unity dùng URL gốc `https://algoventure.vercel.app`.
 
 ## Đổi mật khẩu khi đã đăng nhập
 
@@ -264,7 +263,7 @@ Tạo OAuth clients trong [Google Cloud](https://console.cloud.google.com/auth/c
 
 - **Portal** dùng client **Web application**. Điền `GOOGLE_PORTAL_CLIENT_ID` và `GOOGLE_PORTAL_CLIENT_SECRET` trong `.env`. Đăng ký Authorized redirect URI theo `PORTAL_URL` cộng với `/api/auth/google/callback`, hoặc giá trị `GOOGLE_PORTAL_REDIRECT_URI` nếu có ghi đè. Khi triển khai, dùng cùng origin HTTPS với Portal và chuyển tiếp `/api` tới Backend.
 - **Unity desktop** dùng client **Desktop app** với loopback trên cổng do Unity chọn. Đặt `GOOGLE_DESKTOP_CLIENT_ID` và `GOOGLE_DESKTOP_CLIENT_SECRET` ở backend. Unity mở trình duyệt mặc định và nhận callback qua `127.0.0.1`.
-- **Unity WebGL và Android** dùng client **Web application**. Đặt `GOOGLE_GAME_WEB_CLIENT_ID`, `GOOGLE_GAME_WEB_CLIENT_SECRET` và `GOOGLE_GAME_WEB_REDIRECT_URI` ở backend. Thêm đúng URI `https://algoventure-game.vercel.app/google-callback.html` vào **Authorized redirect URIs** và dùng URI đó cho Production. Sau khi đăng nhập trên Android, bấm **Quay lại ứng dụng AlgoVenture** để mở lại game.
+- **Unity WebGL và Android** dùng OAuth client loại **Web application**. Đặt `GOOGLE_GAME_WEB_CLIENT_ID`, `GOOGLE_GAME_WEB_CLIENT_SECRET` và `GOOGLE_GAME_WEB_REDIRECT_URI=http://localhost:5175/google-callback.html` trong `.env`. Đăng ký chính xác URI này trong **Authorized redirect URIs** của client tương ứng. Có thể dùng chung client Web với Portal nếu đã đăng ký cả hai callback. Khi chạy game trên Android qua USB, chuyển tiếp cổng 5175 của máy bằng `adb reverse tcp:5175 tcp:5175` để trình duyệt trên điện thoại mở được callback.
 
 Tên hiển thị trên màn hình Google lấy từ **Google Auth Platform → Branding → App name** của project sở hữu OAuth clients. Đặt tên là `AlgoVenture` cho project dành riêng cho ứng dụng. Nếu project cũ đang phục vụ ứng dụng khác, dùng project AlgoVenture và cấu hình lại cả client Web và Desktop. Giữ nguyên redirect URI của Portal và kiểm tra lại màn hình đăng nhập của cả hai nền tảng sau khi đổi.
 
