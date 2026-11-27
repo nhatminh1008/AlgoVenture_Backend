@@ -874,6 +874,105 @@ class LearnerIntegrationTest {
     assertEquals(legacyId, rejoined.get(0).path("id").asText());
   }
 
+  @Test
+  void supplementalQuizDeliveryAddsOnlySelectedStudentsAndKeepsTheOriginalResult() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var room = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Quiz additional recipients", "description", "", "level", "basic"));
+    String classId = room.path("id").asText();
+    var join = Map.of("code", room.path("inviteCode").asText());
+    String first = learner("quiz-first-recipient@example.test");
+    String excluded = learner("quiz-excluded-recipient@example.test");
+    String newcomer = learner("quiz-new-recipient@example.test");
+    postJson("/api/learner/classes/join", first, join);
+    postJson("/api/learner/classes/join", excluded, join);
+    String firstId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-first-recipient@example.test'", String.class);
+    String excludedId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-excluded-recipient@example.test'", String.class);
+    String newcomerId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-new-recipient@example.test'", String.class);
+    var question = Map.of("id", "q", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "", "points", 1);
+    var publication = new HashMap<String, Object>(Map.of("classId", classId, "title", "Array assessment",
+        "description", "", "status", "Published", "questions", List.of(question), "due", "2099-12-01",
+        "dueTime", "21:30", "recipientUserIds", List.of(firstId), "publishRequestId", UUID.randomUUID()));
+    var original = postJson("/api/instructor/quizzes", teacher, publication);
+    String quizId = original.path("id").asText();
+    String attemptPath = "/api/learner/assignments/" + quizId + "/attempts";
+    var firstClaim = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 0)));
+    var firstScore = postJson(attemptPath, first, firstClaim);
+    assertEquals(100, firstScore.path("scorePercent").asInt());
+
+    postJson("/api/learner/classes/join", newcomer, join);
+    String rosterPath = "/api/learner/classes/" + classId + "/assignments";
+    assertTrue(getJson(rosterPath, newcomer).isEmpty());
+    String classPath = "/api/instructor/classes/" + classId;
+    String recipients = classPath + "/quizzes/" + quizId + "/recipients";
+    var options = new HashMap<String, Boolean>();
+    getJson(recipients, teacher).forEach(row -> options.put(row.path("userId").asText(), row.path("alreadyReceived").asBoolean()));
+    assertEquals(Map.of(firstId, true, excludedId, false, newcomerId, false), options);
+    var admin = login("admin@algoventure.edu", "Admin@Test123");
+    postJson("/api/admin/users", admin, Map.of("email", "quiz-other-teacher@example.test", "name", "Another teacher",
+        "password", "Instructor@Test123", "role", "instructor"));
+    var otherTeacher = login("quiz-other-teacher@example.test", "Instructor@Test123");
+    mvc.perform(get(recipients).session(otherTeacher)).andExpect(status().isNotFound());
+    mvc.perform(post(recipients).session(otherTeacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("recipientUserIds", List.of(newcomerId)))))
+        .andExpect(status().isNotFound());
+    mvc.perform(get(recipients).header("Authorization", first)).andExpect(status().isUnauthorized());
+    mvc.perform(post(recipients).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("recipientUserIds", List.of())))).andExpect(status().isBadRequest());
+    mvc.perform(delete("/api/learner/classes/" + classId).header("Authorization", excluded).with(csrf()))
+        .andExpect(status().isNoContent());
+    mvc.perform(post(recipients).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("recipientUserIds", List.of(newcomerId, excludedId)))))
+        .andExpect(status().isConflict());
+    assertTrue(getJson(rosterPath, newcomer).isEmpty());
+    postJson("/api/learner/classes/join", excluded, join);
+
+    var request = Map.of("recipientUserIds", List.of(newcomerId));
+    var added = postJson(recipients, teacher, request);
+    assertEquals(quizId, added.path("id").asText());
+    assertEquals(2, added.path("recipientCount").asInt());
+    assertEquals(original.path("due"), added.path("due"));
+    assertEquals(original.path("dueTime"), added.path("dueTime"));
+    assertEquals(added, postJson(recipients, teacher, request));
+    assertEquals(added, postJson("/api/instructor/quizzes", teacher, publication));
+    publication.put("recipientUserIds", List.of(firstId, newcomerId));
+    mvc.perform(post("/api/instructor/quizzes").session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(publication))).andExpect(status().isConflict());
+
+    assertEquals("2099-12-01T14:30:00Z", getJson(rosterPath, newcomer).get(0).path("dueAt").asText());
+    assertTrue(getJson(rosterPath, excluded).isEmpty());
+    mvc.perform(post(attemptPath).header("Authorization", excluded).contentType("application/json")
+        .content(json.writeValueAsString(firstClaim))).andExpect(status().isNotFound());
+    assertEquals(firstScore, getJson(attemptPath, first).get(0));
+
+    String reports = classPath + "/quizzes/" + quizId + "/results";
+    assertEquals(2, getJson(reports, teacher).path("total").asInt());
+    assertEquals(1, getJson(reports + "/questions", teacher).path("latestSubmissions").asInt());
+    var newClaim = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 1)));
+    assertEquals(0, postJson(attemptPath, newcomer, newClaim).path("scorePercent").asInt());
+    assertEquals(2, getJson(reports + "/questions", teacher).path("latestSubmissions").asInt());
+    mvc.perform(post(attemptPath).header("Authorization", newcomer).contentType("application/json")
+        .content(json.writeValueAsString(firstClaim))).andExpect(status().isConflict());
+
+    fixtures.update("UPDATE quizzes SET due = DATE '2000-01-01', due_time = NULL WHERE id=?", quizId);
+    mvc.perform(get(recipients).session(teacher)).andExpect(status().isConflict());
+    mvc.perform(post(recipients).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("recipientUserIds", List.of(excludedId)))))
+        .andExpect(status().isConflict());
+    assertEquals(2, getJson(reports, teacher).path("total").asInt());
+    String legacyId = store.id();
+    fixtures.update("INSERT INTO quizzes(id,class_id,title,description,status,questions) VALUES (?,?,?,?,?,?)",
+        legacyId, classId, "Legacy room quiz", "", "Published", original.path("questions").toString());
+    String legacyRecipients = classPath + "/quizzes/" + legacyId + "/recipients";
+    mvc.perform(get(legacyRecipients).session(teacher)).andExpect(status().isConflict());
+    mvc.perform(post(legacyRecipients).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(request))).andExpect(status().isConflict());
+    assertTrue(StreamSupport.stream(getJson(rosterPath, excluded).spliterator(), false)
+        .anyMatch(item -> legacyId.equals(item.path("id").asText())));
+  }
+
   private void assertNoGameProfiles(String studentEmail, String outsiderEmail) {
     assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM app_users WHERE email IN (?, ?) AND game_id IS NOT NULL",
         Integer.class, studentEmail, outsiderEmail));

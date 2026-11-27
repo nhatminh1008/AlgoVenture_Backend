@@ -1,9 +1,11 @@
 package edu.algoventure.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.dto.request.QuizOptionRequest;
 import edu.algoventure.dto.request.QuizQuestionRequest;
 import edu.algoventure.dto.request.SaveQuizRequest;
+import edu.algoventure.dto.response.QuizRecipientOption;
 import edu.algoventure.dto.response.QuizResponse;
 import edu.algoventure.enums.QuizStatus;
 import edu.algoventure.exception.ApplicationException;
@@ -72,7 +74,7 @@ public class QuizServiceImpl implements QuizService {
         }
         String questions = portal.encode(request.getQuestions());
         var requestId = request.getPublishRequestId();
-        Set<String> recipients = publishing ? publicationRecipients(request) : Set.of();
+        Set<String> recipients = publishing ? checkedRecipients(request.getRecipientUserIds()) : Set.of();
         if (publishing && requestId != null) {
             var replay = quizzes.findByPublishRequestId(requestId);
             if (replay.isPresent()) {
@@ -82,15 +84,14 @@ public class QuizServiceImpl implements QuizService {
                         || !request.getDescription().equals(quiz.getDescription())
                         || !Objects.equals(request.getDue(), quiz.getDue())
                         || !Objects.equals(request.getDueTime(), quiz.getDueTime())
-                        || !questions.equals(quiz.getQuestions()) || !recipients.equals(quiz.getRecipientUserIds()))
+                        || !questions.equals(quiz.getQuestions())
+                        || !recipients.equals(portal.decode(quiz.getPublicationRecipients(), new TypeReference<Set<String>>() {})))
                     throw ApplicationException.resourceConflict("Mã giao bài đã được dùng với thông tin khác.");
                 return portal.quiz(quiz);
             }
         }
         validate(request);
-        if (publishing && !enrollments.findLearnerEnrollmentsByClassIdIn(List.of(request.getClassId())).stream()
-                .map(Enrollment::getUserId).collect(Collectors.toSet()).containsAll(recipients))
-            throw ApplicationException.resourceConflict("Some selected students are no longer in this class. Review the recipient list.");
+        if (publishing) requireCurrentLearners(request.getClassId(), recipients);
         Quiz quiz;
         if (quizId != null) {
             quiz = quizzes.findByIdAndClassId(quizId, request.getClassId()).orElseThrow(ResourceNotFoundException::new);
@@ -103,14 +104,57 @@ public class QuizServiceImpl implements QuizService {
                     request.getStatus(), request.getDue(), questions);
         }
         quiz.configureDeadline(request.getDueTime());
-        if (publishing) quiz.setPublicationRecipients(recipients, requestId);
+        if (publishing) {
+            String originalRecipients = requestId == null ? null : portal.encode(recipients.stream().sorted().toList());
+            quiz.setPublicationRecipients(recipients, requestId, originalRecipients);
+        }
         var saved = quizzes.saveAndFlush(quiz);
         auditService.log(owner, "quiz.save");
         return portal.quiz(saved);
     }
 
-    private Set<String> publicationRecipients(SaveQuizRequest request) {
-        var selected = request.getRecipientUserIds();
+    @Override
+    @Transactional(readOnly = true)
+    public List<QuizRecipientOption> recipientOptions(String owner, String classId, String quizId) {
+        var classroom = portal.ownedClass(classId, owner);
+        var quiz = quizzes.findById(quizId).filter(row -> row.getClassId().equals(classId))
+                .orElseThrow(ResourceNotFoundException::new);
+        requireSupplementalDeliveryOpen(quiz, classroom.getArchivedAt() != null);
+        return enrollments.findClassRoster(classId).stream()
+                .map(student -> new QuizRecipientOption(student.getEnrollmentId(), student.getUserId(),
+                        student.getName(), student.getEmail(), quiz.includesRecipient(student.getUserId())))
+                .toList();
+    }
+
+    @Override
+    public QuizResponse addRecipients(String owner, String classId, String quizId, List<String> recipientUserIds) {
+        var classroom = portal.lockOwnedClassForDelivery(classId, owner);
+        var quiz = quizzes.findByIdAndClassId(quizId, classId).orElseThrow(ResourceNotFoundException::new);
+        requireSupplementalDeliveryOpen(quiz, classroom.getArchivedAt() != null);
+        Set<String> recipients = checkedRecipients(recipientUserIds);
+        requireCurrentLearners(classId, recipients);
+        if (quiz.addRecipients(recipients)) {
+            quizzes.flush();
+            auditService.log(owner, "quiz.add_recipients");
+        }
+        return portal.quiz(quiz);
+    }
+
+    private void requireSupplementalDeliveryOpen(Quiz quiz, boolean archivedClass) {
+        if (archivedClass || quiz.getArchivedAt() != null || quiz.getStatus() != QuizStatus.PUBLISHED
+                || ClassroomDeadline.expired(quiz.getDue(), quiz.getDueTime(), Instant.now()))
+            throw ApplicationException.resourceConflict("The quiz or classroom is no longer open for delivery.");
+        if (!quiz.isRecipientScoped())
+            throw ApplicationException.resourceConflict("This quiz is already available to the whole class.");
+    }
+
+    private void requireCurrentLearners(String classId, Set<String> recipients) {
+        if (!enrollments.findLearnerEnrollmentsByClassIdIn(List.of(classId)).stream()
+                .map(Enrollment::getUserId).collect(Collectors.toSet()).containsAll(recipients))
+            throw ApplicationException.resourceConflict("Some selected students are no longer in this class. Review the recipient list.");
+    }
+
+    private Set<String> checkedRecipients(List<String> selected) {
         if (selected == null || selected.isEmpty()) throw ApplicationException.validationFailed("Select at least one student.");
         var recipients = new HashSet<>(selected);
         if (recipients.size() != selected.size()) throw ApplicationException.validationFailed("The recipient list contains duplicates.");

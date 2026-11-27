@@ -27,6 +27,14 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, String> 
             """)
     Optional<ReportStudent> findReportStudent(String classId, String enrollmentId);
 
+    @Query("""
+            select e.id as enrollmentId, e.userId as userId, a.name as name, a.email as email
+            from Enrollment e join Account a on a.id = e.userId
+            where e.classId = :classId and a.role = edu.algoventure.enums.UserRole.LEARNER
+            order by a.name, e.id
+            """)
+    List<ReportStudent> findClassRoster(String classId);
+
     @Query(value = """
             select e.id as enrollmentId, e.userId as userId, a.name as name, a.email as email
             from Enrollment e join Account a on a.id = e.userId

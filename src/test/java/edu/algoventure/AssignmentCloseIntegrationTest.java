@@ -289,6 +289,29 @@ class AssignmentCloseIntegrationTest {
     }
   }
 
+  @Test void simultaneousSupplementalDeliveriesAddExactlyOneRecipient() throws Exception {
+    try (var extra = scenario(); var data = scenario(); var handles = Executors.newVirtualThreadPerTaskExecutor()) {
+      jdbc.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", UUID.randomUUID().toString(), data.cid, extra.uid);
+      String quiz = data.quiz("Published");
+      String path = "/api/instructor/classes/" + data.cid + "/quizzes/" + quiz + "/recipients";
+      var body = Map.of("recipientUserIds", List.of(extra.uid));
+      var ready = new CountDownLatch(2);
+      Callable<JsonNode> deliver = () -> {
+        ready.countDown();
+        if (!ready.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Delivery start gate timed out");
+        return read(jsonPost(path, body).session(data.teacher).with(csrf()), 200);
+      };
+      var first = handles.submit(deliver);
+      var second = handles.submit(deliver);
+      assertEquals(2, first.get(15, TimeUnit.SECONDS).path("recipientCount").asInt());
+      assertEquals(2, second.get(15, TimeUnit.SECONDS).path("recipientCount").asInt());
+      assertEquals(2, count("quiz_recipients", "quiz_id", quiz));
+      close(data, quiz).andExpect(status().isNoContent());
+      mvc.perform(get(path).session(data.teacher)).andExpect(status().isConflict());
+      mvc.perform(jsonPost(path, body).session(data.teacher).with(csrf())).andExpect(status().isConflict());
+    }
+  }
+
   @Test void mapPlayCannotCreateAssignmentCreditWhileAssignmentIsOpen() throws Exception {
     try (var data = scenario()) {
       String id = data.challenge("Active");

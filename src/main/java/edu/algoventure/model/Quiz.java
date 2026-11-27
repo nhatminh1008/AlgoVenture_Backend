@@ -50,6 +50,8 @@ public class Quiz {
     private boolean recipientScoped;
     @Column(name = "publish_request_id")
     private UUID publishRequestId;
+    @Column(name = "publication_recipients", columnDefinition = "TEXT")
+    private String publicationRecipients;
     @ElementCollection
     @CollectionTable(name = "quiz_recipients", joinColumns = @JoinColumn(name = "quiz_id"))
     @Column(name = "user_id", nullable = false, length = 36)
@@ -59,10 +61,15 @@ public class Quiz {
         return !recipientScoped || recipientUserIds.contains(userId);
     }
 
-    public void setPublicationRecipients(Collection<String> recipients, UUID requestId) {
+    public void setPublicationRecipients(Collection<String> recipients, UUID requestId, String originalRecipients) {
         recipientScoped = true;
         recipientUserIds.addAll(recipients);
         publishRequestId = requestId;
+        publicationRecipients = originalRecipients;
+    }
+
+    public boolean addRecipients(Collection<String> recipients) {
+        return recipientUserIds.addAll(recipients);
     }
 
     public void archive(OffsetDateTime at) {
