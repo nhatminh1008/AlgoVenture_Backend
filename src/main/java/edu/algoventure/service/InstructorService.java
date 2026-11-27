@@ -7,6 +7,9 @@ import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.QuizResponse;
+import edu.algoventure.dto.response.QuizRecipientOption;
+
+import java.util.List;
 
 import edu.algoventure.dto.request.SaveAssignmentRequest;
 import edu.algoventure.dto.request.SaveClassroomRequest;
@@ -44,5 +47,7 @@ public interface InstructorService {
 
     QuizResponse updateQuiz(Authentication authentication, String quizId, SaveQuizRequest quiz);
 
+    List<QuizRecipientOption> quizRecipientOptions(Authentication authentication, String classId, String quizId);
+    QuizResponse addQuizRecipients(Authentication authentication, String classId, String quizId, List<String> recipientUserIds);
     void deleteQuiz(Authentication authentication, String quizId);
 }

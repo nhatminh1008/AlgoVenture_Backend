@@ -30,9 +30,9 @@ public final class InstructorProgressResponse {
 
     public record AssignmentStudent(Student student, AssignmentProgress assignment) {}
 
-    public record PracticeItem(String lessonId, Instant completedAt, Map<String, Object> configuration) {}
+    public record PracticeItem(String lessonId, Instant completedAt, Map<String, Object> configuration, Integer score) {}
 
-    public record PracticeCompletion(String lessonId, Instant completedAt) {}
+    public record PracticeCompletion(String lessonId, Instant completedAt, Integer score) {}
 
     public record PracticeEvidence(String lessonId, int minigameAttempts, int supplementaryAttempts,
             Instant latestReceivedAt, int observations, int correctFirstResponses) {}

@@ -153,6 +153,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (matrix) verifyMatrixCompletion(userId, attemptId, lessonId, stage, assignmentId);
     if (score != null && score.stars() == 0)
         throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian sau khi tính lỗi.");
+    if (assignment != null) portal.requireAssignmentAttemptUncompleted(assignment, userId, lessonId, stage);
     Instant completedAt = assignment == null
         ? completeMapLesson(userId, lessonId, stage, unlocksMap)
         : completeAssignedAttempt(userId, assignment, lessonId, stage, custom);

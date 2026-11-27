@@ -7,6 +7,9 @@ import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.QuizResponse;
+import edu.algoventure.dto.response.QuizRecipientOption;
+import edu.algoventure.dto.request.AddQuizRecipientsRequest;
+import java.util.List;
 
 import edu.algoventure.dto.request.SaveAssignmentRequest;
 import edu.algoventure.dto.request.SaveClassroomRequest;
@@ -182,6 +185,18 @@ public class InstructorController {
                                                    @PathVariable String quizId,
                                                    @Valid @RequestBody SaveQuizRequest quiz) {
         return ResponseEntity.ok(instructorService.updateQuiz(authentication, quizId, quiz));
+    }
+
+    @GetMapping("/classes/{classId}/quizzes/{quizId}/recipients")
+    public List<QuizRecipientOption> quizRecipientOptions(Authentication authentication,
+            @PathVariable String classId, @PathVariable String quizId) {
+        return instructorService.quizRecipientOptions(authentication, classId, quizId);
+    }
+
+    @PostMapping("/classes/{classId}/quizzes/{quizId}/recipients")
+    public QuizResponse addQuizRecipients(Authentication authentication, @PathVariable String classId,
+            @PathVariable String quizId, @Valid @RequestBody AddQuizRecipientsRequest request) {
+        return instructorService.addQuizRecipients(authentication, classId, quizId, request.recipientUserIds());
     }
 
     // Xóa bài trắc nghiệm theo ID.

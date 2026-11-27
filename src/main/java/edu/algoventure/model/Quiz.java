@@ -5,8 +5,13 @@ import edu.algoventure.enums.QuizStatus;
 import jakarta.persistence.*;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 
 import lombok.Getter;
 
@@ -27,6 +32,12 @@ public class Quiz {
     private QuizStatus status;
     @Column
     private LocalDate due;
+    @Column(name = "due_time")
+    private LocalTime dueTime;
+    @Column(name = "max_attempts", nullable = false)
+    private int maxAttempts = 1;
+    @Column(name = "allow_retake", nullable = false)
+    private boolean allowRetake;
     @Column(nullable = false, columnDefinition = "TEXT")
     private String questions;
     @Column(name = "created_at", nullable = false)
@@ -35,6 +46,31 @@ public class Quiz {
     private OffsetDateTime updatedAt;
     @Column(name = "archived_at")
     private OffsetDateTime archivedAt;
+    @Column(name = "recipient_scoped", nullable = false)
+    private boolean recipientScoped;
+    @Column(name = "publish_request_id")
+    private UUID publishRequestId;
+    @Column(name = "publication_recipients", columnDefinition = "TEXT")
+    private String publicationRecipients;
+    @ElementCollection
+    @CollectionTable(name = "quiz_recipients", joinColumns = @JoinColumn(name = "quiz_id"))
+    @Column(name = "user_id", nullable = false, length = 36)
+    private Set<String> recipientUserIds = new HashSet<>();
+
+    public boolean includesRecipient(String userId) {
+        return !recipientScoped || recipientUserIds.contains(userId);
+    }
+
+    public void setPublicationRecipients(Collection<String> recipients, UUID requestId, String originalRecipients) {
+        recipientScoped = true;
+        recipientUserIds.addAll(recipients);
+        publishRequestId = requestId;
+        publicationRecipients = originalRecipients;
+    }
+
+    public boolean addRecipients(Collection<String> recipients) {
+        return recipientUserIds.addAll(recipients);
+    }
 
     public void archive(OffsetDateTime at) {
         archivedAt = at;
@@ -51,6 +87,10 @@ public class Quiz {
         this.status = status;
         this.due = due;
         this.questions = questions;
+    }
+
+    public void configureDeadline(LocalTime dueTime) {
+        this.dueTime = dueTime;
     }
 
     public void close() {

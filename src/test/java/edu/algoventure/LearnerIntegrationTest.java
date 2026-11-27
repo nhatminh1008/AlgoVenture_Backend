@@ -16,9 +16,12 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.*;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -262,14 +265,19 @@ class LearnerIntegrationTest {
     mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", outsider)
         .param("lessonId", "matrix").param("assignmentId", assignmentId)).andExpect(status().isNotFound());
 
+    var validationClass = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Matrix validation", "description", "", "level", "basic"));
+    postJson("/api/learner/classes/join", student, Map.of("code", validationClass.path("inviteCode").asText()));
+    String validationClassId = validationClass.path("id").asText();
+    String clockAssignment = matrixValidationAssignment(teacher, validationClassId, "Clock flags");
     fixtures.update("UPDATE algorithms SET config=? WHERE id='matrix'",
         "{\"timeLimit\":300,\"timeLimitsByDifficulty\":{\"medium\":45}}");
     mvc.perform(post("/api/game/me/matrix-challenges").header("Authorization", student)
-        .param("lessonId", "matrix").param("assignmentId", assignmentId).param("stageTimers", "true"))
+        .param("lessonId", "matrix").param("assignmentId", clockAssignment).param("stageTimers", "true"))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(300))
         .andExpect(jsonPath("$.stageTimeLimits").doesNotExist());
 
-    var invalid = issuedMatrix(student, "matrix", assignmentId);
+    var invalid = issuedMatrix(student, "matrix", matrixValidationAssignment(teacher, validationClassId, "Invalid events"));
     var invalidId = invalid.completion().getClientAttemptId();
     Collections.swap(invalid.events(), 1, 2);
     matrixUpload(student, invalidId, invalid).andExpect(status().isBadRequest());
@@ -279,7 +287,7 @@ class LearnerIntegrationTest {
     uploadMatrix(student, invalid);
     completion(student, invalid.completion()).andExpect(status().isBadRequest());
 
-    var changedBoard = issuedMatrix(student, "matrix", assignmentId);
+    var changedBoard = issuedMatrix(student, "matrix", matrixValidationAssignment(teacher, validationClassId, "Wrong board"));
     var changedStage = changedBoard.events().stream().filter(event -> "stage".equals(event.get("kind"))).findFirst().orElseThrow();
     var snapshot = ((JsonNode) changedStage.get("inputSnapshot")).deepCopy();
     ((ArrayNode) snapshot.path("values"))
@@ -288,7 +296,7 @@ class LearnerIntegrationTest {
     uploadMatrix(student, changedBoard);
     completion(student, changedBoard.completion()).andExpect(status().isBadRequest());
 
-    var skipped = issuedMatrix(student, "matrix", assignmentId);
+    var skipped = issuedMatrix(student, "matrix", matrixValidationAssignment(teacher, validationClassId, "Missing stage"));
     int stageTwo = 1;
     while (!"stage".equals(skipped.events().get(stageTwo).get("kind"))) stageTwo++;
     skipped.events().subList(1, stageTwo).clear();
@@ -334,10 +342,16 @@ class LearnerIntegrationTest {
     assertEquals(Set.copyOf(ids), completedIds);
     var instructor = getJson("/api/instructor/state", teacher);
     var row = StreamSupport.stream(instructor.path("students").spliterator(), false)
-        .filter(item -> item.path("email").asText().equals(learnerEmail)).findFirst().orElseThrow();
+        .filter(item -> item.path("email").asText().equals(learnerEmail) && item.path("classId").asText().equals(classId))
+        .findFirst().orElseThrow();
     assertEquals(5, row.path("completedLessons").asInt());
     assertEquals(5, row.path("assignedLessons").asInt());
     assertEquals(100, row.path("progressPercent").asInt());
+  }
+
+  private String matrixValidationAssignment(MockHttpSession teacher, String classId, String title) throws Exception {
+    return postJson("/api/instructor/assignments", teacher, Map.of("classId", classId, "title", title,
+        "description", "", "status", "Active", "due", "2099-12-01", "lessonIds", List.of("matrix"))).path("id").asText();
   }
 
   @Test void directAssignmentOnlyRequiresPublicationWhenTheInstructorDeliversIt() throws Exception {
@@ -396,10 +410,14 @@ class LearnerIntegrationTest {
         Map.of("classId", classroom.path("id").asText(), "title", "Two timed lessons", "description", "",
             "status", "Active", "due", "2099-12-01", "lessonIds", List.of("selection", "stack-push"),
             "lessonConfigs", Map.of("selection", sortConfig, "stack-push", config))).path("id").asText();
+    String expiredAssignment = postJson("/api/instructor/assignments", teacher,
+        Map.of("classId", classroom.path("id").asText(), "title", "Timed out lessons", "description", "",
+            "status", "Active", "due", "2099-12-01", "lessonIds", List.of("selection", "stack-push"),
+            "lessonConfigs", Map.of("selection", sortConfig, "stack-push", config))).path("id").asText();
     for (String lesson : List.of("selection", "stack-push")) {
       boolean sort = "selection".equals(lesson);
       String issuePath = "/api/game/me/" + (sort ? "sort" : "collection") + "-challenges";
-      String old = issueTimed(token, issuePath, assignment, lesson);
+      String old = issueTimed(token, issuePath, expiredAssignment, lesson);
       var row = challenges.findById(old).orElseThrow();
       Instant limit = row.getIssuedAt().plusSeconds(30);
       assertTrue(row.acceptsSubmissionAt(limit.minusNanos(1)));
@@ -408,7 +426,7 @@ class LearnerIntegrationTest {
       var actions = sort ? List.of(Map.of("action", "select", "index", 1)) :
           List.of(Map.of("action", "push", "index", 0), Map.of("action", "push", "index", 1));
       var body = new HashMap<String, Object>(Map.of("clientAttemptId", old, "lessonId", lesson,
-          "stage", 1, "assignmentId", assignment, "actions", actions));
+          "stage", 1, "assignmentId", expiredAssignment, "actions", actions));
       fixtures.update("UPDATE game_challenges SET issued_at = CURRENT_TIMESTAMP - INTERVAL '2 minutes' WHERE id=?", old);
       var late = completion(token, body).andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
       assertTrue(late.contains("hết hạn"));
@@ -417,12 +435,15 @@ class LearnerIntegrationTest {
       completion(token, body).andExpect(status().isBadRequest());
       body.remove("issuedAt");
       body.remove("timeLimitSeconds");
+      mvc.perform(post(issuePath).header("Authorization", token).param("lessonId", lesson)
+          .param("assignmentId", expiredAssignment)).andExpect(status().isConflict());
       String fresh = issueTimed(token, issuePath, assignment, lesson);
       assertNotEquals(old, fresh);
       completion(token, body).andExpect(status().isBadRequest());
       fixtures.update("UPDATE algorithms SET config = '{\"timeLimit\":3600}' WHERE id=?", lesson);
       assertEquals(30, challenges.findById(fresh).orElseThrow().getTimeLimitSeconds());
       body.put("clientAttemptId", fresh);
+      body.put("assignmentId", assignment);
       completion(token, body).andExpect(status().isOk());
       fixtures.update("UPDATE game_challenges SET issued_at = CURRENT_TIMESTAMP - INTERVAL '2 minutes' WHERE id=?", fresh);
       completion(token, body).andExpect(status().isOk());
@@ -622,7 +643,8 @@ class LearnerIntegrationTest {
     mvc.perform(get("/api/learner/classes").header("Authorization","Bearer expired")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",outsider)).andExpect(status().isNotFound());
     var q=Map.of("id","q1","prompt","Pick A","options",List.of(Map.of("id","a","text","A"),Map.of("id","b","text","B")),"correctOptionId","a","explanation","A is correct","points",3);
-    var quiz=postJson("/api/instructor/quizzes",teacher,Map.of("classId",cid,"title","Classroom Quiz","description","","status","Published","due","2099-12-01","questions",List.of(q),"materialIds",List.of()));
+    var quiz=postJson("/api/instructor/quizzes",teacher,Map.of("classId",cid,"title","Classroom Quiz","description","","status","Published", "due","2099-12-01","questions",List.of(q),"materialIds",List.of(),
+        "recipientUserIds",List.of(fixtures.scalar("SELECT id FROM app_users WHERE email = ?", String.class, studentEmail))));
     String qid=quiz.path("id").asText();
     mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",student))
         .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(qid));
@@ -653,6 +675,302 @@ class LearnerIntegrationTest {
         JOIN app_users account ON account.id = completion.user_id
         WHERE account.email IN (?, ?) AND completion.award_recorded
         """, Integer.class, studentEmail, outsiderEmail));
+  }
+
+  @Test void timedQuizLimitsNewSubmissionsAndKeepsIdempotentRetries() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Timed quiz", "description", "", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    String student = learner("timed-quiz@example.test");
+    postJson("/api/learner/classes/join", student, Map.of("code", classroom.path("inviteCode").asText()));
+    var question = Map.of("id", "q1", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "A is correct", "points", 1);
+    String studentId = fixtures.scalar("SELECT id FROM app_users WHERE email = 'timed-quiz@example.test'", String.class);
+    for (boolean allowRetake : List.of(false, true)) {
+      var quiz = postJson("/api/instructor/quizzes", teacher, Map.of(
+          "classId", classId, "title", "Timed quiz " + allowRetake, "description", "", "status", "Published",
+          "due", "2099-12-01", "dueTime", "18:30", "maxAttempts", 2, "allowRetake", allowRetake,
+          "questions", List.of(question), "recipientUserIds", List.of(studentId)));
+      assertEquals(LocalTime.of(18, 30), LocalTime.parse(quiz.path("dueTime").asText()));
+      String path = "/api/learner/assignments/" + quiz.path("id").asText();
+      mvc.perform(get(path).header("Authorization", student)).andExpect(status().isOk())
+          .andExpect(jsonPath("$.dueAt").value("2099-12-01T11:30:00Z"))
+          .andExpect(jsonPath("$.preciseDeadline").value(true))
+          .andExpect(jsonPath("$.maxAttempts").value(1))
+          .andExpect(jsonPath("$.allowRetake").value(false))
+          .andExpect(jsonPath("$.questions[0].correctIndex").doesNotExist());
+      mvc.perform(get(path).header("Authorization", student)).andExpect(status().isOk());
+      mvc.perform(post(path + "/attempts").header("Authorization", student).contentType("application/json")
+          .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "answers",
+              List.of(Map.of("questionId", "unknown", "selectedIndex", 0)))))).andExpect(status().isBadRequest());
+      var first = Map.of("clientAttemptId", UUID.randomUUID(), "answers",
+          List.of(Map.of("questionId", "q1", "selectedIndex", 0)));
+      var result = postJson(path + "/attempts", student, first);
+      assertEquals(result, postJson(path + "/attempts", student, first));
+      mvc.perform(get(path).header("Authorization", student)).andExpect(status().isConflict());
+      mvc.perform(post(path + "/attempts").header("Authorization", student).contentType("application/json")
+          .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of()))))
+          .andExpect(status().isConflict());
+      assertEquals(1, getJson(path + "/attempts", student).size());
+      fixtures.update("UPDATE quizzes SET due = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, due_time = TIME '00:00' WHERE id = ?",
+          quiz.path("id").asText());
+      assertEquals(result, postJson(path + "/attempts", student, first));
+      mvc.perform(post(path + "/attempts").header("Authorization", student).contentType("application/json")
+          .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of()))))
+          .andExpect(status().isBadRequest());
+    }
+  }
+
+  @Test void assignmentDeliveryStoresTimeAndEnforcesTheNumberOfStartsPerLesson() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Timed challenge", "description", "", "level", "basic"));
+    String classId = classroom.path("id").asText();
+    String student = learner("timed-challenge@example.test");
+    postJson("/api/learner/classes/join", student, Map.of("code", classroom.path("inviteCode").asText()));
+    String userId = fixtures.scalar("SELECT id FROM app_users WHERE email = 'timed-challenge@example.test'", String.class);
+    var template = postJson("/api/instructor/assignment-templates", teacher, Map.of(
+        "title", "Practice with one start", "description", "", "algorithmIds", List.of("linear", "binary", "linked-traversal")));
+    var delivery = postJson("/api/instructor/classes/" + classId + "/assignment-deliveries", teacher, Map.of(
+        "assignmentTemplateId", template.path("id").asText(), "recipientUserIds", List.of(userId),
+        "deliveryRequestId", UUID.randomUUID(), "due", "2099-12-01", "dueTime", "00:00",
+        "maxAttempts", 9, "allowRetake", true));
+    assertEquals(1, delivery.path("maxAttempts").asInt());
+    assertFalse(delivery.path("allowRetake").asBoolean());
+    assertEquals(LocalTime.MIDNIGHT, LocalTime.parse(delivery.path("dueTime").asText()));
+    String assignmentId = delivery.path("id").asText();
+    assertEquals("2099-11-30T17:00:00Z",
+        getJson("/api/learner/assignments/" + assignmentId, student).path("dueAt").asText());
+    for (String lesson : List.of("linear", "binary")) {
+      var preflight = "/api/game/me/assignment-lesson-access";
+      mvc.perform(get(preflight).header("Authorization", student).param("assignmentId", assignmentId)
+          .param("lessonId", lesson)).andExpect(status().isNoContent());
+      mvc.perform(post("/api/game/me/search-challenges").header("Authorization", student)
+          .param("lessonId", lesson).param("difficulty", "hard").param("assignmentId", assignmentId))
+          .andExpect(status().isCreated());
+      mvc.perform(get(preflight).header("Authorization", student).param("assignmentId", assignmentId)
+          .param("lessonId", lesson).param("starting", "true")).andExpect(status().isConflict());
+      mvc.perform(get(preflight).header("Authorization", student).param("assignmentId", assignmentId)
+          .param("lessonId", lesson)).andExpect(status().isNoContent());
+      assertEquals(1, getJson("/api/learner/assignments/" + assignmentId, student)
+          .path("startedLessonStages").path(lesson).get(0).asInt());
+      mvc.perform(post("/api/game/me/search-challenges").header("Authorization", student)
+          .param("lessonId", lesson).param("difficulty", "hard").param("assignmentId", assignmentId))
+          .andExpect(status().isConflict());
+    }
+    for (String stage : List.of("1", "2")) {
+      var route = "/api/game/me/linked-route-challenges";
+      mvc.perform(post(route).header("Authorization", student).param("lessonId", "linked-traversal")
+          .param("stage", stage).param("assignmentId", assignmentId)).andExpect(status().isCreated());
+      mvc.perform(post(route).header("Authorization", student).param("lessonId", "linked-traversal")
+          .param("stage", stage).param("assignmentId", assignmentId)).andExpect(status().isConflict());
+    }
+    var startedStages = getJson("/api/learner/assignments/" + assignmentId, student)
+        .path("startedLessonStages").path("linked-traversal");
+    assertEquals(2, startedStages.size());
+    assertEquals(3, startedStages.get(0).asInt() + startedStages.get(1).asInt());
+    fixtures.update("UPDATE assignments SET due = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date WHERE id = ?", assignmentId);
+    mvc.perform(get("/api/game/me/assignment-lesson-access").header("Authorization", student)
+        .param("assignmentId", assignmentId).param("lessonId", "linear")).andExpect(status().isBadRequest());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void quizPublicationScopesAccessReportsAndRetries(boolean useDraft) throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var room = postJson("/api/instructor/classes", teacher, Map.of(
+        "name", "Selected quiz " + useDraft, "description", "", "level", "basic"));
+    String classId = room.path("id").asText();
+    String code = room.path("inviteCode").asText();
+    String selected = learner("quiz-selected@example.test");
+    String excluded = learner("quiz-excluded@example.test");
+    String stale = learner("quiz-stale@example.test");
+    for (String token : List.of(selected, excluded, stale))
+      postJson("/api/learner/classes/join", token, Map.of("code", code));
+    String selectedId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-selected@example.test'", String.class);
+    String excludedId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-excluded@example.test'", String.class);
+    String staleId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-stale@example.test'", String.class);
+    String excludedEnrollment = fixtures.scalar("SELECT id FROM enrollments WHERE class_id=? AND user_id=?",
+        String.class, classId, excludedId);
+    mvc.perform(delete("/api/learner/classes/" + classId).header("Authorization", stale).with(csrf()))
+        .andExpect(status().isNoContent());
+
+    String quizApi = "/api/instructor/quizzes";
+    String list = "/api/learner/classes/" + classId + "/assignments";
+    var question = Map.of("id", "q", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "", "points", 1);
+    var payload = new LinkedHashMap<String, Object>(Map.of("classId", classId, "title", "Array Quiz",
+        "description", "", "status", "Draft", "questions", List.of(question), "due", "2099-12-01", "dueTime", "21:30"));
+    String draftId = null;
+    if (useDraft) {
+      var draft = postJson(quizApi, teacher, payload);
+      draftId = draft.path("id").asText();
+      assertTrue(getJson(list, selected).isEmpty());
+      assertEquals(0, fixtures.scalar("SELECT count(*) FROM quiz_recipients WHERE quiz_id=?", Integer.class, draftId));
+    }
+    String publishPath = draftId == null ? quizApi : quizApi + "/" + draftId;
+    var method = draftId == null ? org.springframework.http.HttpMethod.POST : org.springframework.http.HttpMethod.PUT;
+    payload.put("status", "Published");
+    mvc.perform(request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isBadRequest());
+    payload.put("recipientUserIds", List.of(selectedId, selectedId));
+    mvc.perform(request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isBadRequest());
+    payload.put("recipientUserIds", List.of(selectedId, staleId));
+    mvc.perform(request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isConflict());
+    assertTrue(getJson(list, selected).isEmpty());
+
+    payload.put("recipientUserIds", List.of(selectedId));
+    payload.put("publishRequestId", UUID.randomUUID());
+    int publicationStatus = draftId == null ? 201 : 200;
+    var publication = request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload));
+    var saved = json.readTree(mvc.perform(publication).andExpect(status().is(publicationStatus))
+        .andReturn().getResponse().getContentAsString());
+    assertEquals(1, saved.path("recipientCount").asInt());
+    String quizId = saved.path("id").asText();
+    if (draftId != null) assertEquals(draftId, quizId);
+    mvc.perform(publication).andExpect(status().is(publicationStatus)).andExpect(jsonPath("$.id").value(quizId));
+    payload.put("recipientUserIds", List.of(excludedId));
+    mvc.perform(request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isConflict());
+    assertEquals(quizId, getJson(list, selected).get(0).path("id").asText());
+    assertTrue(getJson(list, excluded).isEmpty());
+
+    String learnerPath = "/api/learner/assignments/" + quizId;
+    for (String path : List.of(learnerPath, learnerPath + "/attempts"))
+      mvc.perform(get(path).header("Authorization", excluded)).andExpect(status().isNotFound());
+    var submission = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 0)));
+    mvc.perform(post(learnerPath + "/attempts").header("Authorization", excluded).contentType("application/json")
+        .content(json.writeValueAsString(submission))).andExpect(status().isNotFound());
+
+    var summary = getJson("/api/instructor/state", teacher).path("students");
+    for (var student : summary) {
+      if (!classId.equals(student.path("classId").asText())) continue;
+      assertEquals(selectedId.equals(student.path("userId").asText()) ? "2099-12-01" : "",
+          student.path("nextDue").asText(""));
+    }
+    assertEquals(100, postJson(learnerPath + "/attempts", selected, submission).path("scorePercent").asInt());
+    String classPath = "/api/instructor/classes/" + classId;
+    String reports = classPath + "/quizzes/" + quizId + "/results";
+    assertEquals(1, getJson(reports, teacher).path("total").asInt());
+    assertEquals(0, getJson(reports + "?q=quiz-excluded", teacher).path("total").asInt());
+    assertEquals(1, getJson(reports + "/questions", teacher).path("latestSubmissions").asInt());
+    String excludedPath = classPath + "/students/" + excludedEnrollment;
+    assertTrue(getJson(excludedPath + "/progress", teacher).path("quizzes").isEmpty());
+    mvc.perform(get(excludedPath + "/quizzes/" + quizId).session(teacher)).andExpect(status().isNotFound());
+
+    // A quiz created before recipient scoping remains available to a learner joining later.
+    String legacyId = store.id();
+    fixtures.update("INSERT INTO quizzes(id,class_id,title,description,status,questions) VALUES (?,?,?,?,?,?)",
+        legacyId, classId, "Legacy quiz", "", "Published", saved.path("questions").toString());
+    postJson("/api/learner/classes/join", stale, Map.of("code", code));
+    var rejoined = getJson(list, stale);
+    assertEquals(1, rejoined.size());
+    assertEquals(legacyId, rejoined.get(0).path("id").asText());
+  }
+
+  @Test
+  void supplementalQuizDeliveryAddsOnlySelectedStudentsAndKeepsTheOriginalResult() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var room = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Quiz additional recipients", "description", "", "level", "basic"));
+    String classId = room.path("id").asText();
+    var join = Map.of("code", room.path("inviteCode").asText());
+    String first = learner("quiz-first-recipient@example.test");
+    String excluded = learner("quiz-excluded-recipient@example.test");
+    String newcomer = learner("quiz-new-recipient@example.test");
+    postJson("/api/learner/classes/join", first, join);
+    postJson("/api/learner/classes/join", excluded, join);
+    String firstId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-first-recipient@example.test'", String.class);
+    String excludedId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-excluded-recipient@example.test'", String.class);
+    String newcomerId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-new-recipient@example.test'", String.class);
+    var question = Map.of("id", "q", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "", "points", 1);
+    var publication = new HashMap<String, Object>(Map.of("classId", classId, "title", "Array assessment",
+        "description", "", "status", "Published", "questions", List.of(question), "due", "2099-12-01",
+        "dueTime", "21:30", "recipientUserIds", List.of(firstId), "publishRequestId", UUID.randomUUID()));
+    var original = postJson("/api/instructor/quizzes", teacher, publication);
+    String quizId = original.path("id").asText();
+    String attemptPath = "/api/learner/assignments/" + quizId + "/attempts";
+    var firstClaim = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 0)));
+    var firstScore = postJson(attemptPath, first, firstClaim);
+    assertEquals(100, firstScore.path("scorePercent").asInt());
+
+    postJson("/api/learner/classes/join", newcomer, join);
+    String rosterPath = "/api/learner/classes/" + classId + "/assignments";
+    assertTrue(getJson(rosterPath, newcomer).isEmpty());
+    String classPath = "/api/instructor/classes/" + classId;
+    String recipients = classPath + "/quizzes/" + quizId + "/recipients";
+    var options = new HashMap<String, Boolean>();
+    getJson(recipients, teacher).forEach(row -> options.put(row.path("userId").asText(), row.path("alreadyReceived").asBoolean()));
+    assertEquals(Map.of(firstId, true, excludedId, false, newcomerId, false), options);
+    var admin = login("admin@algoventure.edu", "Admin@Test123");
+    postJson("/api/admin/users", admin, Map.of("email", "quiz-other-teacher@example.test", "name", "Another teacher",
+        "password", "Instructor@Test123", "role", "instructor"));
+    var otherTeacher = login("quiz-other-teacher@example.test", "Instructor@Test123");
+    mvc.perform(get(recipients).session(otherTeacher)).andExpect(status().isNotFound());
+    mvc.perform(post(recipients).session(otherTeacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("recipientUserIds", List.of(newcomerId)))))
+        .andExpect(status().isNotFound());
+    mvc.perform(get(recipients).header("Authorization", first)).andExpect(status().isUnauthorized());
+    mvc.perform(post(recipients).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("recipientUserIds", List.of())))).andExpect(status().isBadRequest());
+    mvc.perform(delete("/api/learner/classes/" + classId).header("Authorization", excluded).with(csrf()))
+        .andExpect(status().isNoContent());
+    mvc.perform(post(recipients).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("recipientUserIds", List.of(newcomerId, excludedId)))))
+        .andExpect(status().isConflict());
+    assertTrue(getJson(rosterPath, newcomer).isEmpty());
+    postJson("/api/learner/classes/join", excluded, join);
+
+    var request = Map.of("recipientUserIds", List.of(newcomerId));
+    var added = postJson(recipients, teacher, request);
+    assertEquals(quizId, added.path("id").asText());
+    assertEquals(2, added.path("recipientCount").asInt());
+    assertEquals(original.path("due"), added.path("due"));
+    assertEquals(original.path("dueTime"), added.path("dueTime"));
+    assertEquals(added, postJson(recipients, teacher, request));
+    assertEquals(added, postJson("/api/instructor/quizzes", teacher, publication));
+    publication.put("recipientUserIds", List.of(firstId, newcomerId));
+    mvc.perform(post("/api/instructor/quizzes").session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(publication))).andExpect(status().isConflict());
+
+    assertEquals("2099-12-01T14:30:00Z", getJson(rosterPath, newcomer).get(0).path("dueAt").asText());
+    assertTrue(getJson(rosterPath, excluded).isEmpty());
+    mvc.perform(post(attemptPath).header("Authorization", excluded).contentType("application/json")
+        .content(json.writeValueAsString(firstClaim))).andExpect(status().isNotFound());
+    assertEquals(firstScore, getJson(attemptPath, first).get(0));
+
+    String reports = classPath + "/quizzes/" + quizId + "/results";
+    assertEquals(2, getJson(reports, teacher).path("total").asInt());
+    assertEquals(1, getJson(reports + "/questions", teacher).path("latestSubmissions").asInt());
+    var newClaim = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 1)));
+    assertEquals(0, postJson(attemptPath, newcomer, newClaim).path("scorePercent").asInt());
+    assertEquals(2, getJson(reports + "/questions", teacher).path("latestSubmissions").asInt());
+    mvc.perform(post(attemptPath).header("Authorization", newcomer).contentType("application/json")
+        .content(json.writeValueAsString(firstClaim))).andExpect(status().isConflict());
+
+    fixtures.update("UPDATE quizzes SET due = DATE '2000-01-01', due_time = NULL WHERE id=?", quizId);
+    mvc.perform(get(recipients).session(teacher)).andExpect(status().isConflict());
+    mvc.perform(post(recipients).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("recipientUserIds", List.of(excludedId)))))
+        .andExpect(status().isConflict());
+    assertEquals(2, getJson(reports, teacher).path("total").asInt());
+    String legacyId = store.id();
+    fixtures.update("INSERT INTO quizzes(id,class_id,title,description,status,questions) VALUES (?,?,?,?,?,?)",
+        legacyId, classId, "Legacy room quiz", "", "Published", original.path("questions").toString());
+    String legacyRecipients = classPath + "/quizzes/" + legacyId + "/recipients";
+    mvc.perform(get(legacyRecipients).session(teacher)).andExpect(status().isConflict());
+    mvc.perform(post(legacyRecipients).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(request))).andExpect(status().isConflict());
+    assertTrue(StreamSupport.stream(getJson(rosterPath, excluded).spliterator(), false)
+        .anyMatch(item -> legacyId.equals(item.path("id").asText())));
   }
 
   private void assertNoGameProfiles(String studentEmail, String outsiderEmail) {

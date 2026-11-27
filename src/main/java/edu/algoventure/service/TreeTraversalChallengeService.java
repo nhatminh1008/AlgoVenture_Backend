@@ -49,7 +49,7 @@ public class TreeTraversalChallengeService {
             throw ApplicationException.validationFailed("Nền tảng duyệt cây không hợp lệ.");
         }
         String userId = accounts.idByEmail(auth.getName());
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
                 .getLessonConfigs().get(lessonId);
         boolean bfs = "tree-bfs".equals(lessonId);
         boolean unity = "unity".equals(client);

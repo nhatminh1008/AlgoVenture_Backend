@@ -13,6 +13,7 @@ import edu.algoventure.dto.response.InstructorStateResponse;
 import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.PracticeReportStudentResponse;
 import edu.algoventure.dto.response.QuizResponse;
+import edu.algoventure.dto.response.QuizRecipientOption;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
@@ -149,6 +150,17 @@ public class InstructorServiceImpl implements InstructorService {
         return quizzes.save(owner(a), id, v);
     }
 
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<QuizRecipientOption> quizRecipientOptions(Authentication a, String classId, String quizId) {
+        return quizzes.recipientOptions(owner(a), classId, quizId);
+    }
+
+    @Override
+    public QuizResponse addQuizRecipients(Authentication a, String classId, String quizId, List<String> recipients) {
+        return quizzes.addRecipients(owner(a), classId, quizId, recipients);
+    }
 
     public void deleteQuiz(Authentication a, String id) {
         quizzes.remove(owner(a), id);

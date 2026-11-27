@@ -42,7 +42,7 @@ public class MatrixChallengeService {
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.idByEmail(authentication.getName());
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId)
+        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
                 .getLessonConfigs().get(lessonId);
         var boards = MatrixTrace.issue(lessonId);
         String attemptId = portal.id();

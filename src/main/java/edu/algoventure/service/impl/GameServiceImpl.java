@@ -104,8 +104,12 @@ public class GameServiceImpl implements GameService {
     }
 
     @Override
-    public void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId) {
-        s.learnerAssignment(users.idByEmail(auth.getName()), assignmentId, lessonId);
+    public void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId, Integer stage, boolean starting) {
+        String userId = users.idByEmail(auth.getName());
+        if (stage != null && (stage < 1 || stage > 3 || stage != 1 && !lessonId.startsWith("linked-")))
+            throw ApplicationException.validationFailed("Chặng của bài giao không hợp lệ.");
+        if (starting) s.learnerAssignmentForAttempt(userId, assignmentId, lessonId, stage == null ? 1 : stage);
+        else s.learnerAssignment(userId, assignmentId, lessonId);
         if (algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty())
             throw new ResourceNotFoundException();
     }
@@ -137,7 +141,7 @@ public class GameServiceImpl implements GameService {
         List<Integer> input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
         Map<?, ?> custom = null;
         if (assignmentId != null) {
-            var assignment = s.learnerAssignment(uid, assignmentId, "bubble");
+            var assignment = s.learnerAssignmentForAttempt(uid, assignmentId, "bubble", 1);
             custom = assignment.getLessonConfigs().get("bubble");
             if (custom != null) {
                 if (custom.get("input") instanceof List<?> values)

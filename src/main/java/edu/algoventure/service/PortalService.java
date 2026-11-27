@@ -39,6 +39,7 @@ public interface PortalService {
     Classroom activeOwnedClassForWrite(String classId, String owner);
 
     Classroom ownedClassForWrite(String classId, String owner);
+    Classroom lockOwnedClassForDelivery(String classId, String owner);
 
     Classroom ownedAssignmentClassForWrite(String assignmentId, String owner);
 
@@ -57,4 +58,8 @@ public interface PortalService {
     AssignmentResponse learnerAssignment(String uid, String id, String lesson);
 
     AssignmentResponse learnerAssignment(String uid, String id, String lesson, boolean requireOpen);
+
+    AssignmentResponse learnerAssignmentForAttempt(String uid, String id, String lesson, int stage);
+
+    void requireAssignmentAttemptUncompleted(AssignmentResponse assignment, String uid, String lesson, int stage);
 }

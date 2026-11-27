@@ -152,22 +152,29 @@ class TreeIntegrationTest {
         }
       }
     }
-    if (corrupt) actions.removeLast();
-    var completion = new java.util.HashMap<String, Object>(Map.of("clientAttemptId", challenge.path("clientAttemptId").asText(),
-        "lessonId", lesson, "stage", 1, "actions", actions));
-    if (assignmentId != null) completion.put("assignmentId", assignmentId);
-    return mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
-        .content(json.writeValueAsString(completion)));
+    String id = challenge.path("clientAttemptId").asText();
+    if (corrupt)
+      submitTreeProof(token, lesson, assignmentId, id, actions.subList(0, actions.size() - 1))
+          .andExpect(status().isBadRequest());
+    return submitTreeProof(token, lesson, assignmentId, id, actions);
   }
 
   private ResultActions traversal(String token, String lesson, String client, int wrongRound, String assignmentId) throws Exception {
+    return traversalProof(token, lesson, wrongRound, assignmentId, issueTraversal(token, lesson, client, assignmentId));
+  }
+
+  private String issueTraversal(String token, String lesson, String client, String assignmentId) throws Exception {
     var issue = post("/api/game/me/tree-traversal-challenges").header("Authorization", token)
         .param("lessonId", lesson).param("client", client);
     if (assignmentId != null) issue.param("assignmentId", assignmentId);
     var response = mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse();
     // Persist the issued timestamp before the next request shares this test transaction.
     entityManager.flush();
-    var id = json.readTree(response.getContentAsString()).path("clientAttemptId").asText();
+    return json.readTree(response.getContentAsString()).path("clientAttemptId").asText();
+  }
+
+  private ResultActions traversalProof(String token, String lesson, int wrongRound, String assignmentId, String id)
+      throws Exception {
     var rounds = "tree-dfs".equals(lesson) ? List.of(List.of(0, 1, 3, 4, 2, 5, 6),
         List.of(3, 1, 4, 0, 5, 2, 6), List.of(3, 4, 1, 5, 6, 2, 0))
         : List.of(List.of(0, 1, 2), List.of(0, 1, 2, 3, 4), List.of(0, 1, 2, 3, 4, 5, 6));
@@ -177,6 +184,11 @@ class TreeIntegrationTest {
       if (round == wrongRound) java.util.Collections.swap(order, 1, 2);
       for (int slot : order) actions.add(Map.of("action", "visit", "index", slot, "target", round));
     }
+    return submitTreeProof(token, lesson, assignmentId, id, actions);
+  }
+
+  private ResultActions submitTreeProof(String token, String lesson, String assignmentId, String id,
+      List<Map<String, Object>> actions) throws Exception {
     var completion = new java.util.HashMap<String, Object>(Map.of("clientAttemptId", id,
         "lessonId", lesson, "stage", 1, "actions", actions));
     if (assignmentId != null) completion.put("assignmentId", assignmentId);
@@ -195,14 +207,13 @@ class TreeIntegrationTest {
     complete(token, "tree-basics", assignment.getId()).andExpect(status().isOk());
     complete(token, "tree-bfs").andExpect(status().isBadRequest());
     complete(token, "tree-dfs", assignment.getId()).andExpect(status().isOk());
-    traversal(token, "tree-bfs", "web", 0, assignment.getId()).andExpect(status().isBadRequest());
+    traversal(token, "tree-bfs", "web", 0, null).andExpect(status().isBadRequest());
+    String traversalId = issueTraversal(token, "tree-bfs", "unity", assignment.getId());
     for (int round = 0; round < 3; round++)
-      traversal(token, "tree-bfs", "unity", round, assignment.getId()).andExpect(status().isBadRequest());
-    traversal(token, "tree-bfs", "unity", -1, assignment.getId()).andExpect(status().isOk());
-    for (String id : ids.subList(3, ids.size())) {
-      treeWork(token, id, true, assignment.getId()).andExpect(status().isBadRequest());
-      complete(token, id, assignment.getId()).andExpect(status().isOk());
-    }
+      traversalProof(token, "tree-bfs", round, assignment.getId(), traversalId).andExpect(status().isBadRequest());
+    traversalProof(token, "tree-bfs", -1, assignment.getId(), traversalId).andExpect(status().isOk());
+    for (String id : ids.subList(3, ids.size()))
+      treeWork(token, id, true, assignment.getId()).andExpect(status().isOk());
     var current = state(token);
     for (String id : ids) assertFalse(current.path("completed").path(id).asBoolean(), id);
     Set<String> rules = new HashSet<>();

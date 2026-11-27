@@ -2,6 +2,7 @@ package edu.algoventure.domain;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 
 public final class ClassroomDeadline {
@@ -10,10 +11,19 @@ public final class ClassroomDeadline {
     private ClassroomDeadline() {}
 
     public static Instant cutoff(LocalDate due) {
-        return due == null ? null : due.plusDays(1).atStartOfDay(ZONE).toInstant();
+        return cutoff(due, null);
+    }
+
+    public static Instant cutoff(LocalDate due, LocalTime time) {
+        if (due == null) return null;
+        return time == null ? due.plusDays(1).atStartOfDay(ZONE).toInstant() : due.atTime(time).atZone(ZONE).toInstant();
+    }
+
+    public static boolean expired(LocalDate due, LocalTime time, Instant now) {
+        return due != null && !now.isBefore(cutoff(due, time));
     }
 
     public static boolean expired(LocalDate due, Instant now) {
-        return due != null && !now.isBefore(cutoff(due));
+        return expired(due, null, now);
     }
 }

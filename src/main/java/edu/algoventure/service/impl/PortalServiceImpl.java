@@ -3,6 +3,8 @@ package edu.algoventure.service.impl;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.domain.ClassroomDeadline;
+import edu.algoventure.repository.AcceptedAttemptRepository;
+import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.InstructorStateResponse;
@@ -59,13 +61,16 @@ public class PortalServiceImpl implements PortalService {
   private final AccountRepository accounts;
   private final QuizAttemptRepository quizAttempts;
   private final CompletionRecordRepository assignmentCompletions;
+  private final AcceptedAttemptRepository acceptedAttempts;
+  private final GameChallengeRepository gameChallenges;
   private final ObjectMapper json;
   private final CatalogService catalog;
 
   public PortalServiceImpl(ClassroomRepository classrooms, AssignmentRepository assignments,
       QuizRepository quizzes, EnrollmentRepository enrollments,
       AccountRepository accounts, QuizAttemptRepository quizAttempts,
-      CompletionRecordRepository assignmentCompletions, ObjectMapper json, CatalogService catalog) {
+      CompletionRecordRepository assignmentCompletions, AcceptedAttemptRepository acceptedAttempts,
+      GameChallengeRepository gameChallenges, ObjectMapper json, CatalogService catalog) {
     this.classrooms = classrooms;
     this.assignments = assignments;
     this.quizzes = quizzes;
@@ -73,6 +78,8 @@ public class PortalServiceImpl implements PortalService {
     this.accounts = accounts;
     this.quizAttempts = quizAttempts;
     this.assignmentCompletions = assignmentCompletions;
+    this.acceptedAttempts = acceptedAttempts;
+    this.gameChallenges = gameChallenges;
     this.json = json;
     this.catalog = catalog;
   }
@@ -162,6 +169,11 @@ public class PortalServiceImpl implements PortalService {
   }
 
   @Override
+  public Classroom lockOwnedClassForDelivery(String classId, String owner) {
+    return classrooms.findFirstByIdAndInstructorId(classId, owner).orElseThrow(ResourceNotFoundException::new);
+  }
+
+  @Override
   public Classroom ownedAssignmentClassForWrite(String assignmentId, String owner) {
     return requireOwner(classrooms.lockForAssignment(assignmentId).orElseThrow(ResourceNotFoundException::new), owner);
   }
@@ -184,7 +196,8 @@ public class PortalServiceImpl implements PortalService {
     @Override
     public AssignmentResponse assignment(Assignment value) {
     return new AssignmentResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
-        value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getLessonIds(), new TypeReference<>() {}),
+        value.getStatus().value(), Objects.toString(value.getDue(), ""), value.getDueTime(), value.getMaxAttempts(), value.isAllowRetake(),
+        decode(value.getLessonIds(), new TypeReference<>() {}),
         decode(value.getLessonConfigs(), new TypeReference<>() {}), archiveTime(value.getArchivedAt()),
         value.getAssignmentTemplate().getId(), value.getRecipientUserIds().size());
   }
@@ -192,7 +205,9 @@ public class PortalServiceImpl implements PortalService {
   @Override
   public QuizResponse quiz(Quiz value) {
     return new QuizResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
-                value.getStatus().value(), Objects.toString(value.getDue(), ""), decode(value.getQuestions(), new TypeReference<>() {
+                value.getStatus().value(), Objects.toString(value.getDue(), ""), value.getDueTime(), value.getMaxAttempts(), value.isAllowRetake(),
+                value.isRecipientScoped() ? value.getRecipientUserIds().size() : null,
+                decode(value.getQuestions(), new TypeReference<>() {
         }),
         value.getCreatedAt().toInstant().toString(), value.getUpdatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
   }
@@ -300,9 +315,9 @@ public class PortalServiceImpl implements PortalService {
     int quizOverdue = 0;
     var submitted = scores.stream().map(QuizAttemptRepository.BestScore::getQuizId).collect(Collectors.toSet());
     for (var quiz : datedQuizzes) {
-      if (submitted.contains(quiz.getId())) continue;
+      if (!quiz.includesRecipient(userId) || submitted.contains(quiz.getId())) continue;
       var due = quiz.getDue();
-      if (ClassroomDeadline.expired(due, now)) quizOverdue++;
+      if (ClassroomDeadline.expired(due, quiz.getDueTime(), now)) quizOverdue++;
       else if (nextDue == null || due.isBefore(nextDue)) nextDue = due;
     }
     return new StudentProgressResponse(enrollmentId, classId, name, email,
@@ -318,7 +333,7 @@ public class PortalServiceImpl implements PortalService {
 
     @Override
     public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId, boolean requireOpen) {
-    // All write paths acquire the classroom before its assignment or quiz.
+    // Acquire the classroom before its assignment or quiz.
     Classroom classroom = classrooms.lockForAssignment(assignmentId, userId).orElseThrow(ResourceNotFoundException::new);
     Assignment assignment = assignments.lockForSubmission(assignmentId, userId)
         .filter(row -> row.getStatus() != AssignmentStatus.DRAFT).orElseThrow(ResourceNotFoundException::new);
@@ -330,8 +345,33 @@ public class PortalServiceImpl implements PortalService {
     if (assignment.getArchivedAt() != null) throw ApplicationException.resourceConflict("Bài giao đã lưu trữ.");
     if (assignment.getStatus() == AssignmentStatus.CLOSED)
       throw ApplicationException.resourceConflict("Bài giao đã đóng.");
-        if (ClassroomDeadline.expired(assignment.getDue(), Instant.now()))
+        if (ClassroomDeadline.expired(assignment.getDue(), assignment.getDueTime(), Instant.now()))
             throw ApplicationException.validationFailed("Bài giao đã quá hạn.");
     return value;
+  }
+
+  @Override
+  public AssignmentResponse learnerAssignmentForAttempt(String userId, String assignmentId, String lessonId, int stage) {
+    // Serialize issuance until the challenge is saved, in the same lock order as completion.
+    accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
+    var assignment = learnerAssignment(userId, assignmentId, lessonId);
+    requireAssignmentAttemptUncompleted(assignment, userId, lessonId, stage);
+    // Linked-list lessons issue one challenge for each required stage.
+    boolean issued = lessonId.startsWith("linked-")
+        ? gameChallenges.existsByAssignmentIdAndUserIdAndLessonIdAndDifficulty(assignmentId, userId, lessonId,
+            switch (stage) { case 1 -> "easy"; case 2 -> "medium"; default -> "hard"; })
+        : gameChallenges.existsByAssignmentIdAndUserIdAndLessonId(assignmentId, userId, lessonId);
+    if (issued) throw ApplicationException.resourceConflict("No attempts remaining for this challenge.");
+    return assignment;
+  }
+
+  @Override
+  public void requireAssignmentAttemptUncompleted(AssignmentResponse assignment, String userId, String lessonId, int stage) {
+    if (acceptedAttempts.existsByAssignmentIdAndUserIdAndLessonIdAndStageAndReceiptRecordedTrue(
+            assignment.getId(), userId, lessonId, stage)
+        || assignment.getLessonIds().stream().filter(id -> CatalogService.currentLessons(id).contains(lessonId))
+            .anyMatch(id -> assignmentCompletions.findByAssignmentIdAndUserIdAndLessonId(assignment.getId(), userId, id)
+                .filter(CompletionRecord::isAwardRecorded).isPresent()))
+      throw ApplicationException.resourceConflict("This challenge has already been completed.");
   }
 }

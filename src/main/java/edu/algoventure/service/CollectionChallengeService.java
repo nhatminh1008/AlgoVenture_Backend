@@ -54,7 +54,7 @@ public class CollectionChallengeService {
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.idByEmail(auth.getName());
-        var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
+        var assignment = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1);
         var config = assignment == null ? null : assignment.getLessonConfigs().get(lessonId);
         GameDifficulty difficulty;
         if (assignment != null) difficulty = assignedDifficulty(lessonId, config);
