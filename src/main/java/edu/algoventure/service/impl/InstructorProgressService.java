@@ -99,7 +99,7 @@ public class InstructorProgressService {
             }).toList());
         }
         var classQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream()
-                .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT).toList();
+                .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT && quiz.includesRecipient(student.getUserId())).toList();
         var stats = statistics(classQuizzes.stream().map(Quiz::getId).toList(), List.of(student.getUserId()),
                 QuizStatisticsRow::getQuizId);
         var results = classQuizzes.stream().map(quiz -> quizProgress(quiz, stats.get(quiz.getId()), archived, now)).toList();
@@ -283,7 +283,7 @@ public class InstructorProgressService {
     public ResultPage<QuizStudent> quizResults(Authentication auth, String classId, String quizId, int page, String query) {
         var classroom = ownedClass(auth, classId);
         var quiz = quiz(classId, quizId);
-        var members = enrollments.findReportStudents(classId, query.strip().toLowerCase(Locale.ROOT), pageRequest(page));
+        var members = enrollments.findReportQuizRecipients(classId, quizId, query.strip().toLowerCase(Locale.ROOT), pageRequest(page));
         var stats = statistics(List.of(quizId),
                 members.stream().map(ReportStudent::getUserId).toList(), QuizStatisticsRow::getUserId);
         var now = Instant.now();
@@ -295,6 +295,7 @@ public class InstructorProgressService {
         var classroom = ownedClass(auth, classId);
         var student = enrollment(classId, enrollmentId);
         var quiz = quiz(classId, quizId);
+        if (!quiz.includesRecipient(student.getUserId())) throw new ResourceNotFoundException();
         var stats = statistics(List.of(quizId), List.of(student.getUserId()), QuizStatisticsRow::getQuizId);
         var history = attempts.findAttemptHeaders(quizId, student.getUserId(), pageRequest(page))
                 .map(row -> new Attempt(row.getId(), row.getSubmittedAt().toInstant(), row.getScore()));
@@ -306,6 +307,7 @@ public class InstructorProgressService {
         ownedClass(auth, classId);
         var student = enrollment(classId, enrollmentId);
         var quiz = quiz(classId, quizId);
+        if (!quiz.includesRecipient(student.getUserId())) throw new ResourceNotFoundException();
         var attempt = attempts.findByIdAndQuizIdAndUserId(attemptId, quizId, student.getUserId())
                 .orElseThrow(ResourceNotFoundException::new);
         return review(attempt, questions(quiz));
@@ -432,7 +434,8 @@ public class InstructorProgressService {
         var due = quiz.getDue();
         var cutoff = ClassroomDeadline.cutoff(due, quiz.getDueTime());
         return new QuizProgress(quiz.getId(), quiz.getTitle(), due, cutoff, reception,
-                timing(stats == null, reception, cutoff, now), stats != null || applies(quiz, archivedClass), statistics);
+                timing(stats == null, reception, cutoff, now),
+                quiz.isRecipientScoped() || stats != null || applies(quiz, archivedClass), statistics);
     }
 
     private static PageRequest pageRequest(int page) {

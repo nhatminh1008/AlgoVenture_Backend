@@ -114,8 +114,8 @@ class ClassroomArchiveIntegrationTest {
     read(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", learner), 201);
 
     String challenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid, "Graph history")), 201).path("id").asText();
-    String quiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "History quiz")), 201).path("id").asText();
-    String secondQuiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Open until archive")), 201).path("id").asText();
+    String quiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "History quiz", uid)), 201).path("id").asText();
+    String secondQuiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Open until archive", uid)), 201).path("id").asText();
     var accepted = graphProof(challenge, learner);
     var pending = new java.util.HashMap<>(accepted);
     pending.put("clientAttemptId", UUID.randomUUID().toString());
@@ -162,7 +162,7 @@ class ClassroomArchiveIntegrationTest {
     mvc.perform(delete("/api/learner/classes/" + cid).header("Authorization", learner))
         .andExpect(status().isConflict());
     mvc.perform(write(post("/api/instructor/assignments"), owner, challengeBody(cid, "Cannot deliver"))).andExpect(status().isConflict());
-    mvc.perform(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Cannot publish"))).andExpect(status().isConflict());
+    mvc.perform(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Cannot publish", uid))).andExpect(status().isConflict());
     submitGraph(openProof, learner).andExpect(status().isConflict());
     mvc.perform(quizSubmit(secondQuiz, quizClaim(), learner)).andExpect(status().isConflict());
     mvc.perform(get("/api/learner/assignments/" + challenge).header("Authorization", outsider)).andExpect(status().isNotFound());
@@ -307,12 +307,12 @@ class ClassroomArchiveIntegrationTest {
         "due", LocalDate.now().plusDays(2), "lessonIds", List.of("graph-basics"));
   }
 
-  private Map<String, Object> quizBody(String cid, String title) {
+  private Map<String, Object> quizBody(String cid, String title, String uid) {
     var question = Map.of("id", "q", "prompt", "Pick A", "options",
         List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
         "correctOptionId", "a", "explanation", "", "points", 5);
     return Map.of("classId", cid, "title", title, "description", "", "status", "Published",
-        "due", LocalDate.now().plusDays(2), "questions", List.of(question), "materialIds", List.of());
+        "due", LocalDate.now().plusDays(2), "questions", List.of(question), "materialIds", List.of(), "recipientUserIds", List.of(uid));
   }
 
   private Map<String, Object> quizClaim() {

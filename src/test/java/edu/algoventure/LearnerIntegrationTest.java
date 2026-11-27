@@ -20,6 +20,8 @@ import java.time.LocalTime;
 import java.util.*;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -641,7 +643,8 @@ class LearnerIntegrationTest {
     mvc.perform(get("/api/learner/classes").header("Authorization","Bearer expired")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",outsider)).andExpect(status().isNotFound());
     var q=Map.of("id","q1","prompt","Pick A","options",List.of(Map.of("id","a","text","A"),Map.of("id","b","text","B")),"correctOptionId","a","explanation","A is correct","points",3);
-    var quiz=postJson("/api/instructor/quizzes",teacher,Map.of("classId",cid,"title","Classroom Quiz","description","","status","Published","due","2099-12-01","questions",List.of(q),"materialIds",List.of()));
+    var quiz=postJson("/api/instructor/quizzes",teacher,Map.of("classId",cid,"title","Classroom Quiz","description","","status","Published", "due","2099-12-01","questions",List.of(q),"materialIds",List.of(),
+        "recipientUserIds",List.of(fixtures.scalar("SELECT id FROM app_users WHERE email = ?", String.class, studentEmail))));
     String qid=quiz.path("id").asText();
     mvc.perform(get("/api/learner/classes/"+cid+"/assignments").header("Authorization",student))
         .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(qid));
@@ -684,11 +687,12 @@ class LearnerIntegrationTest {
     var question = Map.of("id", "q1", "prompt", "Pick A", "options",
         List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
         "correctOptionId", "a", "explanation", "A is correct", "points", 1);
+    String studentId = fixtures.scalar("SELECT id FROM app_users WHERE email = 'timed-quiz@example.test'", String.class);
     for (boolean allowRetake : List.of(false, true)) {
       var quiz = postJson("/api/instructor/quizzes", teacher, Map.of(
           "classId", classId, "title", "Timed quiz " + allowRetake, "description", "", "status", "Published",
           "due", "2099-12-01", "dueTime", "18:30", "maxAttempts", 2, "allowRetake", allowRetake,
-          "questions", List.of(question)));
+          "questions", List.of(question), "recipientUserIds", List.of(studentId)));
       assertEquals(LocalTime.of(18, 30), LocalTime.parse(quiz.path("dueTime").asText()));
       String path = "/api/learner/assignments/" + quiz.path("id").asText();
       mvc.perform(get(path).header("Authorization", student)).andExpect(status().isOk())
@@ -770,6 +774,104 @@ class LearnerIntegrationTest {
     fixtures.update("UPDATE assignments SET due = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date WHERE id = ?", assignmentId);
     mvc.perform(get("/api/game/me/assignment-lesson-access").header("Authorization", student)
         .param("assignmentId", assignmentId).param("lessonId", "linear")).andExpect(status().isBadRequest());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void quizPublicationScopesAccessReportsAndRetries(boolean useDraft) throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var room = postJson("/api/instructor/classes", teacher, Map.of(
+        "name", "Selected quiz " + useDraft, "description", "", "level", "basic"));
+    String classId = room.path("id").asText();
+    String code = room.path("inviteCode").asText();
+    String selected = learner("quiz-selected@example.test");
+    String excluded = learner("quiz-excluded@example.test");
+    String stale = learner("quiz-stale@example.test");
+    for (String token : List.of(selected, excluded, stale))
+      postJson("/api/learner/classes/join", token, Map.of("code", code));
+    String selectedId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-selected@example.test'", String.class);
+    String excludedId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-excluded@example.test'", String.class);
+    String staleId = fixtures.scalar("SELECT id FROM app_users WHERE email='quiz-stale@example.test'", String.class);
+    String excludedEnrollment = fixtures.scalar("SELECT id FROM enrollments WHERE class_id=? AND user_id=?",
+        String.class, classId, excludedId);
+    mvc.perform(delete("/api/learner/classes/" + classId).header("Authorization", stale).with(csrf()))
+        .andExpect(status().isNoContent());
+
+    String quizApi = "/api/instructor/quizzes";
+    String list = "/api/learner/classes/" + classId + "/assignments";
+    var question = Map.of("id", "q", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "", "points", 1);
+    var payload = new LinkedHashMap<String, Object>(Map.of("classId", classId, "title", "Array Quiz",
+        "description", "", "status", "Draft", "questions", List.of(question), "due", "2099-12-01", "dueTime", "21:30"));
+    String draftId = null;
+    if (useDraft) {
+      var draft = postJson(quizApi, teacher, payload);
+      draftId = draft.path("id").asText();
+      assertTrue(getJson(list, selected).isEmpty());
+      assertEquals(0, fixtures.scalar("SELECT count(*) FROM quiz_recipients WHERE quiz_id=?", Integer.class, draftId));
+    }
+    String publishPath = draftId == null ? quizApi : quizApi + "/" + draftId;
+    var method = draftId == null ? org.springframework.http.HttpMethod.POST : org.springframework.http.HttpMethod.PUT;
+    payload.put("status", "Published");
+    mvc.perform(request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isBadRequest());
+    payload.put("recipientUserIds", List.of(selectedId, selectedId));
+    mvc.perform(request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isBadRequest());
+    payload.put("recipientUserIds", List.of(selectedId, staleId));
+    mvc.perform(request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isConflict());
+    assertTrue(getJson(list, selected).isEmpty());
+
+    payload.put("recipientUserIds", List.of(selectedId));
+    payload.put("publishRequestId", UUID.randomUUID());
+    int publicationStatus = draftId == null ? 201 : 200;
+    var publication = request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload));
+    var saved = json.readTree(mvc.perform(publication).andExpect(status().is(publicationStatus))
+        .andReturn().getResponse().getContentAsString());
+    assertEquals(1, saved.path("recipientCount").asInt());
+    String quizId = saved.path("id").asText();
+    if (draftId != null) assertEquals(draftId, quizId);
+    mvc.perform(publication).andExpect(status().is(publicationStatus)).andExpect(jsonPath("$.id").value(quizId));
+    payload.put("recipientUserIds", List.of(excludedId));
+    mvc.perform(request(method, publishPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isConflict());
+    assertEquals(quizId, getJson(list, selected).get(0).path("id").asText());
+    assertTrue(getJson(list, excluded).isEmpty());
+
+    String learnerPath = "/api/learner/assignments/" + quizId;
+    for (String path : List.of(learnerPath, learnerPath + "/attempts"))
+      mvc.perform(get(path).header("Authorization", excluded)).andExpect(status().isNotFound());
+    var submission = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 0)));
+    mvc.perform(post(learnerPath + "/attempts").header("Authorization", excluded).contentType("application/json")
+        .content(json.writeValueAsString(submission))).andExpect(status().isNotFound());
+
+    var summary = getJson("/api/instructor/state", teacher).path("students");
+    for (var student : summary) {
+      if (!classId.equals(student.path("classId").asText())) continue;
+      assertEquals(selectedId.equals(student.path("userId").asText()) ? "2099-12-01" : "",
+          student.path("nextDue").asText(""));
+    }
+    assertEquals(100, postJson(learnerPath + "/attempts", selected, submission).path("scorePercent").asInt());
+    String classPath = "/api/instructor/classes/" + classId;
+    String reports = classPath + "/quizzes/" + quizId + "/results";
+    assertEquals(1, getJson(reports, teacher).path("total").asInt());
+    assertEquals(0, getJson(reports + "?q=quiz-excluded", teacher).path("total").asInt());
+    assertEquals(1, getJson(reports + "/questions", teacher).path("latestSubmissions").asInt());
+    String excludedPath = classPath + "/students/" + excludedEnrollment;
+    assertTrue(getJson(excludedPath + "/progress", teacher).path("quizzes").isEmpty());
+    mvc.perform(get(excludedPath + "/quizzes/" + quizId).session(teacher)).andExpect(status().isNotFound());
+
+    // A quiz created before recipient scoping remains available to a learner joining later.
+    String legacyId = store.id();
+    fixtures.update("INSERT INTO quizzes(id,class_id,title,description,status,questions) VALUES (?,?,?,?,?,?)",
+        legacyId, classId, "Legacy quiz", "", "Published", saved.path("questions").toString());
+    postJson("/api/learner/classes/join", stale, Map.of("code", code));
+    var rejoined = getJson(list, stale);
+    assertEquals(1, rejoined.size());
+    assertEquals(legacyId, rejoined.get(0).path("id").asText());
   }
 
   private void assertNoGameProfiles(String studentEmail, String outsiderEmail) {

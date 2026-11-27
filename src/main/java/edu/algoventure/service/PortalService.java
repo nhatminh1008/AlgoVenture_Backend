@@ -39,6 +39,7 @@ public interface PortalService {
     Classroom activeOwnedClassForWrite(String classId, String owner);
 
     Classroom ownedClassForWrite(String classId, String owner);
+    Classroom lockOwnedClassForDelivery(String classId, String owner);
 
     Classroom ownedAssignmentClassForWrite(String assignmentId, String owner);
 

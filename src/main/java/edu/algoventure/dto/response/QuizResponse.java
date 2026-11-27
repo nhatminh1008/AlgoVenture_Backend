@@ -19,6 +19,7 @@ public class QuizResponse {
     LocalTime dueTime;
     Integer maxAttempts;
     Boolean allowRetake;
+    Integer recipientCount;
     List<QuizQuestionResponse> questions;
     String createdAt;
     String updatedAt;

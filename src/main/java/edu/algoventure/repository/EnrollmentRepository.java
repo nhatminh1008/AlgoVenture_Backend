@@ -31,13 +31,19 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, String> 
             select e.id as enrollmentId, e.userId as userId, a.name as name, a.email as email
             from Enrollment e join Account a on a.id = e.userId
             where e.classId = :classId and a.role = edu.algoventure.enums.UserRole.LEARNER
+              and exists (select 1 from Quiz quiz
+                          where quiz.id = :quizId and quiz.classId = e.classId
+                            and (quiz.recipientScoped = false or e.userId member of quiz.recipientUserIds))
             """ + REPORT_SEARCH + """
             order by a.name, e.id
             """, countQuery = """
             select count(e) from Enrollment e join Account a on a.id = e.userId
             where e.classId = :classId and a.role = edu.algoventure.enums.UserRole.LEARNER
+              and exists (select 1 from Quiz quiz
+                          where quiz.id = :quizId and quiz.classId = e.classId
+                            and (quiz.recipientScoped = false or e.userId member of quiz.recipientUserIds))
             """ + REPORT_SEARCH)
-    Page<ReportStudent> findReportStudents(String classId, String search, Pageable page);
+    Page<ReportStudent> findReportQuizRecipients(String classId, String quizId, String search, Pageable page);
 
     @Query(value = """
             select e.id as enrollmentId, e.userId as userId, a.name as name, a.email as email

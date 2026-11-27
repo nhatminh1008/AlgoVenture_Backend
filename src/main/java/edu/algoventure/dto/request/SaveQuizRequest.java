@@ -12,6 +12,7 @@ import java.time.LocalTime;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Max;
 import java.util.List;
+import java.util.UUID;
 
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -38,6 +39,8 @@ public class SaveQuizRequest {
     @Min(1) @Max(100)
     private Integer maxAttempts;
     private Boolean allowRetake;
+    private List<@NotBlank @Size(max = 36) String> recipientUserIds;
+    private UUID publishRequestId;
     @NotNull
     @Size(max = 50)
     private List<@NotNull @Valid QuizQuestionRequest> questions;

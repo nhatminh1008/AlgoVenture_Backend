@@ -8,6 +8,10 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 
 import lombok.Getter;
 
@@ -42,6 +46,24 @@ public class Quiz {
     private OffsetDateTime updatedAt;
     @Column(name = "archived_at")
     private OffsetDateTime archivedAt;
+    @Column(name = "recipient_scoped", nullable = false)
+    private boolean recipientScoped;
+    @Column(name = "publish_request_id")
+    private UUID publishRequestId;
+    @ElementCollection
+    @CollectionTable(name = "quiz_recipients", joinColumns = @JoinColumn(name = "quiz_id"))
+    @Column(name = "user_id", nullable = false, length = 36)
+    private Set<String> recipientUserIds = new HashSet<>();
+
+    public boolean includesRecipient(String userId) {
+        return !recipientScoped || recipientUserIds.contains(userId);
+    }
+
+    public void setPublicationRecipients(Collection<String> recipients, UUID requestId) {
+        recipientScoped = true;
+        recipientUserIds.addAll(recipients);
+        publishRequestId = requestId;
+    }
 
     public void archive(OffsetDateTime at) {
         archivedAt = at;

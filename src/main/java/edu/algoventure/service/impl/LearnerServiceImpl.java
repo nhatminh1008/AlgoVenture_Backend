@@ -165,8 +165,8 @@ public class LearnerServiceImpl implements LearnerService {
     return assignment;
   }
 
-  private Optional<Quiz> visibleQuiz(String id) {
-    return quizzes.findById(id).filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT);
+  private Optional<Quiz> visibleQuiz(String uid, String id) {
+    return quizzes.findById(id).filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT && quiz.includesRecipient(uid));
   }
 
   @Transactional(readOnly = true)
@@ -175,14 +175,8 @@ public class LearnerServiceImpl implements LearnerService {
         enrolled(uid, cid);
     var result = new ArrayList<LearnerAssignmentResponse>();
     String archivedAt = classArchivedAt(cid);
-    if (archivedAt != null) {
-      var archivedQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(cid)).stream()
-          .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT).toList();
-      s.quizResponses(archivedQuizzes).forEach(quiz -> result.add(quizItem(quiz, false, archivedAt)));
-    } else {
-      s.quizResponses(quizzes.findAllByClassIdAndStatusAndArchivedAtIsNullOrderByCreatedAt(cid, QuizStatus.PUBLISHED))
-          .forEach(quiz -> result.add(quizItem(quiz, false, null)));
-    }
+    s.quizResponses(quizzes.findLearnerQuizzes(cid, uid, archivedAt != null))
+        .forEach(quiz -> result.add(quizItem(quiz, false, archivedAt)));
     var active = assignments.findStudentAssignments(cid, uid, archivedAt == null);
     var assignmentIds = active.stream().map(Assignment::getId).toList();
     var byAssignment = completions.findAllByAssignmentIdInAndUserId(assignmentIds, uid).stream()
@@ -200,7 +194,7 @@ public class LearnerServiceImpl implements LearnerService {
    @Transactional(readOnly = true)
   public LearnerAssignmentResponse assignment(Authentication a, String id) {
     String uid = user(a);
-    var quiz = visibleQuiz(id);
+    var quiz = visibleQuiz(uid, id);
     if (quiz.isPresent()) {
       var entity = quiz.get();
       enrolled(uid, entity.getClassId());
@@ -316,7 +310,7 @@ public class LearnerServiceImpl implements LearnerService {
    @Transactional(readOnly = true)
   public List<QuizSubmissionResponse> attempts(Authentication a, String id) {
     String uid = user(a);
-    var quiz = visibleQuiz(id);
+    var quiz = visibleQuiz(uid, id);
     if (quiz.isEmpty()) {
       visibleAssignment(uid, id);
       return List.of();

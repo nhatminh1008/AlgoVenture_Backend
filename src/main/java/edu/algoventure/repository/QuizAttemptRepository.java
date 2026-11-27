@@ -25,6 +25,7 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, String
             select quiz.classId as classId, attempt.userId as userId, attempt.quizId as quizId, max(attempt.score) as score
             from QuizAttempt attempt join Quiz quiz on quiz.id = attempt.quizId
             where quiz.classId in :classIds and attempt.userId in :userIds and quiz.status <> edu.algoventure.enums.QuizStatus.DRAFT
+              and (quiz.recipientScoped = false or attempt.userId member of quiz.recipientUserIds)
             group by quiz.classId, attempt.userId, attempt.quizId
             """)
     List<BestScore> findBestScores(List<String> classIds, List<String> userIds);
@@ -65,11 +66,14 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, String
     @Query(value = """
             select latest.*
               from enrollments enrollment join app_users account on account.id = enrollment.user_id
+              join quizzes quiz on quiz.id = :quizId and quiz.class_id = enrollment.class_id
               cross join lateral (
                   select a.* from quiz_attempts a where a.user_id = enrollment.user_id and a.quiz_id = :quizId
                   order by a.submitted_at desc, a.id desc limit 1
               ) latest
              where enrollment.class_id = :classId and account.role = :learnerRole
+               and (not quiz.recipient_scoped or exists (select 1 from quiz_recipients recipient
+                       where recipient.quiz_id = quiz.id and recipient.user_id = enrollment.user_id))
             """, nativeQuery = true)
     List<QuizAttempt> findLatestClassAttempts(String classId, String quizId, int learnerRole);
 

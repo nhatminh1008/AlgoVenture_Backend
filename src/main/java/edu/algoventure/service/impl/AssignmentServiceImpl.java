@@ -167,7 +167,7 @@ public class AssignmentServiceImpl implements AssignmentService {
 
   @Override
   public AssignmentResponse deliver(String instructorId, String classroomId, DeliverAssignmentRequest request) {
-    var classroom = portal.ownedClassForWrite(classroomId, instructorId);
+    var classroom = portal.lockOwnedClassForDelivery(classroomId, instructorId);
     var template = ownedTemplate(instructorId, request.assignmentTemplateId());
     var recipientUserIds = new HashSet<>(request.recipientUserIds());
     var existing = assignments.findByDeliveryRequestId(request.deliveryRequestId());

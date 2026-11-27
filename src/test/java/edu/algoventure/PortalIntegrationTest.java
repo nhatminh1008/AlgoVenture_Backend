@@ -733,6 +733,10 @@ class PortalIntegrationTest {
   void archivedDraftsAndPublishedQuizzesPreserveTheAttachmentFreeClientContract() throws Exception {
     var instructor = login("instructor");
     String cid = classroom(instructor, "Quizzes");
+    String learnerId = store.id();
+    users.create(learnerId, "quiz-attachment@example.test", "Quiz recipient", "unused-fixture-password",
+        edu.algoventure.enums.UserRole.LEARNER, UserStatus.ACTIVE);
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), cid, learnerId);
     mvc.perform(put("/api/instructor/classes/" + cid).session(instructor).with(csrf())
             .contentType("application/json")
             .content("""
@@ -772,7 +776,9 @@ class PortalIntegrationTest {
             "questions",
             List.of(question),
             "materialIds",
-            List.of());
+            List.of(),
+            "recipientUserIds",
+            List.of(learnerId));
     var linked = new LinkedHashMap<String, Object>(quiz);
     linked.put("materialIds", List.of("legacy-material-id"));
     mvc.perform(post("/api/instructor/quizzes").session(instructor).with(csrf())
@@ -780,6 +786,7 @@ class PortalIntegrationTest {
         .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.materialIds").isString());
     var draft = new LinkedHashMap<>(quiz);
     draft.remove("materialIds");
+    draft.remove("recipientUserIds");
     draft.put("status", "Draft");
     String draftId = body(mvc.perform(post("/api/instructor/quizzes").session(instructor).with(csrf())
             .contentType("application/json").content(json.writeValueAsString(draft)))

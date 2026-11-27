@@ -244,7 +244,7 @@ class AssignmentCloseIntegrationTest {
       }
       close(data, quiz).andExpect(status().isNoContent());
       mvc.perform(put("/api/instructor/quizzes/" + quiz).session(data.teacher).with(csrf())
-          .contentType("application/json").content(json.writeValueAsString(quizBody(data.cid, "Published"))))
+          .contentType("application/json").content(json.writeValueAsString(quizBody(data.cid, "Published", data.uid))))
           .andExpect(status().isBadRequest());
     }
   }
@@ -266,6 +266,26 @@ class AssignmentCloseIntegrationTest {
       assertEquals(List.of(201, 409), List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS))
           .stream().sorted().toList());
       assertEquals(1, count(quiz ? "quiz_attempts" : "game_challenges", quiz ? "quiz_id" : "assignment_id", id));
+    }
+  }
+
+  @Test void concurrentQuizPublicationRetriesUseOneQuizAndOneRecipient() throws Exception {
+    try (var data = scenario(); var handles = Executors.newVirtualThreadPerTaskExecutor()) {
+      var body = new HashMap<>(quizBody(data.cid, "Published", data.uid));
+      body.put("publishRequestId", UUID.randomUUID());
+      var ready = new CountDownLatch(2);
+      Callable<String> publish = () -> {
+        ready.countDown();
+        if (!ready.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Publication start gate timed out");
+        return read(jsonPost("/api/instructor/quizzes", body).session(data.teacher).with(csrf()), 201)
+            .path("id").asText();
+      };
+      var first = handles.submit(publish);
+      var second = handles.submit(publish);
+      String id = first.get(15, TimeUnit.SECONDS);
+      assertEquals(id, second.get(15, TimeUnit.SECONDS));
+      assertEquals(1, count("quizzes", "class_id", data.cid));
+      assertEquals(1, count("quiz_recipients", "quiz_id", id));
     }
   }
 
@@ -381,7 +401,7 @@ class AssignmentCloseIntegrationTest {
     }
 
     String quiz(String status) throws Exception {
-      return read(jsonPost("/api/instructor/quizzes", quizBody(cid, status)).session(teacher).with(csrf()), 201)
+      return read(jsonPost("/api/instructor/quizzes", quizBody(cid, status, uid)).session(teacher).with(csrf()), 201)
           .path("id").asText();
     }
 
@@ -449,12 +469,13 @@ class AssignmentCloseIntegrationTest {
     return event;
   }
 
-  private static Map<String, Object> quizBody(String cid, String status) {
+  private static Map<String, Object> quizBody(String cid, String status, String uid) {
     var question = Map.of("id", "q", "prompt", "Pick A", "options",
         List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
         "correctOptionId", "a", "explanation", "A is correct", "points", 5);
     return Map.of("classId", cid, "title", status + " Quiz", "description", "", "status", status,
-        "due", LocalDate.now().plusDays(7), "questions", List.of(question), "materialIds", List.of());
+        "due", LocalDate.now().plusDays(7), "questions", List.of(question), "materialIds", List.of(),
+        "recipientUserIds", List.of(uid));
   }
 
   private static Map<String, Object> quizClaim(int answer) {

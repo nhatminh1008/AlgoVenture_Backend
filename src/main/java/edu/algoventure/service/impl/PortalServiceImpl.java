@@ -169,6 +169,11 @@ public class PortalServiceImpl implements PortalService {
   }
 
   @Override
+  public Classroom lockOwnedClassForDelivery(String classId, String owner) {
+    return classrooms.findFirstByIdAndInstructorId(classId, owner).orElseThrow(ResourceNotFoundException::new);
+  }
+
+  @Override
   public Classroom ownedAssignmentClassForWrite(String assignmentId, String owner) {
     return requireOwner(classrooms.lockForAssignment(assignmentId).orElseThrow(ResourceNotFoundException::new), owner);
   }
@@ -201,6 +206,7 @@ public class PortalServiceImpl implements PortalService {
   public QuizResponse quiz(Quiz value) {
     return new QuizResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
                 value.getStatus().value(), Objects.toString(value.getDue(), ""), value.getDueTime(), value.getMaxAttempts(), value.isAllowRetake(),
+                value.isRecipientScoped() ? value.getRecipientUserIds().size() : null,
                 decode(value.getQuestions(), new TypeReference<>() {
         }),
         value.getCreatedAt().toInstant().toString(), value.getUpdatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
@@ -309,7 +315,7 @@ public class PortalServiceImpl implements PortalService {
     int quizOverdue = 0;
     var submitted = scores.stream().map(QuizAttemptRepository.BestScore::getQuizId).collect(Collectors.toSet());
     for (var quiz : datedQuizzes) {
-      if (submitted.contains(quiz.getId())) continue;
+      if (!quiz.includesRecipient(userId) || submitted.contains(quiz.getId())) continue;
       var due = quiz.getDue();
       if (ClassroomDeadline.expired(due, quiz.getDueTime(), now)) quizOverdue++;
       else if (nextDue == null || due.isBefore(nextDue)) nextDue = due;
