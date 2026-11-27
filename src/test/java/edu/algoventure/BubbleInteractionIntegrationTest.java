@@ -140,6 +140,38 @@ class BubbleInteractionIntegrationTest {
         .content(json.writeValueAsString(payload))).andExpect(status().isConflict());
   }
 
+  @Test void assignedBubbleRequestCanRecoverOnlyItsOriginalUnusedUnexpiredBoard() throws Exception {
+    String token = register("bubble.retry"), stranger = register("bubble.retry-other");
+    String uid = accounts.byEmail("bubble.retry@example.test").id();
+    String owner = accounts.byEmail("instructor@algoventure.edu").id();
+    var room = classrooms.save(owner, null, new SaveClassroomRequest("Retry", "", ClassroomLevel.BASIC));
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), room.getId(), uid);
+    var config = Map.of("bubble", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, List.of(3, -1, 2)));
+    var assignment = assignments.save(owner, null, new SaveAssignmentRequest(room.getId(), "Recover", "",
+        AssignmentStatus.ACTIVE, LocalDate.now().plusDays(1), List.of("bubble"), config)).getId();
+    var other = assignments.save(owner, null, new SaveAssignmentRequest(room.getId(), "Other", "",
+        AssignmentStatus.ACTIVE, LocalDate.now().plusDays(1), List.of("bubble"), config)).getId();
+    String key = UUID.randomUUID().toString();
+    String path = "/api/game/me/bubble-challenges";
+    var request = post(path).param("assignmentId", assignment).param("clientRequestId", key).header("Authorization", token);
+    var issued = json.readTree(mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    String id = issued.get("clientAttemptId").asText();
+    fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '5 seconds' WHERE id=?", id);
+    var recovered = json.readTree(mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    for (String field : List.of("clientAttemptId", "input", "difficulty", "timeLimitSeconds", "sortOrder"))
+      assertEquals(issued.get(field), recovered.get(field), field);
+    assertTrue(recovered.get("elapsedSinceIssueMs").asLong() >= 4000);
+    mvc.perform(post(path).param("assignmentId", assignment).param("clientRequestId", UUID.randomUUID().toString())
+        .header("Authorization", token)).andExpect(status().isConflict());
+    mvc.perform(post(path).param("assignmentId", other).param("clientRequestId", key)
+        .header("Authorization", token)).andExpect(status().isConflict());
+    mvc.perform(post(path).param("assignmentId", assignment).param("clientRequestId", key)
+        .header("Authorization", stranger)).andExpect(status().isNotFound());
+    assertEquals(1, fixtures.scalar("SELECT count(*) FROM game_challenges WHERE user_id=? AND assignment_id=?", Integer.class, uid, assignment));
+    fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '61 seconds' WHERE id=?", id);
+    mvc.perform(request).andExpect(status().isConflict());
+  }
+
   @Test void assignedBubbleUsesTeacherInputClockAndIsolatedCompletion() throws Exception {
     String token=register("bubble.custom"), stranger=register("bubble.custom-other");
     String owner=fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'",String.class);
@@ -150,7 +182,9 @@ class BubbleInteractionIntegrationTest {
     String assignment=a.getId();
     mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",stranger)).andExpect(status().isNotFound());
     mvc.perform(get("/api/learner/assignments/"+assignment).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.lessonConfigs.bubble.timeLimitSeconds").value(60));
-    var issued=json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",token)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    var issueRequest = post("/api/game/me/bubble-challenges").param("assignmentId",assignment)
+        .param("clientRequestId", UUID.randomUUID().toString()).header("Authorization",token);
+    var issued=json.readTree(mvc.perform(issueRequest).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
     UUID id=UUID.fromString(issued.path("clientAttemptId").asText());
     fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '2 seconds' WHERE id=?", id.toString());
     assertEquals(json.valueToTree(List.of(3,-1,2)),issued.path("input"));
@@ -161,6 +195,7 @@ class BubbleInteractionIntegrationTest {
     events.add(event(events.size()+1,"completed",1000));
     var log=header(List.of(3,-1,2),events); log.put("source","classroom");log.put("assignmentId",assignment);
     upload(token,id,log).andExpect(status().isOk());
+    mvc.perform(issueRequest).andExpect(status().isConflict());
     var outcome = read(token,id,"").path("events").get(events.size()-1).path("evaluation").path("attemptOutcome");
     assertEquals("issued_completion_replay", outcome.path("evidence").asText());
     var claim=Map.of("clientAttemptId",id,"lessonId","bubble","stage",1,"assignmentId",assignment);

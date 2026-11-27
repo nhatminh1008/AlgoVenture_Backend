@@ -119,9 +119,10 @@ public class GameController {
     public ResponseEntity<BubbleChallengeResponse> issueBubbleChallenge(Authentication authentication,
                                                                         @RequestParam(required = false) String assignmentId,
                                                                         @RequestParam(required = false) String difficulty,
-                                                                        @RequestParam(defaultValue = "false") boolean adaptiveWarmup) {
+                                                                        @RequestParam(defaultValue = "false") boolean adaptiveWarmup,
+                                                                        @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(gameService.issueBubbleChallenge(authentication, assignmentId, difficulty, adaptiveWarmup));
+                .body(gameService.issueBubbleChallenge(authentication, assignmentId, difficulty, adaptiveWarmup, clientRequestId));
     }
 
     // Gửi kết quả hoàn thành bài học và lấy tiến độ mới.

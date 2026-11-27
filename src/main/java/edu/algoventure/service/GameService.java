@@ -12,6 +12,7 @@ import edu.algoventure.dto.request.UpdateGameProfileRequest;
 import edu.algoventure.dto.response.LessonRuleResponse;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.springframework.security.core.Authentication;
 
@@ -29,7 +30,11 @@ public interface GameService {
     default BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty) {
         return issueBubbleChallenge(auth, assignmentId, difficulty, false);
     }
-    BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty, boolean adaptiveWarmup);
+    default BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty, boolean adaptiveWarmup) {
+        return issueBubbleChallenge(auth, assignmentId, difficulty, adaptiveWarmup, null);
+    }
+    BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String difficulty, boolean adaptiveWarmup,
+                                                UUID clientRequestId);
 
     GameStateResponse complete(Authentication auth, CompleteLessonRequest v);
 

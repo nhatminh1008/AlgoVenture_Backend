@@ -14,4 +14,6 @@ public class BubbleChallengeResponse {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     Integer timeLimitSeconds;
     String sortOrder;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    Long elapsedSinceIssueMs;
 }

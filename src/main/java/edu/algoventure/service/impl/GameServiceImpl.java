@@ -25,6 +25,8 @@ import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
+import edu.algoventure.model.LearningAttemptId;
+import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.GameFeatures;
@@ -37,6 +39,9 @@ import edu.algoventure.service.LessonCompletionService;
 import edu.algoventure.service.PortalService;
 
 import java.security.SecureRandom;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -44,6 +49,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
@@ -71,6 +77,7 @@ public class GameServiceImpl implements GameService {
     private final AlgorithmRepository algorithms;
     private final AccountRepository accounts;
     private final GameChallengeRepository challenges;
+    private final LearningAttemptRepository learningAttempts;
     private final GameFeatures features;
     private final LeaderboardService leaderboards;
     private final VersionedCache cache;
@@ -123,12 +130,34 @@ public class GameServiceImpl implements GameService {
 
 
     public BubbleChallengeResponse issueBubbleChallenge(Authentication auth, String assignmentId, String requestedDifficulty,
-                                                         boolean adaptiveWarmup) {
+                                                        boolean adaptiveWarmup, UUID clientRequestId) {
         String uid = user(auth);
         if (adaptiveWarmup && (assignmentId != null || requestedDifficulty == null))
             throw ApplicationException.validationFailed("Minigame khởi động AI cần độ khó và chỉ dùng cho lượt chơi cá nhân.");
         var algorithm = algorithms.findByIdAndStatus("bubble", AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
+        if (clientRequestId != null && (assignmentId == null || requestedDifficulty != null))
+            throw ApplicationException.validationFailed("Mã yêu cầu này chỉ dùng để nhận đề Bubble của lớp.");
+        // user(auth) holds the account lock through commit, including concurrent retries and log uploads.
+        String id = clientRequestId == null ? s.id() : UUID.nameUUIDFromBytes(
+                ("assigned-bubble:" + uid + ":" + clientRequestId).getBytes(StandardCharsets.UTF_8)).toString();
+        if (clientRequestId != null) {
+            var previous = challenges.findById(id);
+            if (previous.isPresent()) {
+                var challenge = previous.get();
+                var assignment = s.learnerAssignment(uid, assignmentId, "bubble");
+                if (!assignmentId.equals(challenge.getAssignmentId()) || !uid.equals(challenge.getUserId())
+                        || !"bubble".equals(challenge.getLessonId()))
+                    throw ApplicationException.resourceConflict("Mã yêu cầu đã dùng cho đề khác.");
+                s.requireAssignmentAttemptUncompleted(assignment, uid, "bubble", 1);
+                var now = Instant.now();
+                if (!challenge.acceptsSubmissionAt(now) || learningAttempts.existsById(new LearningAttemptId(uid, id)))
+                    throw ApplicationException.resourceConflict("Lượt chơi đã bắt đầu hoặc đã hết thời gian.");
+                var deck = s.decode(challenge.getInputJson(), JsonNode.class);
+                return new BubbleChallengeResponse(id, SortOrder.values(deck), challenge.getDifficulty(), challenge.getTimeLimitSeconds(),
+                        SortOrder.issued(deck), Duration.between(challenge.getIssuedAt(), now).toMillis());
+            }
+        }
         var configuration = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class));
         var pool = new ArrayList<>(IntStream.rangeClosed(1, 19).boxed().toList());
         Collections.shuffle(pool, challengeRandom);
@@ -161,11 +190,10 @@ public class GameServiceImpl implements GameService {
                 if ("descending".equals(sortOrder) ? input.get(i) < input.get(j) : input.get(i) > input.get(j)) inversions++;
         if (custom == null && (difficulty == GameDifficulty.HARD ? inversions < 8 : inversions == 0))
             Collections.reverse(input);
-        String id = s.id();
         challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(Map.of("input", input, "sortOrder", sortOrder)), timeLimitSeconds));
         return new BubbleChallengeResponse(id, input, assignmentId == null && requestedDifficulty == null ? null : difficulty.value(),
                 assignmentId == null && timeLimitSeconds == LessonConfiguration.DEFAULT_TIME_SECONDS
-                        ? null : timeLimitSeconds, sortOrder);
+                        ? null : timeLimitSeconds, sortOrder, null);
     }
 
     static int bubbleSize(GameDifficulty difficulty) {
