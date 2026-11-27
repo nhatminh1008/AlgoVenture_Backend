@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import lombok.Value;
 
@@ -30,4 +31,6 @@ public class LearnerAssignmentResponse {
   Integer maxAttempts;
   @JsonInclude(JsonInclude.Include.NON_NULL)
   Boolean allowRetake;
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  Map<String, Set<Integer>> startedLessonStages;
 }

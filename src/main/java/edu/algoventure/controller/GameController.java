@@ -87,8 +87,10 @@ public class GameController {
     // Kiểm tra người chơi có quyền mở bài học trong bài được giao hay không.
     @GetMapping("/me/assignment-lesson-access")
     public ResponseEntity<Void> checkAssignmentLessonAccess(Authentication authentication,
-                                                            @RequestParam String assignmentId, @RequestParam String lessonId) {
-        gameService.requireAssignmentLessonAccess(authentication, assignmentId, lessonId);
+                                                            @RequestParam String assignmentId, @RequestParam String lessonId,
+                                                            @RequestParam(required = false) Integer stage,
+                                                            @RequestParam(defaultValue = "false") boolean starting) {
+        gameService.requireAssignmentLessonAccess(authentication, assignmentId, lessonId, stage, starting);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 

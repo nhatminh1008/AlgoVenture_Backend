@@ -16,7 +16,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, String> {
     boolean existsByUserIdAndQuizId(String userId, String quizId);
 
-    long countByUserIdAndQuizId(String userId, String quizId);
 
     Optional<QuizAttempt> findByUserIdAndClientId(String userId, String clientId);
 

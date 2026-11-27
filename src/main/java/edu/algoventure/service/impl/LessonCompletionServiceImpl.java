@@ -117,7 +117,6 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     }
 
     var assignment = assignmentId == null ? null : portal.learnerAssignment(userId, assignmentId, lessonId);
-    if (assignment != null) portal.requireAssignmentRetakeAllowed(assignment, userId, lessonId, stage);
     boolean custom = assignment != null && usesCustomGameplay(lessonId, assignment.getLessonConfigs());
     boolean unlocksMap = !searchChallenges.supports(lessonId)
         || searchChallenges.verify(userId, request) == GameDifficulty.HARD;
@@ -154,6 +153,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (matrix) verifyMatrixCompletion(userId, attemptId, lessonId, stage, assignmentId);
     if (score != null && score.stars() == 0)
         throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian sau khi tính lỗi.");
+    if (assignment != null) portal.requireAssignmentAttemptUncompleted(assignment, userId, lessonId, stage);
     Instant completedAt = assignment == null
         ? completeMapLesson(userId, lessonId, stage, unlocksMap)
         : completeAssignedAttempt(userId, assignment, lessonId, stage, custom);

@@ -34,10 +34,10 @@ public class Assignment {
     private LocalDate due;
     @Column(name = "due_time")
     private LocalTime dueTime;
-    @Column(name = "max_attempts")
-    private Integer maxAttempts;
-    @Column(name = "allow_retake")
-    private Boolean allowRetake;
+    @Column(name = "max_attempts", nullable = false)
+    private int maxAttempts = 1;
+    @Column(name = "allow_retake", nullable = false)
+    private boolean allowRetake;
     @Column(name = "archived_at")
     private OffsetDateTime archivedAt;
     @ElementCollection
@@ -87,10 +87,8 @@ public class Assignment {
         archivedAt = at;
     }
 
-    public void configureAttempts(LocalTime dueTime, Integer maxAttempts, Boolean allowRetake) {
+    public void configureDeadline(LocalTime dueTime) {
         this.dueTime = dueTime;
-        this.maxAttempts = maxAttempts;
-        this.allowRetake = allowRetake;
     }
 
     public void close() {

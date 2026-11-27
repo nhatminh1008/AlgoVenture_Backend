@@ -123,13 +123,12 @@ class SharedGameIntegrationTest {
     var learner = register("deadline-" + lesson + "-" + assigned + "@example.test");
     String user = learner.path("userId").asText();
     String token = bearer(learner);
-    String assignmentId = null;
+    String teacher = null;
+    String classroom = null;
     if (assigned) {
-      String teacher = fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'", String.class);
-      String classroom = classrooms.save(teacher, null, new SaveClassroomRequest("Deadline QA", "", ClassroomLevel.BASIC)).getId();
+      teacher = fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'", String.class);
+      classroom = classrooms.save(teacher, null, new SaveClassroomRequest("Deadline QA", "", ClassroomLevel.BASIC)).getId();
       fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), classroom, user);
-      assignmentId = assignments.save(teacher, null, new SaveAssignmentRequest(classroom, "Deadline QA", "",
-          AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of(lesson))).getId();
     } else if ("binary".equals(lesson)) {
       submitSearch(token, searchCompletion(issueMapChallenge(token, "search", "linear", "hard"), "linear"))
           .andExpect(status().isOk());
@@ -142,6 +141,9 @@ class SharedGameIntegrationTest {
       } else {
         var request = post("/api/game/me/search-challenges").header("Authorization", token)
             .param("lessonId", lesson).param("difficulty", "hard");
+        String assignmentId = assigned ? assignments.save(teacher, null,
+            new SaveAssignmentRequest(classroom, "Deadline QA " + i, "",
+                AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of(lesson))).getId() : null;
         if (assigned) request.param("assignmentId", assignmentId);
         var deck = json.readTree(mvc.perform(request).andExpect(status().isCreated())
             .andReturn().getResponse().getContentAsString());
@@ -178,10 +180,9 @@ class SharedGameIntegrationTest {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void assignmentRetakePolicyAppliesToPreviouslyIssuedChallenges(boolean allowRetake) throws Exception {
-    var learner = register("assignment-retake-" + allowRetake + "@example.test");
+  @Test
+  void onlyOneOfThePreviouslyIssuedChallengesCanComplete() throws Exception {
+    var learner = register("assignment-retake@example.test");
     String userId = learner.path("userId").asText();
     String token = bearer(learner);
     String teacher = fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'", String.class);
@@ -189,27 +190,26 @@ class SharedGameIntegrationTest {
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), classroom, userId);
     var assignment = new SaveAssignmentRequest(classroom, "Retake QA", "", AssignmentStatus.ACTIVE,
         LocalDate.now().plusDays(7), List.of("linear"));
-    assignment.setAllowRetake(allowRetake);
     String assignmentId = assignments.save(teacher, null, assignment).getId();
+    var deck = json.readTree(mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
+        .param("lessonId", "linear").param("difficulty", "hard").param("assignmentId", assignmentId))
+        .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    var claim = new LinkedHashMap<>(searchCompletion(deck, "linear"));
+    claim.put("assignmentId", assignmentId);
 
-    var claims = new ArrayList<Map<String, Object>>();
-    for (int i = 0; i < 2; i++) {
-      var deck = json.readTree(mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
-          .param("lessonId", "linear").param("difficulty", "hard").param("assignmentId", assignmentId))
-          .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
-      var claim = new LinkedHashMap<>(searchCompletion(deck, "linear"));
-      claim.put("assignmentId", assignmentId);
-      claims.add(claim);
-    }
+    // Recreate the state of a learner with two decks issued before the single-attempt rule.
+    var olderOpenAttempt = store.id();
+    fixtures.update("""
+        INSERT INTO game_challenges(id,user_id,lesson_id,assignment_id,difficulty,input_json,issued_at,time_limit_seconds)
+        SELECT ?,user_id,lesson_id,assignment_id,difficulty,input_json,issued_at,time_limit_seconds
+        FROM game_challenges WHERE id=?
+        """, olderOpenAttempt, deck.path("clientAttemptId").asText());
+    var otherClaim = new LinkedHashMap<>(claim);
+    otherClaim.put("clientAttemptId", olderOpenAttempt);
 
-    submitSearch(token, claims.getFirst()).andExpect(status().isOk());
-    if (!allowRetake) {
-      mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
-          .param("lessonId", "linear").param("difficulty", "hard").param("assignmentId", assignmentId))
-          .andExpect(status().isConflict());
-    }
-    submitSearch(token, claims.getFirst()).andExpect(status().isOk());
-    submitSearch(token, claims.getLast()).andExpect(allowRetake ? status().isOk() : status().isConflict());
+    submitSearch(token, claim).andExpect(status().isOk());
+    submitSearch(token, claim).andExpect(status().isOk());
+    submitSearch(token, otherClaim).andExpect(status().isConflict());
     assertEquals(1, fixtures.scalar(
         "SELECT count(*) FROM completion_records WHERE assignment_id=? AND user_id=? AND award_recorded",
         Integer.class, assignmentId, userId));

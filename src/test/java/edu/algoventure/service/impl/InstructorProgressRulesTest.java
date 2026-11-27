@@ -44,7 +44,7 @@ class InstructorProgressRulesTest {
         var assignment = new Assignment("set", "class",
                 new AssignmentTemplate("template", "instructor", "Set", "", "[]", "{}"),
                 AssignmentStatus.ACTIVE, due, List.of("student"), null);
-        assignment.configureAttempts(time, 2, false);
+        assignment.configureDeadline(time);
         assertEquals(cutoff, ClassroomDeadline.cutoff(due, time));
         assertEquals(Timing.DUE_SOON, at(assignment, cutoff.minusNanos(1)));
         assertEquals(Timing.OVERDUE, at(assignment, cutoff));

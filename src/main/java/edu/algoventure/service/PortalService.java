@@ -60,5 +60,5 @@ public interface PortalService {
 
     AssignmentResponse learnerAssignmentForAttempt(String uid, String id, String lesson, int stage);
 
-    void requireAssignmentRetakeAllowed(AssignmentResponse assignment, String uid, String lesson, int stage);
+    void requireAssignmentAttemptUncompleted(AssignmentResponse assignment, String uid, String lesson, int stage);
 }

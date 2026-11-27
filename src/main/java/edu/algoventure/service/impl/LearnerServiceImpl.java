@@ -28,6 +28,7 @@ import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.ClassroomRepository;
 import edu.algoventure.repository.EnrollmentRepository;
+import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.QuizAttemptRepository;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.AccountService;
@@ -60,6 +61,7 @@ public class LearnerServiceImpl implements LearnerService {
   private final AssignmentRepository assignments;
   private final CompletionRecordRepository completions;
   private final AcceptedAttemptRepository acceptedAttempts;
+  private final GameChallengeRepository gameChallenges;
   private final QuizRepository quizzes;
   private final QuizAttemptRepository attempts;
   private final AchievementService achievements;
@@ -123,9 +125,8 @@ public class LearnerServiceImpl implements LearnerService {
       throw ApplicationException.validationFailed("Bài đã quá hạn. Không thể nộp thêm lượt làm bài.");
   }
 
-  private void requireQuizAttemptAvailable(QuizResponse quiz, String userId) {
-    Integer limit = Boolean.FALSE.equals(quiz.getAllowRetake()) ? Integer.valueOf(1) : quiz.getMaxAttempts();
-    if (limit != null && attempts.countByUserIdAndQuizId(userId, quiz.getId()) >= limit)
+  private void requireQuizAttemptAvailable(String quizId, String userId) {
+    if (attempts.existsByUserIdAndQuizId(userId, quizId))
       throw ApplicationException.resourceConflict("No quiz attempts remaining.");
   }
 
@@ -136,7 +137,7 @@ public class LearnerServiceImpl implements LearnerService {
     return new LearnerAssignmentResponse(quiz.getId(), quiz.getClassId(), quiz.getTitle(), quiz.getDescription(),
         deadline(quiz.getDue(), quiz.getDueTime()), "quiz", List.of(), questions, null, null, null,
         quiz.getArchivedAt() == null ? classArchivedAt : quiz.getArchivedAt(),
-        quiz.getDueTime() != null, quiz.getMaxAttempts(), quiz.getAllowRetake());
+        quiz.getDueTime() != null, quiz.getMaxAttempts(), quiz.getAllowRetake(), null);
   }
 
   private int correctIndex(QuizQuestionResponse question) {
@@ -148,12 +149,12 @@ public class LearnerServiceImpl implements LearnerService {
   }
 
   private LearnerAssignmentResponse challengeItem(AssignmentResponse assignment, List<String> completed,
-      LessonCompletionSnapshot progress, String classArchivedAt) {
+      LessonCompletionSnapshot progress, String classArchivedAt, Map<String, Set<Integer>> startedStages) {
     return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
         assignment.getDescription(), deadline(assignment.getDue(), assignment.getDueTime()), "challenge", assignment.getLessonIds(),
         List.of(), assignment.getLessonConfigs(), completed, progress == null ? null : progress.linkedLevels(),
         assignment.getArchivedAt() == null ? classArchivedAt : assignment.getArchivedAt(),
-        assignment.getDueTime() != null, assignment.getMaxAttempts(), assignment.getAllowRetake());
+        assignment.getDueTime() != null, assignment.getMaxAttempts(), assignment.getAllowRetake(), startedStages);
   }
 
   private Assignment visibleAssignment(String uid, String id) {
@@ -187,10 +188,11 @@ public class LearnerServiceImpl implements LearnerService {
     var byAssignment = completions.findAllByAssignmentIdInAndUserId(assignmentIds, uid).stream()
         .collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));
     var linkedProgress = linkedAssignmentProgress(uid, assignmentIds);
+    var starts = assignmentStarts(uid, assignmentIds);
     for (Assignment assignment : active) {
       result.add(challengeItem(s.assignment(assignment),
           completedLessons(byAssignment.getOrDefault(assignment.getId(), List.of())),
-          linkedProgress.get(assignment.getId()), archivedAt));
+          linkedProgress.get(assignment.getId()), archivedAt, starts.getOrDefault(assignment.getId(), Map.of())));
     }
     return result;
   }
@@ -207,14 +209,15 @@ public class LearnerServiceImpl implements LearnerService {
       var expiry = ClassroomDeadline.cutoff(entity.getDue(), entity.getDueTime());
       boolean open = archivedAt == null && entity.getArchivedAt() == null && entity.getStatus() == QuizStatus.PUBLISHED
           && (expiry == null || Instant.now().isBefore(expiry));
-      if (open) requireQuizAttemptAvailable(response, uid);
-      boolean legacyReview = entity.getAllowRetake() == null && entity.getMaxAttempts() == null;
-      return quizItem(response, (!open || legacyReview) && attempts.existsByUserIdAndQuizId(uid, id), archivedAt);
+      boolean submitted = attempts.existsByUserIdAndQuizId(uid, id);
+      if (open && submitted) throw ApplicationException.resourceConflict("No quiz attempts remaining.");
+      return quizItem(response, submitted, archivedAt);
     }
     var assignment = visibleAssignment(uid, id);
     return challengeItem(s.assignment(assignment),
         completedLessons(completions.findAllByAssignmentIdAndUserId(id, uid)),
-        linkedAssignmentProgress(uid, List.of(id)).get(id), classArchivedAt(assignment.getClassId()));
+        linkedAssignmentProgress(uid, List.of(id)).get(id), classArchivedAt(assignment.getClassId()),
+        assignmentStarts(uid, List.of(id)).getOrDefault(id, Map.of()));
   }
 
 
@@ -225,6 +228,18 @@ public class LearnerServiceImpl implements LearnerService {
 
   private List<String> completedLessons(List<CompletionRecord> entries) {
     return entries.stream().map(CompletionRecord::getLessonId).filter(s.catalog()::isCurrent).toList();
+  }
+
+  private Map<String, Map<String, Set<Integer>>> assignmentStarts(String userId, List<String> assignmentIds) {
+    if (assignmentIds.isEmpty()) return Map.of();
+    return gameChallenges.findAssignmentStarts(userId, assignmentIds).stream()
+        .collect(Collectors.groupingBy(GameChallengeRepository.AssignmentStart::getAssignmentId,
+            Collectors.groupingBy(GameChallengeRepository.AssignmentStart::getLessonId,
+                Collectors.mapping(start -> !start.getLessonId().startsWith("linked-") ? 1 : switch (start.getDifficulty()) {
+                  case "easy" -> 1;
+                  case "medium" -> 2;
+                  default -> 3;
+                }, Collectors.toSet()))));
   }
 
   private Map<String, LessonCompletionSnapshot> linkedAssignmentProgress(String userId, List<String> assignmentIds) {
@@ -263,7 +278,7 @@ public class LearnerServiceImpl implements LearnerService {
       throw ApplicationException.resourceConflict("Bài giao đã đóng.");
     var quiz = s.quiz(quizRow.get());
     beforeDue(quiz);
-    requireQuizAttemptAvailable(quiz, uid);
+    requireQuizAttemptAvailable(id, uid);
     var questions = quiz.getQuestions();
         Map<String, Integer> input = new HashMap<>();
     Set<String> ids = questions.stream().map(QuizQuestionResponse::getId).collect(Collectors.toSet());

@@ -174,7 +174,9 @@ class AssignmentCloseIntegrationTest {
           .param("assignmentId", id).param("lessonId", "graph-basics");
       mvc.perform(access).andExpect(status().isNoContent());
       var accepted = challenge(data, id);
-      var pending = challenge(data, id);
+      mvc.perform(graphIssue(data, id)).andExpect(status().isConflict());
+      var pending = new HashMap<>(accepted);
+      pending.put("clientAttemptId", UUID.randomUUID().toString());
       String logId = UUID.randomUUID().toString();
       var start = gameplay(id, List.of(gameplayEvent(1, "action")));
       upload(data, logId, start).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
@@ -224,23 +226,46 @@ class AssignmentCloseIntegrationTest {
     try (var data = scenario()) {
       String quiz = data.quiz("Published");
       var original = quizClaim(0);
-      var first = read(quizRequest(data, quiz, original), 201);
-      assertEquals(100, first.path("scorePercent").asInt());
-      var next = quizClaim(1);
-      race(closeFirst, () -> httpStatus(close(data, quiz)), () -> httpStatus(mvc.perform(quizRequest(data, quiz, next))), 201);
-      assertEquals(closeFirst ? 1 : 2, count("quiz_attempts", "quiz_id", quiz));
+      race(closeFirst, () -> httpStatus(close(data, quiz)), () -> httpStatus(mvc.perform(quizRequest(data, quiz, original))), 201);
+      assertEquals(closeFirst ? 0 : 1, count("quiz_attempts", "quiz_id", quiz));
       mvc.perform(quizRequest(data, quiz, quizClaim(0))).andExpect(status().isConflict());
-      assertEquals(first, read(quizRequest(data, quiz, original), 201));
-      var changed = new HashMap<>(original);
-      changed.put("answers", List.of(Map.of("questionId", "q", "selectedIndex", 1)));
-      assertEquals(first, read(quizRequest(data, quiz, changed), 201));
       var history = read(get("/api/learner/assignments/" + quiz + "/attempts").header("Authorization", data.token), 200);
-      assertEquals(first, history.get(history.size() - 1));
-      assertEquals(100, classProgress(data).path("score").asInt());
+      if (closeFirst) {
+        assertTrue(history.isEmpty());
+        mvc.perform(quizRequest(data, quiz, original)).andExpect(status().isConflict());
+      } else {
+        var first = history.get(0);
+        assertEquals(100, first.path("scorePercent").asInt());
+        assertEquals(first, read(quizRequest(data, quiz, original), 201));
+        var changed = new HashMap<>(original);
+        changed.put("answers", List.of(Map.of("questionId", "q", "selectedIndex", 1)));
+        assertEquals(first, read(quizRequest(data, quiz, changed), 201));
+        assertEquals(100, classProgress(data).path("score").asInt());
+      }
       close(data, quiz).andExpect(status().isNoContent());
       mvc.perform(put("/api/instructor/quizzes/" + quiz).session(data.teacher).with(csrf())
           .contentType("application/json").content(json.writeValueAsString(quizBody(data.cid, "Published"))))
           .andExpect(status().isBadRequest());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void concurrentNewAttemptsConsumeExactlyOneSlot(boolean quiz) throws Exception {
+    try (var data = scenario(); var handles = Executors.newVirtualThreadPerTaskExecutor()) {
+      String id = quiz ? data.quiz("Published") : data.challenge("Active");
+      var ready = new CountDownLatch(2);
+      Callable<Integer> start = () -> {
+        var request = quiz ? quizRequest(data, id, quizClaim(0)) : graphIssue(data, id);
+        ready.countDown();
+        if (!ready.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Attempt start gate timed out");
+        return mvc.perform(request).andReturn().getResponse().getStatus();
+      };
+      var first = handles.submit(start);
+      var second = handles.submit(start);
+      assertEquals(List.of(201, 409), List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS))
+          .stream().sorted().toList());
+      assertEquals(1, count(quiz ? "quiz_attempts" : "game_challenges", quiz ? "quiz_id" : "assignment_id", id));
     }
   }
 

@@ -191,7 +191,7 @@ public class PortalServiceImpl implements PortalService {
     @Override
     public AssignmentResponse assignment(Assignment value) {
     return new AssignmentResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
-        value.getStatus().value(), Objects.toString(value.getDue(), ""), value.getDueTime(), value.getMaxAttempts(), value.getAllowRetake(),
+        value.getStatus().value(), Objects.toString(value.getDue(), ""), value.getDueTime(), value.getMaxAttempts(), value.isAllowRetake(),
         decode(value.getLessonIds(), new TypeReference<>() {}),
         decode(value.getLessonConfigs(), new TypeReference<>() {}), archiveTime(value.getArchivedAt()),
         value.getAssignmentTemplate().getId(), value.getRecipientUserIds().size());
@@ -200,7 +200,7 @@ public class PortalServiceImpl implements PortalService {
   @Override
   public QuizResponse quiz(Quiz value) {
     return new QuizResponse(value.getId(), value.getClassId(), value.getTitle(), value.getDescription(),
-                value.getStatus().value(), Objects.toString(value.getDue(), ""), value.getDueTime(), value.getMaxAttempts(), value.getAllowRetake(),
+                value.getStatus().value(), Objects.toString(value.getDue(), ""), value.getDueTime(), value.getMaxAttempts(), value.isAllowRetake(),
                 decode(value.getQuestions(), new TypeReference<>() {
         }),
         value.getCreatedAt().toInstant().toString(), value.getUpdatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
@@ -327,7 +327,7 @@ public class PortalServiceImpl implements PortalService {
 
     @Override
     public AssignmentResponse learnerAssignment(String userId, String assignmentId, String lessonId, boolean requireOpen) {
-    // All write paths acquire the classroom before its assignment or quiz.
+    // Acquire the classroom before its assignment or quiz.
     Classroom classroom = classrooms.lockForAssignment(assignmentId, userId).orElseThrow(ResourceNotFoundException::new);
     Assignment assignment = assignments.lockForSubmission(assignmentId, userId)
         .filter(row -> row.getStatus() != AssignmentStatus.DRAFT).orElseThrow(ResourceNotFoundException::new);
@@ -346,25 +346,26 @@ public class PortalServiceImpl implements PortalService {
 
   @Override
   public AssignmentResponse learnerAssignmentForAttempt(String userId, String assignmentId, String lessonId, int stage) {
+    // Serialize issuance until the challenge is saved, in the same lock order as completion.
+    accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
     var assignment = learnerAssignment(userId, assignmentId, lessonId);
-    requireAssignmentRetakeAllowed(assignment, userId, lessonId, stage);
-    var limit = assignment.getMaxAttempts();
-    if (limit != null) {
-      // Linked-list lessons issue a separate challenge for each required stage.
-      long issued = lessonId.startsWith("linked-")
-          ? gameChallenges.countByAssignmentIdAndUserIdAndLessonIdAndDifficulty(assignmentId, userId, lessonId,
-              switch (stage) { case 1 -> "easy"; case 2 -> "medium"; default -> "hard"; })
-          : gameChallenges.countByAssignmentIdAndUserIdAndLessonId(assignmentId, userId, lessonId);
-      if (issued >= limit) throw ApplicationException.resourceConflict("No attempts remaining for this challenge.");
-    }
+    requireAssignmentAttemptUncompleted(assignment, userId, lessonId, stage);
+    // Linked-list lessons issue one challenge for each required stage.
+    boolean issued = lessonId.startsWith("linked-")
+        ? gameChallenges.existsByAssignmentIdAndUserIdAndLessonIdAndDifficulty(assignmentId, userId, lessonId,
+            switch (stage) { case 1 -> "easy"; case 2 -> "medium"; default -> "hard"; })
+        : gameChallenges.existsByAssignmentIdAndUserIdAndLessonId(assignmentId, userId, lessonId);
+    if (issued) throw ApplicationException.resourceConflict("No attempts remaining for this challenge.");
     return assignment;
   }
 
   @Override
-  public void requireAssignmentRetakeAllowed(AssignmentResponse assignment, String userId, String lessonId, int stage) {
-    if (Boolean.FALSE.equals(assignment.getAllowRetake())
-        && acceptedAttempts.existsByAssignmentIdAndUserIdAndLessonIdAndStageAndReceiptRecordedTrue(
-            assignment.getId(), userId, lessonId, stage))
-      throw ApplicationException.resourceConflict("This challenge is complete and retakes are disabled.");
+  public void requireAssignmentAttemptUncompleted(AssignmentResponse assignment, String userId, String lessonId, int stage) {
+    if (acceptedAttempts.existsByAssignmentIdAndUserIdAndLessonIdAndStageAndReceiptRecordedTrue(
+            assignment.getId(), userId, lessonId, stage)
+        || assignment.getLessonIds().stream().filter(id -> CatalogService.currentLessons(id).contains(lessonId))
+            .anyMatch(id -> assignmentCompletions.findByAssignmentIdAndUserIdAndLessonId(assignment.getId(), userId, id)
+                .filter(CompletionRecord::isAwardRecorded).isPresent()))
+      throw ApplicationException.resourceConflict("This challenge has already been completed.");
   }
 }

@@ -66,13 +66,13 @@ public class QuizServiceImpl implements QuizService {
             if (entity.getStatus() != QuizStatus.DRAFT)
                 throw ApplicationException.validationFailed("Nội dung đã công bố được giữ nguyên.");
             entity.update(request.getTitle().trim(), request.getDescription(), request.getStatus(), request.getDue(), portal.encode(request.getQuestions()));
-            entity.configureAttempts(request.getDueTime(), request.getMaxAttempts(), request.getAllowRetake());
+            entity.configureDeadline(request.getDueTime());
             quizzes.saveAndFlush(entity);
         } else {
             quizId = portal.id();
             var entity = new Quiz(quizId, request.getClassId(), request.getTitle().trim(), request.getDescription(),
                     request.getStatus(), request.getDue(), portal.encode(request.getQuestions()));
-            entity.configureAttempts(request.getDueTime(), request.getMaxAttempts(), request.getAllowRetake());
+            entity.configureDeadline(request.getDueTime());
             quizzes.saveAndFlush(entity);
         }
         auditService.log(owner, "quiz.save");

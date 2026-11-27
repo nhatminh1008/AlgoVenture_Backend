@@ -30,10 +30,10 @@ public class Quiz {
     private LocalDate due;
     @Column(name = "due_time")
     private LocalTime dueTime;
-    @Column(name = "max_attempts")
-    private Integer maxAttempts;
-    @Column(name = "allow_retake")
-    private Boolean allowRetake;
+    @Column(name = "max_attempts", nullable = false)
+    private int maxAttempts = 1;
+    @Column(name = "allow_retake", nullable = false)
+    private boolean allowRetake;
     @Column(nullable = false, columnDefinition = "TEXT")
     private String questions;
     @Column(name = "created_at", nullable = false)
@@ -60,10 +60,8 @@ public class Quiz {
         this.questions = questions;
     }
 
-    public void configureAttempts(LocalTime dueTime, Integer maxAttempts, Boolean allowRetake) {
+    public void configureDeadline(LocalTime dueTime) {
         this.dueTime = dueTime;
-        this.maxAttempts = maxAttempts;
-        this.allowRetake = allowRetake;
     }
 
     public void close() {

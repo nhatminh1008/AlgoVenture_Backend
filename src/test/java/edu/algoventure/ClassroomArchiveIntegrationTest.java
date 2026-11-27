@@ -117,7 +117,8 @@ class ClassroomArchiveIntegrationTest {
     String quiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "History quiz")), 201).path("id").asText();
     String secondQuiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Open until archive")), 201).path("id").asText();
     var accepted = graphProof(challenge, learner);
-    var pending = graphProof(challenge, learner);
+    var pending = new java.util.HashMap<>(accepted);
+    pending.put("clientAttemptId", UUID.randomUUID().toString());
     submitGraph(accepted, learner).andExpect(status().isOk());
     var quizClaim = quizClaim();
     var quizResult = read(quizSubmit(quiz, quizClaim, learner), 201);
@@ -181,7 +182,7 @@ class ClassroomArchiveIntegrationTest {
     read(write(put(lockPath), admin, Map.of("locked", false)), 200);
     mvc.perform(gameAccess).andExpect(status().isNoContent());
     submitGraph(openProof, learner).andExpect(status().isOk());
-    mvc.perform(quizSubmit(secondQuiz, quizClaim(), learner)).andExpect(status().isCreated());
+    mvc.perform(quizSubmit(secondQuiz, quizClaim(), learner)).andExpect(status().isConflict());
     mvc.perform(graphIssue(challenge, learner)).andExpect(status().isConflict());
     mvc.perform(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", outsider))
         .andExpect(status().isCreated());

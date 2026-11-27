@@ -133,14 +133,16 @@ class SortOrderIntegrationTest {
         var auth=new UsernamePasswordAuthenticationToken("sort-direction@example.test","");
         assertEquals("ascending",delivered.getLessonConfigs().get("selection").get("sortOrder"));
         assertEquals("ascending",game.issueBubbleChallenge(auth,delivered.getId(),null).getSortOrder());
+        var issued = new LinkedHashMap<String, SortChallengeService.IssuedSortChallenge>();
         for(String lesson:lessons.subList(1,lessons.size())) {
             assertEquals("descending",sorts.issue(auth,lesson,null,GameDifficulty.HARD).sortOrder());
-            assertEquals("ascending",sorts.issue(auth,lesson,delivered.getId(),GameDifficulty.HARD).sortOrder());
+            var challenge = sorts.issue(auth,lesson,delivered.getId(),GameDifficulty.HARD);
+            assertEquals("ascending", challenge.sortOrder());
+            issued.put(lesson, challenge);
         }
-        var issued=sorts.issue(auth,"selection",delivered.getId(),GameDifficulty.HARD);
         var request=new CompleteLessonRequest();
         request.setLessonId("selection"); request.setAssignmentId(delivered.getId());
-        request.setClientAttemptId(UUID.fromString(issued.clientAttemptId()));
+        request.setClientAttemptId(UUID.fromString(issued.get("selection").clientAttemptId()));
         request.setActions(List.of(new GameplayActionRequest("select",2)));
         assertThrows(RuntimeException.class,()->sorts.verify(learner,request));
         request.setActions(List.of(new GameplayActionRequest("select",1),new GameplayActionRequest("select",2)));

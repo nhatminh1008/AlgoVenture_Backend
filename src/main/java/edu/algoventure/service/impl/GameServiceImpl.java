@@ -104,10 +104,12 @@ public class GameServiceImpl implements GameService {
     }
 
     @Override
-    public void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId) {
+    public void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId, Integer stage, boolean starting) {
         String userId = users.idByEmail(auth.getName());
-        if (lessonId.startsWith("linked-")) s.learnerAssignment(userId, assignmentId, lessonId);
-        else s.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1);
+        if (stage != null && (stage < 1 || stage > 3 || stage != 1 && !lessonId.startsWith("linked-")))
+            throw ApplicationException.validationFailed("Chặng của bài giao không hợp lệ.");
+        if (starting) s.learnerAssignmentForAttempt(userId, assignmentId, lessonId, stage == null ? 1 : stage);
+        else s.learnerAssignment(userId, assignmentId, lessonId);
         if (algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty())
             throw new ResourceNotFoundException();
     }

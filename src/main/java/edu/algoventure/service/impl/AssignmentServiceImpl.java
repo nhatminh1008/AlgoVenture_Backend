@@ -103,7 +103,7 @@ public class AssignmentServiceImpl implements AssignmentService {
       assignment = assignments.save(new Assignment(portal.id(), request.getClassId(), template, request.getStatus(),
           request.getDue(), recipientUserIds, null));
     }
-    assignment.configureAttempts(request.getDueTime(), request.getMaxAttempts(), request.getAllowRetake());
+    assignment.configureDeadline(request.getDueTime());
     if (delivering) assignment.getAssignmentTemplate().lock(OffsetDateTime.now(ZoneOffset.UTC));
     auditService.log(owner, "assignment.save");
     return portal.assignment(assignment);
@@ -175,8 +175,6 @@ public class AssignmentServiceImpl implements AssignmentService {
       var assignment = existing.get();
       if (!classroomId.equals(assignment.getClassId()) || !template.getId().equals(assignment.getAssignmentTemplate().getId())
           || !request.due().equals(assignment.getDue()) || !Objects.equals(request.dueTime(), assignment.getDueTime())
-          || !Objects.equals(request.maxAttempts(), assignment.getMaxAttempts())
-          || !Objects.equals(request.allowRetake(), assignment.getAllowRetake())
           || !recipientUserIds.equals(assignment.getRecipientUserIds())) {
         throw ApplicationException.resourceConflict("Mã giao bài đã được dùng với thông tin khác.");
       }
@@ -201,7 +199,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     template.lock(OffsetDateTime.now(ZoneOffset.UTC));
     var assignment = new Assignment(portal.id(), classroomId, template, AssignmentStatus.ACTIVE,
         request.due(), recipientUserIds, request.deliveryRequestId());
-    assignment.configureAttempts(request.dueTime(), request.maxAttempts(), request.allowRetake());
+    assignment.configureDeadline(request.dueTime());
     assignments.saveAndFlush(assignment);
     auditService.log(instructorId, "assignment.deliver");
     return portal.assignment(assignment);

@@ -22,7 +22,7 @@ public interface GameService {
 
     List<LessonRuleResponse> lessonRules();
 
-    void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId);
+    void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId, Integer stage, boolean starting);
 
     GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v);
 
