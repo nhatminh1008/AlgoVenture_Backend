@@ -3,6 +3,7 @@ package edu.algoventure.repository;
 import edu.algoventure.model.AcceptedAttempt;
 import edu.algoventure.model.AcceptedAttemptId;
 
+import java.time.Instant;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -23,7 +24,7 @@ public interface AcceptedAttemptRepository extends JpaRepository<AcceptedAttempt
 
   @Query("""
       select attempt.assignmentId as assignmentId, attempt.lessonId as lessonId,
-             max(coalesce(attempt.timeScore, attempt.score)) as score
+             max(coalesce(attempt.timeScore, attempt.score)) as score, max(attempt.completedAt) as latestGradedAt
       from AcceptedAttempt attempt
       where attempt.userId = :userId and attempt.assignmentId in :assignmentIds
         and attempt.receiptRecorded = true and attempt.completedAt is not null
@@ -36,6 +37,7 @@ public interface AcceptedAttemptRepository extends JpaRepository<AcceptedAttempt
     String getAssignmentId();
     String getLessonId();
     Integer getScore();
+    Instant getLatestGradedAt();
   }
 
   @Query(value = """

@@ -14,8 +14,14 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerResponse;
 import org.springframework.web.util.UriComponentsBuilder;
 
 class PortalJdbcSessionIntegrationTest {
@@ -79,6 +85,17 @@ class PortalJdbcSessionIntegrationTest {
                 var current = send(client, request(origin, "/api/auth/me").header("Cookie", sessionCookie).GET());
                 assertEquals(200, current.statusCode());
                 assertEquals("admin", json.readTree(current.body()).get("role").asText());
+                var serverFailure = send(client, request(origin, "/api/admin/session-error-check")
+                        .header("Cookie", sessionCookie).GET());
+                assertEquals(500, serverFailure.statusCode());
+                assertEquals(500, json.readTree(serverFailure.body()).path("status").asInt());
+                assertFalse(serverFailure.body().contains("Simulated data source failure"));
+                assertEquals(403, send(client, request(origin, "/error").header("Cookie", sessionCookie).GET())
+                        .statusCode());
+                assertEquals(403, send(client, request(origin, "/api/instructor/assignment-templates")
+                        .header("Cookie", sessionCookie).GET()).statusCode());
+                assertEquals(200, send(client, request(origin, "/api/auth/me").header("Cookie", sessionCookie).GET())
+                        .statusCode());
                 // A cancelled OAuth callback exercises saved state without contacting Google.
                 var callback = send(client, request(origin, "/api/auth/google/callback?error=access_denied&state=" + googleState)
                         .header("Cookie", googleCookie).GET());
@@ -120,11 +137,22 @@ class PortalJdbcSessionIntegrationTest {
 
     private ServletWebServerApplicationContext startBackend() {
         return (ServletWebServerApplicationContext) new SpringApplicationBuilder(AlgoVentureApplication.class)
+                .sources(ErrorProbe.class)
                 .profiles("test")
                 .run("--spring.autoconfigure.exclude=", "--server.address=127.0.0.1", "--server.port=0",
                         "--server.servlet.session.cookie.secure=true",
                         "--app.auth.google.portal-client-id=portal-test", "--app.auth.google.portal-client-secret=test",
                         "--app.auth.game-jwt.local-directory=" + jwtDirectory);
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ErrorProbe {
+        @Bean
+        RouterFunction<ServerResponse> sessionErrorProbe() {
+            return RouterFunctions.route().GET("/api/admin/session-error-check", request -> {
+                throw new DataAccessResourceFailureException("Simulated data source failure");
+            }).build();
+        }
     }
 
     private static int storedGoogleAttempts(ServletWebServerApplicationContext backend, String cookie) {

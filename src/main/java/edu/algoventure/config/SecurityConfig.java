@@ -29,6 +29,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.csrf.*;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.AndRequestMatcher;
+import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Configuration
@@ -59,8 +62,12 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain security(HttpSecurity http, AccountService users, ObjectMapper json,
-                                        @Value("${app.auth.password-reset.enabled:false}") boolean passwordResetEnabled) throws Exception {
+                                        @Value("${app.auth.password-reset.enabled:false}") boolean passwordResetEnabled,
+                                        @Value("${server.error.path:${error.path:/error}}") String errorPath) throws Exception {
         var csrf = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        // Let Boot render errors from failed requests while keeping direct requests subject to authorization.
+        var internalError = new AndRequestMatcher(new DispatcherTypeRequestMatcher(DispatcherType.ERROR),
+                PathPatternRequestMatcher.withDefaults().matcher(errorPath));
         http.csrf(
                         c ->
                                 c.csrfTokenRepository(csrf)
@@ -70,7 +77,8 @@ public class SecurityConfig {
                             var reset = a.requestMatchers(HttpMethod.POST, PASSWORD_RESET_PATHS);
                             if (passwordResetEnabled) reset.permitAll();
                             else reset.denyAll();
-                            a.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health")
+                            a.requestMatchers(internalError).permitAll()
+                                        .requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health")
                                         .permitAll()
                                         .requestMatchers(HttpMethod.GET, "/api/auth/google", "/api/auth/google/callback",
                                                 "/api/auth/google/onboarding")

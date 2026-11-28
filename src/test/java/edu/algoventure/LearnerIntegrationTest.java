@@ -875,6 +875,83 @@ class LearnerIntegrationTest {
   }
 
   @Test
+  void quizLibraryDraftsAreIndependentAndDeliveriesKeepSeparateScores() throws Exception {
+    var admin = login("admin@algoventure.edu", "Admin@Test123");
+    String ownerEmail = "quiz-library-owner@example.test";
+    postJson("/api/admin/users", admin, Map.of("email", ownerEmail, "name", "Quiz author",
+        "password", "Instructor@Test123", "role", "instructor", "status", "Active"));
+    var teacher = login(ownerEmail, "Instructor@Test123");
+    var otherTeacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    assertTrue(getJson("/api/instructor/state", teacher).path("classes").isEmpty());
+
+    String library = "/api/instructor/quiz-templates";
+    var draft = postJson(library, teacher, Map.of("title", "Reusable quiz", "description", "", "questions", List.of()));
+    String templateId = draft.path("id").asText();
+    assertFalse(draft.path("locked").asBoolean());
+    assertEquals(draft, getJson(library, teacher).get(0));
+    assertTrue(getJson(library, otherTeacher).isEmpty());
+    var question = Map.of("id", "q", "prompt", "Pick A", "options",
+        List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
+        "correctOptionId", "a", "explanation", "", "points", 4);
+    var content = Map.of("title", "Reusable quiz", "description", "", "questions", List.of(question));
+    var update = put(library + "/" + templateId).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(content));
+    mvc.perform(update.session(otherTeacher)).andExpect(status().isNotFound());
+
+    var a = postJson("/api/instructor/classes", teacher, Map.of("name", "Quiz room A", "description", "", "level", "basic"));
+    var b = postJson("/api/instructor/classes", teacher, Map.of("name", "Quiz room B", "description", "", "level", "basic"));
+    String classA = a.path("id").asText(), classB = b.path("id").asText();
+    String email = "quiz-library-recipient@example.test";
+    String token = learner(email), excluded = learner("quiz-library-excluded@example.test");
+    for (var classroom : List.of(a, b)) {
+      postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
+      postJson("/api/learner/classes/join", excluded, Map.of("code", classroom.path("inviteCode").asText()));
+    }
+    String student = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
+    String classPath = "/api/instructor/classes/";
+    var requestA = new HashMap<String, Object>(Map.of("quizTemplateId", templateId, "due", "2099-12-01",
+        "recipientUserIds", List.of(student), "deliveryRequestId", UUID.randomUUID()));
+    String deliveriesA = classPath + classA + "/quiz-deliveries";
+    mvc.perform(post(deliveriesA).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(requestA))).andExpect(status().isBadRequest());
+    assertFalse(getJson(library, teacher).get(0).path("locked").asBoolean());
+    mvc.perform(update.session(teacher)).andExpect(status().isOk());
+
+    var quizA = postJson(deliveriesA, teacher, requestA);
+    assertEquals(quizA.path("id"), postJson(deliveriesA, teacher, requestA).path("id"));
+    var requestB = new HashMap<>(requestA);
+    requestB.put("due", "2099-12-07");
+    String deliveriesB = classPath + classB + "/quiz-deliveries";
+    mvc.perform(post(deliveriesB).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(requestB))).andExpect(status().isConflict());
+    requestB.put("deliveryRequestId", UUID.randomUUID());
+    var quizB = postJson(deliveriesB, teacher, requestB);
+    assertNotEquals(quizA.path("id"), quizB.path("id"));
+    assertNotEquals(quizA.path("due"), quizB.path("due"));
+    assertEquals(quizA.path("questions"), quizB.path("questions"));
+    assertTrue(getJson(library, teacher).get(0).path("locked").asBoolean());
+    mvc.perform(update.session(teacher)).andExpect(status().isConflict());
+
+    String attemptsA = "/api/learner/assignments/" + quizA.path("id").asText() + "/attempts";
+    String attemptsB = "/api/learner/assignments/" + quizB.path("id").asText() + "/attempts";
+    mvc.perform(get(attemptsA).header("Authorization", excluded)).andExpect(status().isNotFound());
+    var correct = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 0)));
+    mvc.perform(post(attemptsA).header("Authorization", excluded).contentType("application/json")
+        .content(json.writeValueAsString(correct))).andExpect(status().isNotFound());
+    assertEquals(100, postJson(attemptsA, token, correct).path("scorePercent").asInt());
+    assertTrue(getJson(attemptsB, token).isEmpty());
+    var incorrect = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 1)));
+    assertEquals(0, postJson(attemptsB, token, incorrect).path("scorePercent").asInt());
+    assertEquals(100, getJson(attemptsA, token).get(0).path("scorePercent").asInt());
+    assertEquals(0, getJson(attemptsB, token).get(0).path("scorePercent").asInt());
+    var resultsA = getJson(classPath + classA + "/quizzes/" + quizA.path("id").asText() + "/results", teacher);
+    var resultsB = getJson(classPath + classB + "/quizzes/" + quizB.path("id").asText() + "/results", teacher);
+    assertEquals(1, resultsA.path("total").asInt());
+    assertEquals(1, resultsB.path("total").asInt());
+    assertNotEquals(resultsA.path("items"), resultsB.path("items"));
+  }
+
+  @Test
   void supplementalQuizDeliveryAddsOnlySelectedStudentsAndKeepsTheOriginalResult() throws Exception {
     var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
     var room = postJson("/api/instructor/classes", teacher,

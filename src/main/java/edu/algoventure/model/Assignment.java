@@ -25,6 +25,8 @@ public class Assignment {
     private AssignmentTemplate assignmentTemplate;
     @Column(name = "delivery_request_id")
     private UUID deliveryRequestId;
+    @Column(name = "delivered_lesson_configs")
+    private String deliveredLessonConfigs;
     @Column(nullable = false, length = 100)
     private String title;
     @Column(nullable = false, length = 1000)
@@ -80,7 +82,11 @@ public class Assignment {
     }
 
     public String getLessonConfigs() {
-        return assignmentTemplate.getLessonConfigs();
+        return deliveredLessonConfigs == null ? assignmentTemplate.getLessonConfigs() : deliveredLessonConfigs;
+    }
+
+    public void snapshotLessonConfigs(String configs) {
+        deliveredLessonConfigs = configs;
     }
 
     public void archive(OffsetDateTime at) {

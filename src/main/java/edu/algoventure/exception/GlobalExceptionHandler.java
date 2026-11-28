@@ -33,7 +33,7 @@ public class GlobalExceptionHandler {
         };
         String code = exception instanceof AccountStatusException accountStatus ? accountStatus.getCode() : null;
         return ResponseEntity.status(status)
-                .body(new ApiErrorResponse(exception.getMessage(), null, code));
+                .body(new ApiErrorResponse(exception.getMessage(), exception.getFields(), code));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

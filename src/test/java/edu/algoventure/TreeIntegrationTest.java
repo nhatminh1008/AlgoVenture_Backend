@@ -326,7 +326,9 @@ class TreeIntegrationTest {
     String cid = classroom(uid), owner = uid("instructor@algoventure.edu");
     completion(uid, "bubble");
     String regular = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Regular", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"))).getId();
-    String custom = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Custom", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"), Map.of("selection", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, List.of(2,1))))).getId();
+    var customSort = new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, List.of(2, 1));
+    customSort.setSortOrder("ascending");
+    String custom = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Custom", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"), Map.of("selection", customSort))).getId();
     String expired = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Expired", "", AssignmentStatus.ACTIVE, LocalDate.now().minusDays(1), List.of("selection"))).getId();
     selectionCompletion(token, null).andExpect(status().isOk());
     assertEquals(0, assignedCount(regular)); assertEquals(0, assignedCount(custom)); assertEquals(0, assignedCount(expired));

@@ -190,6 +190,8 @@ public class GameServiceImpl implements GameService {
                 if ("descending".equals(sortOrder) ? input.get(i) < input.get(j) : input.get(i) > input.get(j)) inversions++;
         if (custom == null && (difficulty == GameDifficulty.HARD ? inversions < 8 : inversions == 0))
             Collections.reverse(input);
+        if (custom == null || custom.get("input") == null)
+            input = SortOrder.ensureUnsortedGeneratedInput(input, sortOrder);
         challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(Map.of("input", input, "sortOrder", sortOrder)), timeLimitSeconds));
         return new BubbleChallengeResponse(id, input, assignmentId == null && requestedDifficulty == null ? null : difficulty.value(),
                 assignmentId == null && timeLimitSeconds == LessonConfiguration.DEFAULT_TIME_SECONDS

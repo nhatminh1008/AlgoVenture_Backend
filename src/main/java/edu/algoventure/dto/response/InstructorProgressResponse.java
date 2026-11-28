@@ -14,6 +14,7 @@ public final class InstructorProgressResponse {
     public enum Timing { NONE, DUE_SOON, OVERDUE }
     public enum Outcome { CORRECT, INCORRECT, BLANK, UNKNOWN }
     public enum ActionVerification { CORRECT, INCORRECT, UNVERIFIED }
+    public enum PracticeStatus { NOT_STARTED, STARTED, ATTEMPTED, TIMED_OUT, ABANDONED, GRADED, COMPLETED }
 
     public record Student(String enrollmentId, String name, String email) {}
 
@@ -30,9 +31,11 @@ public final class InstructorProgressResponse {
 
     public record AssignmentStudent(Student student, AssignmentProgress assignment) {}
 
-    public record PracticeItem(String lessonId, Instant completedAt, Map<String, Object> configuration, Integer score) {}
+    public record PracticeItem(String lessonId, Instant completedAt, Map<String, Object> configuration, Integer score,
+            PracticeStatus status, Instant latestAttemptAt, boolean hasAttemptHistory) {}
 
-    public record PracticeCompletion(String lessonId, Instant completedAt, Integer score) {}
+    public record PracticeCompletion(String lessonId, Instant completedAt, Integer score,
+            PracticeStatus status, Instant latestAttemptAt, boolean hasAttemptHistory) {}
 
     public record PracticeEvidence(String lessonId, int minigameAttempts, int supplementaryAttempts,
             Instant latestReceivedAt, int observations, int correctFirstResponses) {}

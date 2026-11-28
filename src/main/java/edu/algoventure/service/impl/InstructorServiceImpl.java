@@ -1,6 +1,8 @@
 package edu.algoventure.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.LessonConfiguration;
+import edu.algoventure.domain.game.SortOrder;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.dto.request.SaveAssignmentRequest;
 import edu.algoventure.dto.request.SaveClassroomRequest;
@@ -15,6 +17,8 @@ import edu.algoventure.dto.response.PracticeReportStudentResponse;
 import edu.algoventure.dto.response.QuizResponse;
 import edu.algoventure.dto.response.QuizRecipientOption;
 import edu.algoventure.repository.AccountRepository;
+import edu.algoventure.repository.AlgorithmRepository;
+import edu.algoventure.model.Algorithm;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.service.AccountService;
@@ -51,6 +55,7 @@ public class InstructorServiceImpl implements InstructorService {
     private final AccountRepository accounts;
     private final AssignmentRepository assignmentRows;
     private final LearningAttemptRepository learningAttempts;
+    private final AlgorithmRepository algorithms;
 
     public String owner(Authentication a) {
         return users.idByEmail(a.getName());
@@ -71,7 +76,10 @@ public class InstructorServiceImpl implements InstructorService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public InstructorStateResponse state(Authentication a) {
-        return store.state(owner(a));
+        var policies = algorithms.findAllById(SortOrder.lessons()).stream()
+            .collect(Collectors.toMap(Algorithm::getId, lesson -> SortOrder.policy(
+                LessonConfiguration.from(store.decode(lesson.getConfig(), JsonNode.class)).sortOrder())));
+        return store.state(owner(a)).withSortPolicies(policies);
     }
 
     @Transactional(readOnly = true)

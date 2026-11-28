@@ -24,6 +24,8 @@ public class Quiz {
     private String id;
     @Column(name = "class_id", nullable = false, length = 36)
     private String classId;
+    @Column(name = "quiz_template_id", length = 36)
+    private String quizTemplateId;
     @Column(nullable = false, length = 100)
     private String title;
     @Column(nullable = false, length = 1000)
@@ -91,6 +93,10 @@ public class Quiz {
 
     public void configureDeadline(LocalTime dueTime) {
         this.dueTime = dueTime;
+    }
+
+    public void linkTemplate(String templateId) {
+        quizTemplateId = templateId;
     }
 
     public void close() {

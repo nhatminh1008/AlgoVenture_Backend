@@ -13,6 +13,8 @@ import edu.algoventure.model.AssignmentTemplate;
 import edu.algoventure.model.Classroom;
 import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.Enrollment;
+import edu.algoventure.model.GameChallenge;
+import edu.algoventure.enums.AttemptStatus;
 import edu.algoventure.model.LearningAttempt;
 import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.model.Quiz;
@@ -175,7 +177,8 @@ class InstructorProgressIntegrationTest {
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].score", closed.getId()).value(906))
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].score", archived.getId()).isEmpty())
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].score", selective.getId()).value(0))
-                .andExpect(jsonPath("$.assignmentItems['%s'][1].score", selective.getId()).isEmpty())
+                .andExpect(jsonPath("$.assignmentItems['%s'][1].score", selective.getId()).value(720))
+                .andExpect(jsonPath("$.assignmentItems['%s'][1].status", selective.getId()).value("GRADED"))
                 .andExpect(jsonPath("$.assignmentItems['%s'][1].lessonId", closed.getId()).value("selection"))
                 .andExpect(jsonPath("$.assignmentItems['%s'][1].completedAt", closed.getId()).isEmpty());
         report(other + "/progress").andExpect(status().isOk())
@@ -286,6 +289,99 @@ class InstructorProgressIntegrationTest {
         report(student(foreign, foreignEnrollment) + "/progress").andExpect(status().isNotFound());
         mvc.perform(get("/api/instructor" + student + "/progress")
                 .session(login("report-first@algoventure.edu", "Learner@Test123"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void distinguishesUnstartedRejectedInsertionAndServerGradedZeroInAssignmentReports() throws Exception {
+        session = login(INSTRUCTOR, "Instructor@Test123");
+        String owner = accounts.byEmail(INSTRUCTOR).id();
+        String email = "report-practice-status@example.test";
+        String learner = createAccount(email, UserRole.LEARNER);
+        String classId = classroom(owner, "Practice outcomes");
+        String enrollment = enroll(classId, learner);
+        String assignmentId = assignment(classId, owner, "Practice outcomes", AssignmentStatus.ACTIVE, learner,
+                LocalDate.now().plusDays(2), "[\"selection\",\"insertion\",\"bubble\",\"merge\",\"quick\",\"binary\",\"linear\"]").getId();
+        String token = gameToken(email);
+        var issued = json.readTree(mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token)
+                        .param("lessonId", "insertion").param("assignmentId", assignmentId))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String insertionAttempt = issued.path("clientAttemptId").asText();
+        Instant now = Instant.now();
+        var started = event(1, "started");
+        started.put("occurredAt", now);
+        started.put("elapsedMs", 0);
+        var ended = event(2, "completed");
+        ended.put("occurredAt", now.plusMillis(100));
+        ended.put("elapsedMs", 100);
+        ended.put("clientTimeScore", 0);
+        var upload = Map.ofEntries(Map.entry("schemaVersion", 1), Map.entry("engineVersion", "gameplay-v1"),
+                Map.entry("source", "classroom"), Map.entry("lessonId", "insertion"), Map.entry("mode", "play"),
+                Map.entry("difficulty", "hard"), Map.entry("stage", 1), Map.entry("startedAt", now),
+                Map.entry("assignmentId", assignmentId), Map.entry("serverChallengeId", insertionAttempt),
+                Map.entry("events", List.of(started, ended)));
+        mvc.perform(put("/api/game/me/learning-attempts/" + insertionAttempt).param("format", "gameplay-v1")
+                .header("Authorization", token).contentType("application/json").content(json.writeValueAsString(upload)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("clientAttemptId", insertionAttempt, "assignmentId", assignmentId,
+                        "lessonId", "insertion", "stage", 1, "actions", List.of()))))
+                .andExpect(status().isBadRequest());
+
+        String zero = id();
+        em.persist(new GameChallenge(zero, learner, "bubble", assignmentId, "hard", "{}", 30));
+        em.persist(new GameChallenge(id(), learner, "binary", assignmentId, "hard", "{}", 30));
+        var graded = new LearningAttempt(learner, zero, "bubble",
+                json.writeValueAsString(Map.of("assignmentId", assignmentId, "source", "classroom")), now);
+        graded.acknowledge(AttemptStatus.COMPLETED, 1, null);
+        em.persist(graded);
+        String linearMetadata = json.writeValueAsString(Map.of("assignmentId", assignmentId, "source", "classroom"));
+        var previousGrade = new LearningAttempt(learner, id(), "linear", linearMetadata, now.minusSeconds(20));
+        previousGrade.acknowledge(AttemptStatus.COMPLETED, 1, null);
+        previousGrade.finalizeLegacyScore("{\"score\":0}");
+        em.persist(previousGrade);
+        var retry = new LearningAttempt(learner, id(), "linear", linearMetadata, now);
+        retry.acknowledge(AttemptStatus.ABANDONED, 1, null);
+        em.persist(retry);
+        for (var sample : Map.of("merge", AttemptStatus.TIMED_OUT, "quick", AttemptStatus.ABANDONED).entrySet()) {
+            var pending = new LearningAttempt(learner, id(), sample.getKey(),
+                    json.writeValueAsString(Map.of("assignmentId", assignmentId, "source", "classroom")), now);
+            pending.acknowledge(sample.getValue(), 1, null);
+            em.persist(pending);
+        }
+        fixtures.update("""
+                INSERT INTO game_stage_scores(user_id, client_attempt_id, lesson_id, stage, time_score, stars,
+                    valid_moves, verified_errors, terminal, ranked, earned_at)
+                VALUES (?, ?, 'bubble', 1, 0, 1, 1, 4, true, false, ?)
+                """, learner, zero, OffsetDateTime.now(ZoneOffset.UTC));
+        fixtures.update("""
+                UPDATE learning_attempts SET received_at = ?, updated_at = ? WHERE user_id = ? AND client_attempt_id = ?
+                """, now.minusSeconds(20).atOffset(ZoneOffset.UTC), now.minusSeconds(10).atOffset(ZoneOffset.UTC),
+                learner, previousGrade.getClientAttemptId());
+
+        String base = student(classId, enrollment);
+        String details = base + "/assignments/" + assignmentId;
+        for (String endpoint : List.of(details, base + "/progress")) {
+            String items = endpoint.equals(details) ? "$.items" : "$.assignmentItems['" + assignmentId + "']";
+            report(endpoint).andExpect(status().isOk())
+                    .andExpect(jsonPath(items + "[0].status").value("NOT_STARTED"))
+                    .andExpect(jsonPath(items + "[0].score").isEmpty())
+                    .andExpect(jsonPath(items + "[0].latestAttemptAt").isEmpty())
+                    .andExpect(jsonPath(items + "[1].lessonId").value("insertion"))
+                    .andExpect(jsonPath(items + "[1].status").value("ATTEMPTED"))
+                    .andExpect(jsonPath(items + "[1].score").isEmpty())
+                    .andExpect(jsonPath(items + "[1].latestAttemptAt").isNotEmpty())
+                    .andExpect(jsonPath(items + "[1].hasAttemptHistory").value(true))
+                    .andExpect(jsonPath(items + "[2].status").value("GRADED"))
+                    .andExpect(jsonPath(items + "[2].score").value(0))
+                    .andExpect(jsonPath(items + "[2].completedAt").isEmpty())
+                    .andExpect(jsonPath(items + "[3].status").value("TIMED_OUT"))
+                    .andExpect(jsonPath(items + "[4].status").value("ABANDONED"))
+                    .andExpect(jsonPath(items + "[5].status").value("STARTED"))
+                    .andExpect(jsonPath(items + "[6].status").value("GRADED"))
+                    .andExpect(jsonPath(items + "[6].score").value(0));
+        }
+        report(details + "/lessons/insertion/attempts").andExpect(status().isOk())
+                .andExpect(jsonPath("$.attempts.items[0].id").value(insertionAttempt));
     }
 
     @Test

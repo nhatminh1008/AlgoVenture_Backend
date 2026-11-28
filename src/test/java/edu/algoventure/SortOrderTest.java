@@ -11,6 +11,18 @@ import java.util.ArrayList;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SortOrderTest {
+    @Test void anAlreadySortedGeneratedDeckIsMadeUnsortedWithoutChangingItsValues() {
+        for (String direction : List.of("ascending", "descending")) {
+            var sorted = "ascending".equals(direction) ? List.of(-3, 1, 4) : List.of(4, 1, -3);
+            var generated = SortOrder.ensureUnsortedGeneratedInput(sorted, direction);
+            assertFalse(SortOrder.alreadySorted(generated, direction));
+            assertEquals(sorted.stream().sorted().toList(), generated.stream().sorted().toList());
+        }
+        assertTrue(SortOrder.alreadySorted(List.of(2, 2, 2), "random"));
+        assertTrue(SortOrder.alreadySorted(List.of(3, 2, 1), "random"));
+        assertFalse(SortOrder.alreadySorted(List.of(3, 1, 2), "random"));
+    }
+
     @Test void descendingGesturesAndCompletionAreEvaluatedWithTheIssuedDirection() {
         var json=new com.fasterxml.jackson.databind.ObjectMapper();
         var evaluator=new edu.algoventure.service.impl.GameplayObservationEvaluator(json);

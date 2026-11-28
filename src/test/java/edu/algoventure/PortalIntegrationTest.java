@@ -577,10 +577,21 @@ class PortalIntegrationTest {
     mvc.perform(put("/api/instructor/assignments/"+id).session(session).with(csrf()).contentType("application/json").content(json.writeValueAsString(payload))).andExpect(status().isBadRequest());
     payload.put("lessonConfigs",Map.of("bubble",Map.of("input",List.of(100,2),"timeLimitSeconds",29)));
     mvc.perform(put("/api/instructor/assignments/"+id).session(session).with(csrf()).contentType("application/json").content(json.writeValueAsString(payload))).andExpect(status().isBadRequest());
-    payload.put("lessonConfigs",Map.of("bubble",Map.of("input",List.of(3,2),"timeLimitSeconds",90,"difficulty","easy")));
+    payload.put("lessonConfigs",Map.of("bubble",Map.of("input",List.of(3,2),"timeLimitSeconds",90,"difficulty","easy","sortOrder","ascending")));
     payload.put("status","Active");
     mvc.perform(put("/api/instructor/assignments/"+id).session(session).with(csrf()).contentType("application/json").content(json.writeValueAsString(payload))).andExpect(status().isOk());
     mvc.perform(put("/api/instructor/assignments/"+id).session(session).with(csrf()).contentType("application/json").content(json.writeValueAsString(payload))).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void assignmentTemplateApiReportsTheExactSortedInputField() throws Exception {
+    var session = login("instructor");
+    var payload = Map.of("title", "Already sorted", "description", "", "algorithmIds", List.of("bubble"),
+        "algorithmConfigs", Map.of("bubble", Map.of("input", List.of(1, 2, 2), "sortOrder", "ascending")));
+    mvc.perform(post("/api/instructor/assignment-templates").session(session).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(payload)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors['algorithmConfigs.bubble.input']").isNotEmpty());
   }
 
   @Test

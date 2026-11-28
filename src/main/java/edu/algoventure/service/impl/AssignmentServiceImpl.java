@@ -2,10 +2,12 @@ package edu.algoventure.service.impl;
 
 import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.domain.game.SortOrder;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.request.AssignmentLessonConfigRequest;
 import edu.algoventure.dto.request.DeliverAssignmentRequest;
 import edu.algoventure.dto.request.SaveAssignmentRequest;
@@ -17,6 +19,7 @@ import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Assignment;
+import edu.algoventure.model.Algorithm;
 import edu.algoventure.model.AssignmentTemplate;
 import edu.algoventure.model.AssignmentTemplateAlgorithm;
 import edu.algoventure.model.Enrollment;
@@ -86,6 +89,8 @@ public class AssignmentServiceImpl implements AssignmentService {
     if (delivering && request.getDue() == null)
       throw ApplicationException.validationFailed("Hãy đặt hạn hoàn thành trước khi giao bài.");
     if (request.getStatus() == AssignmentStatus.CLOSED) throw ApplicationException.validationFailed("Chỉ có thể lưu bản nháp hoặc giao bài.");
+    var lessonRows = delivering ? requirePublished(request.getLessonIds()) : algorithms.findAllById(configs.keySet());
+    validateStartingOrder(configs, lessonRows, false);
     var recipientUserIds = delivering ? enrolledUserIds(request.getClassId()) : List.<String>of();
     Assignment assignment;
     if (assignmentId != null) {
@@ -93,18 +98,19 @@ public class AssignmentServiceImpl implements AssignmentService {
       if (assignment.getArchivedAt() != null) throw ApplicationException.resourceConflict("Bài giao đã lưu trữ.");
       if (assignment.getStatus() != AssignmentStatus.DRAFT) throw ApplicationException.validationFailed("Chỉ có thể sửa bản nháp.");
       var template = ownedTemplate(owner, assignment.getAssignmentTemplate().getId());
-      if (delivering) requirePublished(request.getLessonIds());
       updateTemplate(template, request.getTitle(), request.getDescription(), request.getLessonIds(), configs);
       assignment.updateDraft(request.getStatus(), request.getDue(), recipientUserIds);
     } else {
-      if (delivering) requirePublished(request.getLessonIds());
       var template = assignmentTemplates.save(new AssignmentTemplate(portal.id(), owner, trimTitle(request.getTitle()),
           request.getDescription(), portal.encode(request.getLessonIds()), portal.encode(configs)));
       assignment = assignments.save(new Assignment(portal.id(), request.getClassId(), template, request.getStatus(),
           request.getDue(), recipientUserIds, null));
     }
     assignment.configureDeadline(request.getDueTime());
-    if (delivering) assignment.getAssignmentTemplate().lock(OffsetDateTime.now(ZoneOffset.UTC));
+    if (delivering) {
+      assignment.getAssignmentTemplate().lock(OffsetDateTime.now(ZoneOffset.UTC));
+      snapshotStartingOrder(assignment, configs, lessonRows);
+    }
     auditService.log(owner, "assignment.save");
     return portal.assignment(assignment);
   }
@@ -119,6 +125,7 @@ public class AssignmentServiceImpl implements AssignmentService {
   @Override
   public AssignmentTemplateResponse saveTemplate(String instructorId, String assignmentTemplateId, SaveAssignmentTemplateRequest request) {
     var configs = validateAlgorithms(request.algorithmIds(), request.algorithmConfigs());
+    validateStartingOrder(configs, algorithms.findAllById(configs.keySet()), false);
     if (assignmentTemplateId == null) {
       return templateResponse(assignmentTemplates.save(new AssignmentTemplate(portal.id(), instructorId, trimTitle(request.title()),
           request.description(), portal.encode(request.algorithmIds()), portal.encode(configs))));
@@ -191,23 +198,27 @@ public class AssignmentServiceImpl implements AssignmentService {
     if (template.getAlgorithms().isEmpty())
       throw ApplicationException.validationFailed("Bộ thử thách cần có ít nhất một thuật toán.");
     var lessonIds = template.getAlgorithms().stream().map(AssignmentTemplateAlgorithm::getAlgorithmId).toList();
-    requirePublished(lessonIds);
+    var lessonRows = requirePublished(lessonIds);
     // The template write lock serializes the history check and insert across deliveries.
     if (!Collections.disjoint(recipientUserIds, assignments.findDeliveredRecipientIds(classroomId, template.getId()))) {
       throw ApplicationException.resourceConflict("Một số sinh viên đã nhận bộ thử thách này. Hãy chọn sinh viên chưa nhận.");
     }
+    Map<String, AssignmentLessonConfigRequest> configs = portal.decode(template.getLessonConfigs(), new TypeReference<>() {});
+    String snapshot = sortedLessonConfigsSnapshot(configs, lessonRows);
     template.lock(OffsetDateTime.now(ZoneOffset.UTC));
     var assignment = new Assignment(portal.id(), classroomId, template, AssignmentStatus.ACTIVE,
         request.due(), recipientUserIds, request.deliveryRequestId());
+    if (snapshot != null) assignment.snapshotLessonConfigs(snapshot);
     assignment.configureDeadline(request.dueTime());
     assignments.saveAndFlush(assignment);
     auditService.log(instructorId, "assignment.deliver");
     return portal.assignment(assignment);
   }
 
-  private void requirePublished(List<String> lessonIds) {
+  private List<Algorithm> requirePublished(List<String> lessonIds) {
+    var lessons = algorithms.lockForDelivery(lessonIds);
     var published = new HashSet<String>();
-    algorithms.lockForDelivery(lessonIds).stream()
+    lessons.stream()
         .filter(lesson -> lesson.getStatus() == AlgorithmStatus.PUBLISHED)
         .forEach(lesson -> published.add(lesson.getId()));
     var unavailable = lessonIds.stream().filter(id -> !published.contains(id)).toList();
@@ -215,6 +226,45 @@ public class AssignmentServiceImpl implements AssignmentService {
       throw ApplicationException.validationFailed("Không thể giao bộ thử thách. Bài chưa công bố hoặc đã ngừng công bố: "
           + String.join(", ", unavailable));
     }
+    return lessons;
+  }
+
+  private void snapshotStartingOrder(Assignment assignment, Map<String, AssignmentLessonConfigRequest> configs,
+      List<Algorithm> lessons) {
+    String snapshot = sortedLessonConfigsSnapshot(configs, lessons);
+    if (snapshot != null) assignment.snapshotLessonConfigs(snapshot);
+  }
+
+  private String sortedLessonConfigsSnapshot(Map<String, AssignmentLessonConfigRequest> configs, List<Algorithm> lessons) {
+    return validateStartingOrder(configs, lessons, true) ? portal.encode(configs) : null;
+  }
+
+  private boolean validateStartingOrder(Map<String, AssignmentLessonConfigRequest> configs, List<Algorithm> lessons,
+      boolean freezeInheritedPolicy) {
+    var errors = new LinkedHashMap<String, String>();
+    boolean changed = false;
+    for (var lesson : lessons) {
+      String id = lesson.getId();
+      var config = configs.get(id);
+      if (!SortOrder.supports(id) || config == null || config.getInput() == null) continue;
+      String policy = SortOrder.policy(config.getSortOrder() == null
+          ? LessonConfiguration.from(portal.decode(lesson.getConfig(), JsonNode.class)).sortOrder()
+          : config.getSortOrder());
+      if (SortOrder.alreadySorted(config.getInput(), policy)) {
+        errors.put("algorithmConfigs." + id + ".input", switch (policy) {
+          case "ascending" -> "Dãy đã được sắp xếp tăng dần. Hãy đổi thứ tự các số hoặc để trống.";
+          case "descending" -> "Dãy đã được sắp xếp giảm dần. Hãy đổi thứ tự các số hoặc để trống.";
+          default -> "Dãy đã được sắp xếp theo một chiều. Hãy xáo trộn các số hoặc để trống.";
+        });
+      } else if (freezeInheritedPolicy && config.getSortOrder() == null) {
+        config.setSortOrder(policy);
+        changed = true;
+      }
+    }
+    if (!errors.isEmpty()) {
+      throw ApplicationException.validationFailed("Hãy sửa chuỗi số ban đầu của bộ thử thách.", errors);
+    }
+    return changed;
   }
 
   private List<String> enrolledUserIds(String classroomId) {

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.SortOrder;
 import edu.algoventure.dto.request.*;
 import edu.algoventure.enums.*;
+import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.*;
 import org.junit.jupiter.api.Test;
@@ -35,7 +36,7 @@ class SortOrderIntegrationTest {
     @Autowired LearningLogService logs;
 
     private void policy(String lesson, String order) {
-        jdbc.update("UPDATE algorithms SET config=jsonb_set(config::jsonb, '{sortOrder}', to_jsonb(cast(? as text)))::text WHERE id=?", order, lesson);
+        fixtures.update("UPDATE algorithms SET config=jsonb_set(config::jsonb, '{sortOrder}', to_jsonb(cast(? as text)))::text WHERE id=?", order, lesson);
     }
     private UsernamePasswordAuthenticationToken admin() { return new UsernamePasswordAuthenticationToken("admin@algoventure.edu", ""); }
 
@@ -100,6 +101,7 @@ class SortOrderIntegrationTest {
             var stored=challenges.findById(issued.getClientAttemptId()).orElseThrow();
             assertEquals(issued.getSortOrder(), SortOrder.issued(portal.decode(stored.getInputJson(), JsonNode.class)));
             assertEquals(issued.getInput(), SortOrder.values(portal.decode(stored.getInputJson(), JsonNode.class)));
+            assertFalse(SortOrder.alreadySorted(issued.getInput(), issued.getSortOrder()));
         }
         assertEquals(Set.of("ascending", "descending"), orders);
     }
@@ -147,5 +149,63 @@ class SortOrderIntegrationTest {
         assertThrows(RuntimeException.class,()->sorts.verify(learner,request));
         request.setActions(List.of(new GameplayActionRequest("select",1),new GameplayActionRequest("select",2)));
         assertDoesNotThrow(()->sorts.verify(learner,request));
+    }
+
+    @Test void deliveryRechecksTheCurrentInheritedPolicyAndPinsTheAcceptedDirection() {
+        String teacher = accounts.byEmail("instructor@algoventure.edu").id();
+        String learner = UUID.randomUUID().toString();
+        String email = "inherited-sort@example.test";
+        accounts.create(learner, email, "Sort learner", "unused-integration-hash", UserRole.LEARNER, UserStatus.ACTIVE);
+        var classroom = classrooms.save(teacher, null, new SaveClassroomRequest("Inherited sorting", "", ClassroomLevel.BASIC));
+        fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", UUID.randomUUID().toString(), classroom.getId(), learner);
+        var input = List.of(1, 2, 2, 4);
+        var draft = new SaveAssignmentTemplateRequest("Inherited direction", "", List.of("bubble"),
+            Map.of("bubble", new AssignmentLessonConfigRequest(300, GameDifficulty.EASY, input)));
+        policy("bubble", "descending");
+        var template = assignments.saveTemplate(teacher, null, draft);
+        var request = new DeliverAssignmentRequest(UUID.randomUUID(), template.id(), LocalDate.now().plusDays(2), List.of(learner));
+        policy("bubble", "ascending");
+        var error = assertThrows(ApplicationException.class, () -> assignments.deliver(teacher, classroom.getId(), request));
+        assertTrue(error.getFields().containsKey("algorithmConfigs.bubble.input"));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM assignments WHERE assignment_template_id=?", Integer.class, template.id()));
+        policy("bubble", "descending");
+        var delivered = assignments.deliver(teacher, classroom.getId(), request);
+        policy("bubble", "ascending");
+        var issued = game.issueBubbleChallenge(new UsernamePasswordAuthenticationToken(email, ""), delivered.getId(), null);
+        assertEquals(input, issued.getInput());
+        assertEquals("descending", issued.getSortOrder());
+        assertFalse(SortOrder.alreadySorted(issued.getInput(), issued.getSortOrder()));
+        assertEquals(delivered.getId(), assignments.deliver(teacher, classroom.getId(), request).getId());
+    }
+
+    @Test void assignedGamesGenerateAnUnsolvedDeckWhenStartingValuesAreBlank() {
+        String teacher = accounts.byEmail("instructor@algoventure.edu").id();
+        String learner = UUID.randomUUID().toString();
+        String email = "generated-sort@example.test";
+        accounts.create(learner, email, "Sort learner", "unused-integration-hash", UserRole.LEARNER, UserStatus.ACTIVE);
+        var classroom = classrooms.save(teacher, null, new SaveClassroomRequest("Generated sorting", "", ClassroomLevel.BASIC));
+        fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", UUID.randomUUID().toString(), classroom.getId(), learner);
+        var auth = new UsernamePasswordAuthenticationToken(email, "");
+        var lessons = SortOrder.lessons().stream().sorted().toList();
+        for (String direction : List.of("ascending", "descending", "random")) {
+            var configs = new LinkedHashMap<String, AssignmentLessonConfigRequest>();
+            for (String lesson : lessons) {
+                var config = new AssignmentLessonConfigRequest(30, GameDifficulty.HARD, null);
+                config.setSortOrder(direction);
+                configs.put(lesson, config);
+            }
+            var template = assignments.saveTemplate(teacher, null,
+                new SaveAssignmentTemplateRequest("Generated " + direction, "", lessons, configs));
+            var delivery = assignments.deliver(teacher, classroom.getId(), new DeliverAssignmentRequest(
+                UUID.randomUUID(), template.id(), LocalDate.now().plusDays(2), List.of(learner)));
+            var bubble = game.issueBubbleChallenge(auth, delivery.getId(), null);
+            assertFalse(SortOrder.alreadySorted(bubble.getInput(), bubble.getSortOrder()));
+            if (!direction.equals("random")) assertEquals(direction, bubble.getSortOrder());
+            for (String lesson : lessons.stream().filter(id -> !id.equals("bubble")).toList()) {
+                var challenge = sorts.issue(auth, lesson, delivery.getId(), GameDifficulty.HARD);
+                assertFalse(SortOrder.alreadySorted(challenge.input(), challenge.sortOrder()));
+                if (!direction.equals("random")) assertEquals(direction, challenge.sortOrder());
+            }
+        }
     }
 }
