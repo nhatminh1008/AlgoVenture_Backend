@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -65,6 +66,43 @@ class FlywayCompatibilityIntegrationTest {
   @Autowired JdbcTemplate db;
   @Autowired FlywayMigrationStrategy strategy;
   @TempDir Path temp;
+
+  @Test
+  void v66PreservesLegacyDeadlineDatesAndRestoresTheirWallClockTimes() {
+    String schema = newSchema();
+    try {
+      var config = Flyway.configure().dataSource(dataSource).schemas(schema).table("custom_history");
+      config.target("65").load().migrate();
+      db.update("INSERT INTO " + schema + ".app_users(id,email,name,password_hash,role,status)"
+          + " VALUES ('teacher','deadlines@example.test','Teacher','fixture-hash',1,0)");
+      db.update("INSERT INTO " + schema + ".classrooms(id,instructor_id,name,name_key,description,level,invite_code)"
+          + " VALUES ('class','teacher','Class','class','','basic','TZTEST01')");
+      db.update("INSERT INTO " + schema + ".assignment_templates(id,instructor_id,title,description)"
+          + " VALUES ('template','teacher','Template','')");
+      db.update("INSERT INTO " + schema + ".assignments(id,class_id,assignment_template_id,title,description,status,due,due_time)"
+          + " VALUES ('assignment','class','template','Assignment','','Active',DATE '2099-12-01',TIME '10:30')");
+      db.update("INSERT INTO " + schema + ".quizzes(id,class_id,title,description,status,due,due_time,questions)"
+          + " VALUES ('timed','class','Timed','','Published',DATE '2099-12-02',TIME '16:00','[]'),"
+          + " ('day','class','Date only','','Published',DATE '2099-12-03',null,'[]')");
+
+      assertThrows(FlywayException.class, () -> config.target("66").load().migrate());
+      assertEquals("10:30:00", db.queryForObject("SELECT due_time::text FROM " + schema + ".assignments", String.class));
+      assertEquals("16:00:00", db.queryForObject("SELECT due_time::text FROM "
+          + schema + ".quizzes WHERE id='timed'", String.class));
+
+      var upgrade = config.placeholders(Map.of("classroomDeadlineLegacyZone", "Asia/Saigon")).load();
+      assertEquals(1, upgrade.migrate().migrationsExecuted);
+      assertEquals("2099-12-01T18:30:00", db.queryForObject("SELECT due::text || 'T' || due_time::text FROM "
+          + schema + ".assignments", String.class));
+      assertEquals("2099-12-02T00:00:00", db.queryForObject("SELECT due::text || 'T' || due_time::text FROM "
+          + schema + ".quizzes WHERE id='timed'", String.class));
+      assertEquals("2099-12-03", db.queryForObject("SELECT due::text FROM "
+          + schema + ".quizzes WHERE id='day' AND due_time IS NULL", String.class));
+      assertEquals(0, upgrade.migrate().migrationsExecuted);
+    } finally {
+      db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+  }
 
   @Test
   void v54RetiresUnusedObjectsAndPreservesActivityHistory() {

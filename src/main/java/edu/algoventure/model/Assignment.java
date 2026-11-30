@@ -11,6 +11,8 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
 import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "assignments")
@@ -34,6 +36,7 @@ public class Assignment {
     @Column(nullable = false, length = 20)
     private AssignmentStatus status;
     private LocalDate due;
+    @JdbcTypeCode(SqlTypes.LOCAL_TIME)
     @Column(name = "due_time")
     private LocalTime dueTime;
     @Column(name = "max_attempts", nullable = false)

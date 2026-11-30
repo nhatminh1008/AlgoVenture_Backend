@@ -7,7 +7,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.algoventure.repository.AssignmentRepository;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,6 +41,7 @@ class ClassroomArchiveIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
   @Autowired PersistenceFixture fixtures;
+  @Autowired AssignmentRepository assignments;
   @Autowired DataSource dataSource;
 
   @Test
@@ -230,9 +234,15 @@ class ClassroomArchiveIntegrationTest {
     assertEquals("graph-basics", advice.get(0).path("lessonId").asText());
     assertEquals(1, read(get(detail).header("Authorization", token), 200).at("/lessons/0/timedOutStages").asInt(-1));
     assertEquals(0, read(get(path).header("Authorization", outsider), 200).size());
-    fixtures.update("update assignments set due = current_date - 2 where id=?", assignment);
-    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
-    fixtures.update("update assignments set due = current_date + 2 where id=?", assignment);
+    var now = ZonedDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+    for (int minutes : List.of(-15, 15)) {
+      var deadline = now.plusMinutes(minutes);
+      fixtures.update("update assignments set due = ? where id=?", deadline.toLocalDate(), assignment);
+      assignments.findById(assignment).orElseThrow().configureDeadline(deadline.toLocalTime());
+      assignments.flush();
+      assertEquals(minutes < 0 ? 0 : 1, read(get(path).header("Authorization", token), 200).size());
+    }
+    fixtures.update("update assignments set due = current_date + 2, due_time = null where id=?", assignment);
     fixtures.update("""
         insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status)
         values (?, ?, 'graph-basics', ?, current_timestamp + interval '1 second', 'abandoned')

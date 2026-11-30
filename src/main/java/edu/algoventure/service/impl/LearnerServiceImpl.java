@@ -70,13 +70,13 @@ public class LearnerServiceImpl implements LearnerService {
     return users.idByEmail(a.getName());
   }
 
-    public void enrolled(String uid, String cid) {
+  private void enrolled(String uid, String cid) {
         if (!enrollments.existsByUserIdAndClassId(uid, cid)) throw new ResourceNotFoundException();
   }
 
-    public LearnerClassResponse classroom(String uid, String cid) {
-    return classrooms.findLearnerClasses(uid).stream().filter(row -> cid.equals(row.getId()))
-        .findFirst().map(this::classroomResponse).orElseThrow(ResourceNotFoundException::new);
+  private LearnerClassResponse classroom(String uid, String cid) {
+    return classrooms.findLearnerClass(uid, cid)
+        .map(this::classroomResponse).orElseThrow(ResourceNotFoundException::new);
   }
 
    @Transactional(readOnly = true)
@@ -114,17 +114,6 @@ public class LearnerServiceImpl implements LearnerService {
         row.getArchivedAt() == null ? null : row.getArchivedAt().toInstant().toString());
   }
 
-  public String deadline(Object date, java.time.LocalTime time) {
-        String text = Objects.toString(date, "");
-        return text.isEmpty() ? "" : ClassroomDeadline.cutoff(LocalDate.parse(text), time).toString();
-  }
-
-  private void beforeDue(QuizResponse quiz) {
-    String due = deadline(quiz.getDue(), quiz.getDueTime());
-    if (!due.isEmpty() && !Instant.now().isBefore(Instant.parse(due)))
-      throw ApplicationException.validationFailed("Bài đã quá hạn. Không thể nộp thêm lượt làm bài.");
-  }
-
   private void requireQuizAttemptAvailable(String quizId, String userId) {
     if (attempts.existsByUserIdAndQuizId(userId, quizId))
       throw ApplicationException.resourceConflict("No quiz attempts remaining.");
@@ -135,7 +124,7 @@ public class LearnerServiceImpl implements LearnerService {
         question.getId(), question.getPrompt(), question.getOptions().stream().map(QuizOptionResponse::getText).toList(),
         question.getPoints(), reveal ? correctIndex(question) : null, reveal ? question.getExplanation() : null)).toList();
     return new LearnerAssignmentResponse(quiz.getId(), quiz.getClassId(), quiz.getTitle(), quiz.getDescription(),
-        deadline(quiz.getDue(), quiz.getDueTime()), "quiz", List.of(), questions, null, null, null,
+        ClassroomDeadline.formatCutoff(quiz.getDue(), quiz.getDueTime()), "quiz", List.of(), questions, null, null, null,
         quiz.getArchivedAt() == null ? classArchivedAt : quiz.getArchivedAt(),
         quiz.getDueTime() != null, quiz.getMaxAttempts(), quiz.getAllowRetake(), null);
   }
@@ -151,7 +140,7 @@ public class LearnerServiceImpl implements LearnerService {
   private LearnerAssignmentResponse challengeItem(AssignmentResponse assignment, List<String> completed,
       LessonCompletionSnapshot progress, String classArchivedAt, Map<String, Set<Integer>> startedStages) {
     return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
-        assignment.getDescription(), deadline(assignment.getDue(), assignment.getDueTime()), "challenge", assignment.getLessonIds(),
+        assignment.getDescription(), ClassroomDeadline.formatCutoff(assignment.getDue(), assignment.getDueTime()), "challenge", assignment.getLessonIds(),
         List.of(), assignment.getLessonConfigs(), completed, progress == null ? null : progress.linkedLevels(),
         assignment.getArchivedAt() == null ? classArchivedAt : assignment.getArchivedAt(),
         assignment.getDueTime() != null, assignment.getMaxAttempts(), assignment.getAllowRetake(), startedStages);
@@ -266,12 +255,14 @@ public class LearnerServiceImpl implements LearnerService {
                 throw ApplicationException.validationFailed("Mã lượt nộp đã được sử dụng.");
       return s.decode(old.get().getResult(), QuizSubmissionResponse.class);
     }
-    if (classroom.orElseThrow(ResourceNotFoundException::new).getArchivedAt() != null || quizRow.get().getArchivedAt() != null)
+    var quizEntity = quizRow.get();
+    if (classroom.orElseThrow(ResourceNotFoundException::new).getArchivedAt() != null || quizEntity.getArchivedAt() != null)
       throw ApplicationException.resourceConflict("Lớp hoặc bài giao đã lưu trữ.");
-    if (quizRow.get().getStatus() == QuizStatus.CLOSED)
+    if (quizEntity.getStatus() == QuizStatus.CLOSED)
       throw ApplicationException.resourceConflict("Bài giao đã đóng.");
-    var quiz = s.quiz(quizRow.get());
-    beforeDue(quiz);
+    var quiz = s.quiz(quizEntity);
+    if (ClassroomDeadline.expired(quizEntity.getDue(), quizEntity.getDueTime(), Instant.now()))
+      throw ApplicationException.validationFailed("Bài đã quá hạn. Không thể nộp thêm lượt làm bài.");
     requireQuizAttemptAvailable(id, uid);
     var questions = quiz.getQuestions();
         Map<String, Integer> input = new HashMap<>();

@@ -29,6 +29,9 @@ import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import static edu.algoventure.service.impl.GameplaySnapshotNormalizer.integers;
+import static edu.algoventure.service.impl.GameplaySnapshotNormalizer.placementGoal;
+
 /**
  * Replays reported actions independently of clientOutcome. This never awards lesson completion.
  */
@@ -98,7 +101,7 @@ public class GameplayObservationEvaluator {
 
         private void setInput(JsonNode snapshot) {
             try {
-                this.input = normalizedInput(lesson, stage, snapshot, serverInput);
+                this.input = GameplaySnapshotNormalizer.normalize(json, lesson, stage, snapshot, serverInput);
                 unavailable = this.input == null ? "missing_or_invalid_initial_state" : null;
             } catch (RuntimeException ex) {
                 input = null;
@@ -121,7 +124,7 @@ public class GameplayObservationEvaluator {
         public void checkReportedInput(JsonNode snapshot) {
             if (!serverInput || snapshot == null) return;
             try {
-                JsonNode reported = normalizedInput(lesson, stage, snapshot, true);
+                JsonNode reported = GameplaySnapshotNormalizer.normalize(json, lesson, stage, snapshot, true);
                 if (!Objects.equals(input, reported) && (mapStage > 0 || !sameFullCourse(lesson, input, reported)))
                     unavailable = "reported_state_differs_from_server_challenge";
                 else if (!reportedContextSet) {
@@ -337,7 +340,8 @@ public class GameplayObservationEvaluator {
                         && (matrixBoards == null || matrixBoards.isArray() && matrixBoards.size() == 3)
                         && MatrixTrace.matchesCourseStage(lesson, input, matrixStage)
                         && (event.getInputSnapshot() == null || Objects.equals(input,
-                                normalizedInput(lesson, stage, event.getInputSnapshot(), serverInput)));
+                                GameplaySnapshotNormalizer.normalize(json, lesson, stage,
+                                        event.getInputSnapshot(), serverInput)));
             } else if ("stage".equals(event.getKind())) {
                 matrixCourseValid = matrixCourseValid && completionVerified()
                         && MatrixTrace.matchesCourseStage(lesson, event.getInputSnapshot(), matrixStage + 1);
@@ -482,275 +486,66 @@ public class GameplayObservationEvaluator {
         return a.equals(b);
     }
 
-    private JsonNode normalizedInput(String lesson, int stage, JsonNode value, boolean serverInput) {
-        if (value == null || value.isNull() || stage < 1 || stage > 3) return null;
-        ObjectNode normalized = json.createObjectNode();
-        if (SortTrace.supports(lesson)) {
-            List<Integer> values = integers(value.path("input"), 2, 32);
-            if (values == null) return null;
-            normalized.set("input", json.valueToTree(values));
-            String order = SortOrder.issued(value);
-            if (!Set.of("ascending", "descending").contains(order)) return null;
-            if ("descending".equals(order)) normalized.put("sortOrder", order);
-        } else if ("linear".equals(lesson) || "binary".equals(lesson)) {
-            List<Integer> values = integers(value.path("values"), 1, 64);
-            JsonNode target = value.path("target");
-            if (values == null || !target.isIntegralNumber() || !target.canConvertToInt() || !values.contains(target.intValue()))
-                return null;
-            if ("binary".equals(lesson))
-                for (int i = 1; i < values.size(); i++) if (values.get(i - 1) > values.get(i)) return null;
-            normalized.set("values", json.valueToTree(values));
-            normalized.put("target", target.intValue());
-        } else if (CollectionTrace.supports(lesson)) {
-            List<Integer> values = integers(value.isArray() ? value : value.path("input"), 1, 64);
-            if (values == null) return null;
-            if (CollectionMixedTrace.supports(lesson)) {
-                if (stage != 1 || !value.path("difficulty").isTextual()) return null;
-                var difficulty = GameDifficulty.fromValue(value.path("difficulty").asText());
-                if (!CollectionMixedTrace.validInput(values, difficulty)) return null;
-                normalized.put("difficulty", difficulty.value());
-                if (value.hasNonNull("sortOrder")) {
-                    String order = value.path("sortOrder").asText();
-                    if (value.hasNonNull("goal") || !Set.of("ascending", "descending").contains(order)
-                            || CollectionMixedTrace.inOrder("queue-mixed".equals(lesson), values, order)) return null;
-                    normalized.put("sortOrder", order);
-                } else if (value.hasNonNull("goal")) {
-                    var goal = placementGoal(value);
-                    if (!CollectionMixedTrace.validGoal("queue-mixed".equals(lesson), difficulty, goal)) return null;
-                    normalized.set("goal", json.valueToTree(goal));
-                }
-            }
-            if (CollectionTrace.singleOperation(lesson) && value.hasNonNull("collectionRulesVersion")) {
-                int version = value.get("collectionRulesVersion").asInt(-1);
-                if (version != CollectionTrace.SINGLE_PEEK_VERSION && version != CollectionTrace.DRAIN_PEEK_VERSION) return null;
-                normalized.put("collectionRulesVersion", version);
-            }
-            normalized.set("input", json.valueToTree(values));
-        } else if (GraphTrace.supports(lesson)) {
-            var board = json.convertValue(value, GraphTrace.Board.class);
-            if (!GraphTrace.validBoard(lesson, board)) return null;
-            var edges = board.edges().stream().sorted(Comparator.comparingInt(GraphTrace.Edge::from).thenComparingInt(GraphTrace.Edge::to)).toList();
-            if (!serverInput && java.util.stream.IntStream.range(0, 3).noneMatch(level -> {
-                var preset = GraphTrace.board(lesson, level);
-                return board.budget() == preset.budget() && edges.size() == preset.edges().size()
-                        && edges.containsAll(preset.edges());
-            })) return null;
-            return json.valueToTree(new GraphTrace.Board(edges, board.budget(), board.manualDiscovery(), null, board.dfsStackVersion()));
-        } else if (LinkedStructureTrace.supports(lesson)) {
-            if (value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
-            var preset = LinkedStructureTrace.preset(lesson, stage);
-            List<Integer> values = !value.has("values") || value.path("values").isArray() && value.path("values").isEmpty()
-                    ? preset.values() : integers(value.path("values"), 1, 6);
-            List<Integer> supply = value.hasNonNull("supply") ? integers(value.path("supply"), 0, 3) : preset.supply();
-            var deck = new LinkedStructureTrace.Deck(values, supply);
-            if (!LinkedStructureTrace.validDeck(lesson, stage, deck) || !serverInput && !preset.equals(deck)) return null;
-            if (value.has("head") && value.path("head").asInt(-1) != values.getFirst()) return null;
-            if (value.has("links")) {
-                var links = value.path("links");
-                if (!links.isObject() || links.size() != values.size()) return null;
-                for (int i = 0; i < values.size(); i++) {
-                    JsonNode next = links.get(values.get(i).toString());
-                    int expected = i == values.size() - 1 ? 0 : values.get(i + 1);
-                    if (next == null || !(next.isNull() && expected == 0)
-                            && (!next.isIntegralNumber() || next.asInt() != expected)) return null;
-                }
-            }
-            if (value.has("removalTargets")) {
-                var expected = "linked-deletion".equals(lesson) ? values.subList(0, stage) : List.<Integer>of();
-                if (!expected.equals(integers(value.path("removalTargets"), 0, 3))) return null;
-            }
-            normalized.put("stage", stage);
-            if (!preset.equals(deck)) {
-                normalized.set("values", json.valueToTree(values));
-                normalized.set("supply", json.valueToTree(supply));
-            }
-        } else if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson)) {
-            if (stage < 1 || stage > 3 || value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
-            List<Integer> values = integers(value.path("values"), stage + 4, stage + 4);
-            if (values == null || new HashSet<>(values).size() != values.size()
-                    || values.stream().anyMatch(number -> number < 1 || number > 99)) return null;
-            if ("linked-search".equals(lesson)) {
-                JsonNode target = value.path("target");
-                if (!target.isIntegralNumber() || !target.canConvertToInt() || !values.contains(target.intValue()))
-                    return null;
-                normalized.put("target", target.intValue());
-            } else if (!serverInput && !List.of(8, 3, 6, 1, 2, 5, 9).subList(0, stage + 4).equals(values)) return null;
-            normalized.put("stage", stage);
-            normalized.set("values", json.valueToTree(values));
-        } else if (TreeTraversalTrace.supports(lesson)) {
-            boolean breadth = "tree-bfs".equals(lesson);
-            List<Integer> sizes = integers(value.path("sizes"), 1, 3);
-            int offset = value.path("roundIndex").asInt(0);
-            boolean flexible = breadth && value.path("flexibleWithinLevel").asBoolean(false);
-            if (sizes == null || offset < 0 || offset > 2 || sizes.size() < 3 && offset + sizes.size() > 3
-                    || value.path("breadthFirst").asBoolean(!breadth) != breadth) return null;
-
-            var rounds = value.path("rounds");
-            boolean hasRounds = !rounds.isMissingNode() && !rounds.isNull();
-            if (hasRounds && (!rounds.isArray() || rounds.size() != 3 || sizes.size() != 3)) return null;
-            boolean randomRules = hasRounds && rounds.get(0).hasNonNull("order");
-            if (randomRules && flexible) return null;
-            for (int i = 0; i < sizes.size(); i++) {
-                int size = sizes.get(i);
-                if (randomRules ? !TreeTraversalTrace.validSize(size, i)
-                        : size != TreeTraversalTrace.legacySize(breadth, sizes.size() == 3 ? i : offset + i)) return null;
-            }
-
-            normalized.put("breadthFirst", breadth);
-            normalized.put("flexibleWithinLevel", flexible);
-            normalized.put("roundIndex", offset);
-            normalized.set("sizes", json.valueToTree(sizes));
-            if (hasRounds) {
-                var issuedRounds = normalized.putArray("rounds");
-                for (int i = 0; i < rounds.size(); i++) {
-                    var plan = rounds.get(i);
-                    var nodes = plan.path("nodes");
-                    if (!validTraversalNodes(nodes, sizes.get(i), randomRules)) return null;
-                    var verified = issuedRounds.addObject();
-                    verified.set("nodes", nodes);
-                    if (randomRules) {
-                        var order = plan.path("order");
-                        if (!order.isTextual() || !TreeTraversalTrace.validOrder(breadth, order.textValue())) return null;
-                        verified.put("order", order.textValue());
-                    } else if (plan.hasNonNull("order")) return null;
-                }
-                if (value.hasNonNull("nodes") && !value.get("nodes").equals(rounds.get(offset).path("nodes"))) return null;
-            }
-        } else if (TreeWorkTrace.supports(lesson)) {
-            if (!value.path("rounds").isArray() || value.path("rounds").isEmpty() || value.path("rounds").size() > 3)
-                return null;
-            var rounds = json.convertValue(value.path("rounds"), new TypeReference<List<TreeWorkTrace.Round>>() {
-            });
-            int offset = value.path("roundIndex").asInt(0);
-            if (offset < 0 || offset > 2 || rounds.size() < 3 && offset + rounds.size() > 3) return null;
-            for (var round : rounds) if (!validTreeRound(lesson, round)) return null;
-            normalized.put("roundIndex", offset);
-            normalized.set("rounds", json.valueToTree(rounds));
-        } else if (lesson.startsWith("matrix")) {
-            for (String name : List.of("rows", "columns", "phase", "targets", "holes", "walls", "values"))
-                if (value.has(name)) normalized.set(name, value.get(name));
-            if (value.hasNonNull("graph")) normalized.set("graph", value.get("graph"));
-            if (value.has("stage")) {
-                JsonNode round = value.path("stage");
-                if (!round.isIntegralNumber() || round.intValue() < 1 || round.intValue() > 3) return null;
-                normalized.put("stage", round.intValue());
-            }
-            if (!MatrixTrace.validatePrefix(lesson, normalized, List.of())) return null;
-        } else return null;
-        return normalized;
-    }
-
-    private boolean validTraversalNodes(JsonNode nodes, int count, boolean randomRules) {
-        if (!nodes.isObject() || nodes.size() != count || !nodes.has("0")) return false;
-        Set<Integer> values = new HashSet<>();
-        for (var entry : nodes.properties()) {
-            String key = entry.getKey();
-            if (!key.matches("0|[1-9][0-9]?")) return false;
-            int slot = Integer.parseInt(key);
-            var number = entry.getValue();
-            if (!TreeTraversalTrace.validSlot(slot) || !randomRules && slot >= count
-                    || slot != 0 && !nodes.has(Integer.toString((slot - 1) / 2))
-                    || !number.isIntegralNumber() || !number.canConvertToInt() || number.intValue() < 1
-                    || number.intValue() > 99 || !values.add(number.intValue())) return false;
-        }
-        return true;
-    }
-
-    private List<Integer> integers(JsonNode value, int min, int max) {
-        if (!value.isArray() || value.size() < min || value.size() > max) return null;
-        var result = new ArrayList<Integer>();
-        for (JsonNode item : value) {
-            if (!item.isIntegralNumber() || !item.canConvertToInt() || item.intValue() < -1_000_000 || item.intValue() > 1_000_000)
-                return null;
-            result.add(item.intValue());
-        }
-        return result;
-    }
-
-    private boolean validTreeRound(String lesson, TreeWorkTrace.Round round) {
-        if (round.nodes() == null || round.nodes().isEmpty() || round.nodes().size() > 64 || round.tasks() == null
-                || round.tasks().size() > 8 || round.layoutSlots() == null || round.layoutSlots().size() > 127)
-            return false;
-        var values = new HashSet<Integer>();
-        for (var node : round.nodes().entrySet()) {
-            Integer slot = node.getKey(), value = node.getValue();
-            if (slot == null || slot < 0 || slot > 126 || value == null || value < 1 || value > 99 || !values.add(value))
-                return false;
-            int at = slot;
-            while (at > 0) {
-                int parent = (at - 1) / 2;
-                Integer ancestor = round.nodes().get(parent);
-                if (ancestor == null || ((at & 1) == 1 ? value >= ancestor : value <= ancestor)) return false;
-                at = parent;
-            }
-        }
-        for (Integer task : round.tasks()) if (task == null || task < 1 || task > 99) return false;
-        for (Integer slot : round.layoutSlots()) if (slot == null || slot < 0 || slot > 126) return false;
-        if ("tree-basics".equals(lesson)) return round.tasks().isEmpty();
-        if (round.tasks().isEmpty()) return false;
-        return "bst-insert".equals(lesson) ? round.tasks().stream().noneMatch(values::contains)
-                : round.tasks().stream().allMatch(values::contains);
-    }
-
     private boolean validPrefix(String lesson, int stage, JsonNode input, List<GameplayActionRequest> actions) {
-        try {
-            if (actions.stream().anyMatch(action -> action.index() == null || action.index() < 0 || action.index() > 126
-                    || action.target() != null && (action.target() < 0 || action.target() > 126))) return false;
-            if (SortTrace.supports(lesson))
-                return SortTrace.validatePrefix(lesson, integers(input.path("input"), 2, 32), actions, SortOrder.issued(input));
-            if ("linear".equals(lesson))
-                return SearchTrace.validateLinearPrefix(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
-            if ("binary".equals(lesson))
-                return SearchTrace.validateBinaryPrefix(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
-            if (CollectionMixedTrace.supports(lesson)) {
-                var solution = collectionSolution(lesson, input);
-                return actions.size() <= solution.size() && solution.subList(0, actions.size()).equals(actions);
-            }
-            if (CollectionTrace.singleOperation(lesson))
-                return CollectionTrace.validatePrefix(lesson, input.path("input").size(), actions,
-                        input.path("collectionRulesVersion").asInt());
-            if (GraphTrace.supports(lesson))
-                return GraphTrace.validatePrefix(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
-            if ("linked-reversal".equals(lesson))
-                return LinkedStructureTrace.reversalTelemetry(linkedDeck(lesson, stage, input).values(), actions, false);
-            if (LinkedStructureTrace.supports(lesson))
-                return LinkedStructureTrace.validatePrefix(lesson, stage, linkedDeck(lesson, stage, input), actions);
-            if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson))
-                return linkedPrefix(input, actions, false);
-            if (TreeTraversalTrace.supports(lesson))
-                return treeTraversalPrefix(input, actions, false);
-            if (TreeWorkTrace.supports(lesson)) return treeWorkPrefix(lesson, input, actions, false);
-            if (lesson.startsWith("matrix")) return MatrixTrace.validatePrefix(lesson, input, actions);
-            return false;
-        } catch (RuntimeException ex) {
-            return false;
-        }
+        return matchesTrace(lesson, stage, input, actions, false);
     }
 
     private boolean complete(String lesson, int stage, JsonNode input, List<GameplayActionRequest> actions) {
+        return matchesTrace(lesson, stage, input, actions, true);
+    }
+
+    private boolean matchesTrace(String lesson, int stage, JsonNode input, List<GameplayActionRequest> actions,
+                                 boolean requireComplete) {
         try {
-            if (SortTrace.supports(lesson))
-                return SortTrace.verifies(lesson, integers(input.path("input"), 2, 32), actions, SortOrder.issued(input));
-            if ("linear".equals(lesson))
-                return SearchTrace.verifiesLinear(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
-            if ("binary".equals(lesson))
-                return SearchTrace.verifiesBinary(integers(input.path("values"), 1, 64), input.path("target").asInt(), actions);
-            if (CollectionMixedTrace.supports(lesson)) return collectionSolution(lesson, input).equals(actions);
-            if (CollectionTrace.singleOperation(lesson))
-                return CollectionTrace.verifies(lesson, input.path("input").size(), actions,
-                        input.path("collectionRulesVersion").asInt());
-            if (GraphTrace.supports(lesson))
-                return GraphTrace.verifies(lesson, json.convertValue(input, GraphTrace.Board.class), actions);
+            if (!requireComplete && actions.stream().anyMatch(action -> action.index() == null || action.index() < 0
+                    || action.index() > 126 || action.target() != null && (action.target() < 0 || action.target() > 126)))
+                return false;
+            if (SortTrace.supports(lesson)) {
+                var values = integers(input.path("input"), 2, 32);
+                var order = SortOrder.issued(input);
+                return requireComplete ? SortTrace.verifies(lesson, values, actions, order)
+                        : SortTrace.validatePrefix(lesson, values, actions, order);
+            }
+            boolean linear = "linear".equals(lesson);
+            if (linear || "binary".equals(lesson)) {
+                var values = integers(input.path("values"), 1, 64);
+                int target = input.path("target").asInt();
+                if (linear) return requireComplete ? SearchTrace.verifiesLinear(values, target, actions)
+                        : SearchTrace.validateLinearPrefix(values, target, actions);
+                return requireComplete ? SearchTrace.verifiesBinary(values, target, actions)
+                        : SearchTrace.validateBinaryPrefix(values, target, actions);
+            }
+            if (CollectionMixedTrace.supports(lesson)) {
+                var solution = collectionSolution(lesson, input);
+                if (requireComplete) return solution.equals(actions);
+                return actions.size() <= solution.size() && solution.subList(0, actions.size()).equals(actions);
+            }
+            if (CollectionTrace.singleOperation(lesson)) {
+                int size = input.path("input").size();
+                int version = input.path("collectionRulesVersion").asInt();
+                return requireComplete ? CollectionTrace.verifies(lesson, size, actions, version)
+                        : CollectionTrace.validatePrefix(lesson, size, actions, version);
+            }
+            if (GraphTrace.supports(lesson)) {
+                var board = json.convertValue(input, GraphTrace.Board.class);
+                return requireComplete ? GraphTrace.verifies(lesson, board, actions)
+                        : GraphTrace.validatePrefix(lesson, board, actions);
+            }
             if ("linked-reversal".equals(lesson))
-                return LinkedStructureTrace.reversalTelemetry(linkedDeck(lesson, stage, input).values(), actions, true);
-            if (LinkedStructureTrace.supports(lesson))
-                return LinkedStructureTrace.verifies(lesson, stage, linkedDeck(lesson, stage, input), actions);
+                return LinkedStructureTrace.reversalTelemetry(linkedDeck(lesson, stage, input).values(), actions, requireComplete);
+            if (LinkedStructureTrace.supports(lesson)) {
+                var deck = linkedDeck(lesson, stage, input);
+                return requireComplete ? LinkedStructureTrace.verifies(lesson, stage, deck, actions)
+                        : LinkedStructureTrace.validatePrefix(lesson, stage, deck, actions);
+            }
             if ("linked-traversal".equals(lesson) || "linked-search".equals(lesson))
-                return linkedPrefix(input, actions, true);
+                return linkedPrefix(input, actions, requireComplete);
             if (TreeTraversalTrace.supports(lesson))
-                return treeTraversalPrefix(input, actions, true);
-            if (TreeWorkTrace.supports(lesson)) return treeWorkPrefix(lesson, input, actions, true);
-            if (lesson.startsWith("matrix")) return MatrixTrace.verifies(lesson, input, actions);
+                return treeTraversalPrefix(input, actions, requireComplete);
+            if (TreeWorkTrace.supports(lesson)) return treeWorkPrefix(lesson, input, actions, requireComplete);
+            if (lesson.startsWith("matrix"))
+                return requireComplete ? MatrixTrace.verifies(lesson, input, actions)
+                        : MatrixTrace.validatePrefix(lesson, input, actions);
             return false;
         } catch (RuntimeException ex) {
             return false;
@@ -760,15 +555,6 @@ public class GameplayObservationEvaluator {
     private List<GameplayActionRequest> collectionSolution(String lesson, JsonNode input) {
         return CollectionMixedTrace.solution(lesson, GameDifficulty.fromValue(input.path("difficulty").asText()),
                 integers(input.path("input"), 4, 8));
-    }
-
-    private CollectionMixedTrace.Goal placementGoal(JsonNode input) {
-        var goal = input.path("goal");
-        var card = goal.path("cardIndex");
-        var position = goal.path("position");
-        if (!card.isIntegralNumber() || !card.canConvertToInt() || !position.isIntegralNumber() || !position.canConvertToInt())
-            return null;
-        return new CollectionMixedTrace.Goal(card.intValue(), position.intValue());
     }
 
     private LinkedStructureTrace.Deck linkedDeck(String lesson, int stage, JsonNode input) {

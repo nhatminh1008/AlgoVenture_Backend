@@ -21,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class GameNotificationService {
     private final LearnerService learner;
     private final JdbcTemplate jdbc;
-
     @Transactional(readOnly = true)
     public List<GameNotification> forLearner(Authentication auth) {
         String userId = learner.user(auth);
@@ -71,8 +70,11 @@ public class GameNotificationService {
                 order by at desc nulls last, id, lesson
                 """, (r, i) -> {
             String kind = r.getString("kind");
-            if ("lesson_timed_out".equals(kind) && ClassroomDeadline.expired(r.getObject("due", LocalDate.class), r.getObject("due_time", LocalTime.class), now))
-                return null;
+            if ("lesson_timed_out".equals(kind)) {
+                var due = r.getObject("due", LocalDate.class);
+                var time = r.getObject("due_time", LocalTime.class);
+                if (ClassroomDeadline.expired(due, time, now)) return null;
+            }
             return new GameNotification(r.getString("class_id"), r.getString("id"), r.getString("title"),
                     r.getString("lesson"), kind, null, null);
         }, userId).stream().filter(Objects::nonNull).toList();

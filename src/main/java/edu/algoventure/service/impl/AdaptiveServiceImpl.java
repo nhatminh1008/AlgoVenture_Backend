@@ -99,11 +99,15 @@ public class AdaptiveServiceImpl implements AdaptiveService {
       var rows = completions.findAllByUserIdOrderByLessonIdAscStageAsc(uid);
       var completion = new LessonCompletionSnapshot(s.catalog()::isCurrent);
       rows.forEach(row -> completion.add(row.getLessonId(), row.getStage(), row.getCompletedAt()));
+      boolean missingCurriculumPrerequisite = false;
       for (String id : required) {
         boolean met = id.startsWith("linked-") ? completion.isComplete(id)
             : rows.stream().anyMatch(row -> id.equals(row.getLessonId()));
-        if (!met && (prerequisites != null && prerequisites.contains(id) || !topicEntries.canAccess(uid, lessonId))) return null;
+        if (met) continue;
+        if (prerequisites != null && prerequisites.contains(id)) return null;
+        missingCurriculumPrerequisite = true;
       }
+      if (missingCurriculumPrerequisite && !topicEntries.canAccess(uid, lessonId)) return null;
     }
     return lesson.get();
   }
@@ -323,9 +327,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
 
   private List<AdaptiveGateway.Observation> bubbleHistory(String uid, boolean minigameOnly) {
     // Arrival order is deterministic across offline attempts; sequence orders decisions within each upload.
-    var rows = new ArrayList<>(minigameOnly
-        ? interactions.findRecentBubbleMinigameEvaluations(uid, PageRequest.of(0, 2000))
-        : interactions.findRecentBubbleEvaluations(uid, PageRequest.of(0, 2000)));
+    var activities = minigameOnly ? List.of("minigame") : List.of("minigame", "supplementary");
+    var rows = new ArrayList<>(interactions.findRecentBubbleEvaluations(uid, activities, PageRequest.of(0, 2000)));
     Collections.reverse(rows);
     var history = new ArrayList<AdaptiveGateway.Observation>();
     for (var row : rows) {

@@ -9,13 +9,22 @@ public final class SearchTrace {
     }
 
     public static boolean validateLinearPrefix(List<Integer> values, int target, List<GameplayActionRequest> actions) {
-        if (values == null || actions == null || !values.contains(target)) return false;
+        return values != null && actions != null && matchesLinear(values, target, actions, false);
+    }
+
+    public static boolean verifiesLinear(List<Integer> values, int target, List<GameplayActionRequest> actions) {
+        return matchesLinear(values, target, actions, true);
+    }
+
+    private static boolean matchesLinear(List<Integer> values, int target, List<GameplayActionRequest> actions,
+                                         boolean requireComplete) {
         int found = values.indexOf(target);
-        if (actions.size() > found + 2) return false;
+        int required = found + 2;
+        if (found < 0 || actions.size() > required || requireComplete && actions.size() != required) return false;
         for (int i = 0; i < actions.size(); i++) {
             var action = actions.get(i);
-            if (action == null || action.index() == null || action.target() != null
-                    || !matches(action, i <= found ? "scan" : "claim", i <= found ? i : found)) return false;
+            if (!requireComplete && !validPrefixStep(action)) return false;
+            if (!matches(action, i <= found ? "scan" : "claim", i <= found ? i : found)) return false;
         }
         return true;
     }
@@ -23,50 +32,27 @@ public final class SearchTrace {
     public static boolean validateBinaryPrefix(List<Integer> values, int target, List<GameplayActionRequest> actions) {
         if (values == null || values.isEmpty() || actions == null || !values.contains(target)) return false;
         for (int i = 1; i < values.size(); i++) if (values.get(i - 1) > values.get(i)) return false;
-        int low = 0, high = values.size() - 1;
-        for (int step = 0; step < actions.size(); step += 2) {
-            var comparison = actions.get(step);
-            if (comparison == null || comparison.index() == null || comparison.target() != null || low > high
-                    || !"choose-middle".equals(comparison.action())) return false;
-            int middle = comparison.index();
-            if (middle != (low + high) / 2 && middle != (low + high + 1) / 2) return false;
-            int value = values.get(middle);
-            if (value == target) return step == actions.size() - 1;
-            if (step + 1 == actions.size()) return true;
-            var move = actions.get(step + 1);
-            if (move == null || move.index() == null || move.target() != null) return false;
-            if (value < target) {
-                low = middle + 1;
-                if (!matches(move, "move-left", low)) return false;
-            } else {
-                high = middle - 1;
-                if (!matches(move, "move-right", high)) return false;
-            }
-        }
-        return true;
-    }
-
-    public static boolean verifiesLinear(List<Integer> values, int target, List<GameplayActionRequest> actions) {
-        int targetIndex = values.indexOf(target);
-        if (targetIndex < 0 || actions.size() != targetIndex + 2) return false;
-        for (int index = 0; index <= targetIndex; index++) {
-            if (!matches(actions.get(index), "scan", index)) return false;
-        }
-        return matches(actions.get(actions.size() - 1), "claim", targetIndex);
+        return matchesBinary(values, target, actions, false);
     }
 
     public static boolean verifiesBinary(List<Integer> values, int target, List<GameplayActionRequest> actions) {
-        int low = 0;
-        int high = values.size() - 1;
+        return matchesBinary(values, target, actions, true);
+    }
+
+    private static boolean matchesBinary(List<Integer> values, int target, List<GameplayActionRequest> actions,
+                                         boolean requireComplete) {
+        int low = 0, high = values.size() - 1;
         for (int step = 0; step < actions.size(); step += 2) {
             var comparison = actions.get(step);
+            if (!requireComplete && !validPrefixStep(comparison)) return false;
             int middle = comparison.index();
-            if (!"choose-middle".equals(comparison.action()) || low > high
+            if (low > high || !"choose-middle".equals(comparison.action())
                     || (middle != (low + high) / 2 && middle != (low + high + 1) / 2)) return false;
             int value = values.get(middle);
             if (value == target) return step == actions.size() - 1;
-            if (step + 1 >= actions.size()) return false;
+            if (step + 1 == actions.size()) return !requireComplete;
             var move = actions.get(step + 1);
+            if (!requireComplete && !validPrefixStep(move)) return false;
             if (value < target) {
                 low = middle + 1;
                 if (!matches(move, "move-left", low)) return false;
@@ -75,7 +61,11 @@ public final class SearchTrace {
                 if (!matches(move, "move-right", high)) return false;
             }
         }
-        return false;
+        return !requireComplete;
+    }
+
+    private static boolean validPrefixStep(GameplayActionRequest action) {
+        return action != null && action.index() != null && action.target() == null;
     }
 
     public static int minimumComparisons(int targetIndex, int low, int high) {

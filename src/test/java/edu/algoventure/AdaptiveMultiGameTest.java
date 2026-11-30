@@ -121,7 +121,7 @@ class AdaptiveMultiGameTest {
     assertEquals(second.path("acceptedActions"),exercises.getFirst().getAcceptedActions());
     assertFalse(exercises.getFirst().getInputVerified());
     verifyNoInteractions(catalog);
-    verify(interactions,never()).findRecentBubbleEvaluations(anyString(),any());
+    verify(interactions,never()).findRecentBubbleEvaluations(anyString(), anyList(), any());
   }
 
   @Test void missingGenericHistoryReturnsExplicitNotReadyWithoutBorrowingBubble() {

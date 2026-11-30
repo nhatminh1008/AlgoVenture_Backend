@@ -309,6 +309,12 @@ Nhánh AdminUI cũ dùng `V11__password_reset_tokens.sql` (checksum `750047140`)
 
 Giữ các migration đã phát hành để cài database mới và nâng cấp từ những phiên bản cũ.
 
+### Giờ hạn bài giao và quiz (V66)
+
+PostgreSQL lưu giờ hạn cụ thể theo giờ trên đồng hồ Việt Nam. Backend ghép ngày và giờ theo `Asia/Ho_Chi_Minh` để tính thời điểm hết hạn. Hạn chỉ nhập ngày tính đến hết ngày đó.
+
+Trước khi nâng lên V66, dừng các backend bản cũ dùng cùng database. Nếu `assignments.due_time` và `quizzes.due_time` đều rỗng, V66 tự chạy. Nếu có giờ được ghi bằng bản V60–V65 với cấu hình Hibernate UTC của repo, đặt `CLASSROOM_DEADLINE_LEGACY_ZONE` theo múi giờ JVM đã ghi dữ liệu cũ, ví dụ `Asia/Saigon` hoặc `UTC`. V66 rollback khi thiếu cấu hình. Nếu dữ liệu đến từ nhiều múi giờ JVM, cần đối chiếu nguồn từng bản ghi trước khi chuyển đổi. Khi quay lại bản cũ, dùng backup trước V66 để giữ đúng cách đọc giờ.
+
 ## Kiểm thử
 
 GitHub Actions dùng Maven Wrapper, JDK 21 và PostgreSQL 18 trên push/pull request, chạy `verify` rồi khởi động JAR để kiểm tra HTTP health từ checkout không có cấu hình cá nhân.

@@ -1,5 +1,6 @@
 package edu.algoventure.service;
 
+import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.domain.game.SortOrder;
 
 import edu.algoventure.domain.game.CollectionTrace;
@@ -27,7 +28,6 @@ public class InstructorPreviewService {
     private final QuizRepository quizzes;
     private final PortalService portal;
     private final GameService game;
-    private final LearnerService learner;
 
     public record Preview(LearnerAssignmentResponse assignment, List<LessonRuleResponse> lessonRules) { }
 
@@ -107,7 +107,7 @@ public class InstructorPreviewService {
             }
         }
         return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
-            assignment.getDescription(), learner.deadline(assignment.getDue(), assignment.getDueTime()), "challenge", assignment.getLessonIds(), List.of(),
+            assignment.getDescription(), ClassroomDeadline.formatCutoff(assignment.getDue(), assignment.getDueTime()), "challenge", assignment.getLessonIds(), List.of(),
             configs, null, null, null, assignment.getDueTime() != null, null, null, null);
     }
 
@@ -120,6 +120,6 @@ public class InstructorPreviewService {
                 q.getOptions().stream().map(QuizOptionResponse::getText).toList(), q.getPoints(), correct, q.getExplanation());
         }).toList();
         return new LearnerAssignmentResponse(quiz.getId(), quiz.getClassId(), quiz.getTitle(), quiz.getDescription(),
-            learner.deadline(quiz.getDue(), quiz.getDueTime()), "quiz", List.of(), questions, null, null, null, null, quiz.getDueTime() != null, null, null, null);
+            ClassroomDeadline.formatCutoff(quiz.getDue(), quiz.getDueTime()), "quiz", List.of(), questions, null, null, null, null, quiz.getDueTime() != null, null, null, null);
     }
 }

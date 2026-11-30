@@ -19,6 +19,10 @@ public final class ClassroomDeadline {
         return time == null ? due.plusDays(1).atStartOfDay(ZONE).toInstant() : due.atTime(time).atZone(ZONE).toInstant();
     }
 
+    public static String formatCutoff(String due, LocalTime time) {
+        return due == null || due.isEmpty() ? "" : cutoff(LocalDate.parse(due), time).toString();
+    }
+
     public static boolean expired(LocalDate due, LocalTime time, Instant now) {
         return due != null && !now.isBefore(cutoff(due, time));
     }

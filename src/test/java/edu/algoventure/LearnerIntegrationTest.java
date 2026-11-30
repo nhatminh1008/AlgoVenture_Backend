@@ -694,6 +694,8 @@ class LearnerIntegrationTest {
           "due", "2099-12-01", "dueTime", "18:30", "maxAttempts", 2, "allowRetake", allowRetake,
           "questions", List.of(question), "recipientUserIds", List.of(studentId)));
       assertEquals(LocalTime.of(18, 30), LocalTime.parse(quiz.path("dueTime").asText()));
+      assertEquals("18:30:00", fixtures.scalar("SELECT due_time::text FROM quizzes WHERE id = ?",
+          String.class, quiz.path("id").asText()));
       String path = "/api/learner/assignments/" + quiz.path("id").asText();
       mvc.perform(get(path).header("Authorization", student)).andExpect(status().isOk())
           .andExpect(jsonPath("$.dueAt").value("2099-12-01T11:30:00Z"))
@@ -714,12 +716,13 @@ class LearnerIntegrationTest {
           .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of()))))
           .andExpect(status().isConflict());
       assertEquals(1, getJson(path + "/attempts", student).size());
-      fixtures.update("UPDATE quizzes SET due = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, due_time = TIME '00:00' WHERE id = ?",
+      fixtures.update("UPDATE quizzes SET due = DATE '2000-01-01', due_time = TIME '00:00' WHERE id = ?",
           quiz.path("id").asText());
       assertEquals(result, postJson(path + "/attempts", student, first));
       mvc.perform(post(path + "/attempts").header("Authorization", student).contentType("application/json")
           .content(json.writeValueAsString(Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of()))))
-          .andExpect(status().isBadRequest());
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.message").value("Bài đã quá hạn. Không thể nộp thêm lượt làm bài."));
     }
   }
 

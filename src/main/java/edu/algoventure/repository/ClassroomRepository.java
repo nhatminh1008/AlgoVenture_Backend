@@ -68,15 +68,19 @@ public interface ClassroomRepository extends JpaRepository<Classroom, String> {
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   Optional<Classroom> findFirstByIdAndInstructorId(String id, String instructorId);
 
-  @Query("""
+  String LEARNER_CLASSES = """
       select classroom.id as id, classroom.name as title, teacher.name as instructorName,
           classroom.createdAt as createdAt, classroom.archivedAt as archivedAt
       from Classroom classroom join Account teacher on teacher.id = classroom.instructorId
       join Enrollment enrollment on enrollment.classId = classroom.id
       where enrollment.userId = :userId
-      order by classroom.id
-      """)
+      """;
+
+  @Query(LEARNER_CLASSES + "order by classroom.id")
   List<LearnerClass> findLearnerClasses(String userId);
+
+  @Query(LEARNER_CLASSES + "and classroom.id = :classId")
+  Optional<LearnerClass> findLearnerClass(String userId, String classId);
 
   interface LearnerClass {
     String getId();

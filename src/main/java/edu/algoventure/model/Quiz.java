@@ -14,6 +14,8 @@ import java.util.Set;
 import java.util.UUID;
 
 import lombok.Getter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "quizzes")
@@ -34,6 +36,7 @@ public class Quiz {
     private QuizStatus status;
     @Column
     private LocalDate due;
+    @JdbcTypeCode(SqlTypes.LOCAL_TIME)
     @Column(name = "due_time")
     private LocalTime dueTime;
     @Column(name = "max_attempts", nullable = false)

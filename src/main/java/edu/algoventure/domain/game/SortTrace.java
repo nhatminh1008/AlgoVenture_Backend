@@ -21,15 +21,7 @@ public final class SortTrace {
 
     public static boolean verifies(String lesson, List<Integer> input, List<GameplayActionRequest> actions) {
         if (actions == null) return false;
-        var trace = new Trace(actions);
-        boolean won = switch (lesson) {
-            case "selection" -> selection(input, trace);
-            case "insertion" -> insertion(input, trace);
-            case "merge" -> merge(input, trace);
-            case "quick" -> quick(input, trace);
-            default -> false;
-        };
-        return won && !trace.remaining();
+        return replay(lesson, input, new Trace(actions));
     }
 
     public static boolean verifies(String lesson, List<Integer> input, List<GameplayActionRequest> actions, String order) {
@@ -55,19 +47,23 @@ public final class SortTrace {
                 || a.target() != null && a.target() < 0)) return false;
         var trace = new Trace(actions, true);
         try {
-            boolean won = switch (lesson) {
-                case "selection" -> selection(input, trace);
-                case "insertion" -> insertion(input, trace);
-                case "merge" -> merge(input, trace);
-                case "quick" -> quick(input, trace);
-                default -> false;
-            };
-            return won && !trace.remaining();
+            return replay(lesson, input, trace);
         } catch (IncompletePrefix expected) {
             return true;
         } catch (IndexOutOfBoundsException | IllegalArgumentException malformed) {
             return false;
         }
+    }
+
+    private static boolean replay(String lesson, List<Integer> input, Trace trace) {
+        boolean won = switch (lesson) {
+            case "selection" -> selection(input, trace);
+            case "insertion" -> insertion(input, trace);
+            case "merge" -> merge(input, trace);
+            case "quick" -> quick(input, trace);
+            default -> false;
+        };
+        return won && !trace.remaining();
     }
 
     private static final class IncompletePrefix extends RuntimeException {
