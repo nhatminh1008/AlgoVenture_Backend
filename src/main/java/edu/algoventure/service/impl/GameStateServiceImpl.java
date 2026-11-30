@@ -46,9 +46,10 @@ public class GameStateServiceImpl implements GameStateService {
   private final GameChallengeRepository challenges;
   private final LearningAttemptRepository learningAttempts;
   private final GuestBubbleTransferService guestBubble;
+  private final TopicEntryService topicEntries;
 
   @Override
-  public GameStateResponse state(String uid) {
+  public GameStateResponse state(String uid, String completedAttempt) {
     var learner = accounts.findGameProfile(uid).orElseThrow(ResourceNotFoundException::new);
     var history = acceptedAttempts.findTop50ByUserIdAndAssignmentIdIsNullAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(uid).stream()
         .map(event -> new PracticeHistoryEntryResponse(event.getLessonId(), event.getCompletedAt().toString())).toList();
@@ -80,10 +81,12 @@ public class GameStateServiceImpl implements GameStateService {
     var mixedDifficulties = acceptedAttempts.findCompletedMapMixedDifficulties(uid).stream()
         .collect(Collectors.groupingBy(AcceptedAttemptRepository.MixedDifficulty::getLessonId,
             Collectors.mapping(AcceptedAttemptRepository.MixedDifficulty::getDifficulty, Collectors.toList())));
+    var entries = topicEntries.entries(uid, completedAttempt);
     return new GameStateResponse(profile, completion.completed(), linkedLevels, progressRows, null, null,
         bubbleDifficulties, bubbleNextActions.latest(uid),
         completion.isComplete("selection") || challenges.existsByUserIdAndLessonIdAndAssignmentIdIsNull(uid, "selection")
             || learningAttempts.hasStartedSelectionOnMap(uid), guestTrial == null ? null : guestTrial.trialId(), null, null, null,
-        mixedDifficulties, mapCourses.stages(uid));
+        mixedDifficulties, mapCourses.stages(uid), entries.passedLessons(), entries.passedDifficulties(), entries.unlockedLessons(),
+        entries.unlockedTopics(), entries.newLesson(), entries.newTopic());
   }
 }

@@ -1,6 +1,7 @@
 package edu.algoventure.dto.request;
 
 import edu.algoventure.domain.game.LessonConfiguration;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.algoventure.enums.PracticeSource;
 
 import edu.algoventure.enums.GameDifficulty;
@@ -65,4 +66,6 @@ public class UploadBubbleAttemptRequest {
     @Min(1)
     @Max(1)
     private Integer timingRulesVersion;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private UUID difficultyRecommendationId;
 }

@@ -789,6 +789,8 @@ class SharedGameIntegrationTest {
     String owner = bearer(register(email));
     String other = bearer(register("map-course-other@example.test"));
     String uid = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
+    mvc.perform(post("/api/game/me/map-course-challenges").header("Authorization", owner)
+        .param("lessonId","matrix").param("stage","2")).andExpect(status().isBadRequest());
     var one = matrixMapStage(owner, 1);
     var parallel = matrixMapStage(owner, 1);
     assertNotEquals(one.path("clientAttemptId"), parallel.path("clientAttemptId"));
@@ -798,14 +800,17 @@ class SharedGameIntegrationTest {
     submitMapStage(owner, one, 1).andExpect(status().isServiceUnavailable());
     uploadMapMatrix(owner, one, 2, board, "completed").andExpect(status().isBadRequest());
     uploadMapMatrix(other, one, 1, board, "completed").andExpect(status().isNotFound());
-    uploadMapMatrix(owner, parallel, 1, board, "timed_out").andExpect(status().isOk());
+    uploadMapMatrix(owner, parallel, 1, board, "timed_out").andExpect(status().isOk())
+        .andExpect(jsonPath("$.newlyUnlockedTopicId").doesNotExist());
     submitMapStage(owner, parallel, 1).andExpect(status().isBadRequest());
     matrixMapStage(owner, 1);
 
-    uploadMapMatrix(owner, one, 1, board, "completed").andExpect(status().isOk());
+    uploadMapMatrix(owner, one, 1, board, "completed").andExpect(status().isOk())
+        .andExpect(jsonPath("$.newlyUnlockedLessonId").value("matrix-transpose"));
     assertEquals(0, getState(owner).path("mapCourseStages").path("matrix").asInt());
     for (int i = 0; i < 2; i++) {
       submitMapStage(owner, one, 1).andExpect(status().isOk())
+          .andExpect(jsonPath("$.newlyUnlockedLessonId").value("matrix-transpose"))
           .andExpect(jsonPath("$.mapCourseStages.matrix").value(1))
           .andExpect(jsonPath("$.attemptScore.timeScore").isNumber());
     }
@@ -844,6 +849,9 @@ class SharedGameIntegrationTest {
     insertionEvent(events, now, "started").set("inputSnapshot", boards.get(0));
     addMatrixActions(events, now, boards.get(0));
     insertionEvent(events, now, "stage_completed").putObject("details").put("activePlayMs", 40);
+    for (int retry = 0; retry < 2; retry++)
+      uploadMatrixEvents(token, legacy, 1, boards.get(0), events, now).andExpect(status().isOk())
+          .andExpect(jsonPath("$.newlyUnlockedLessonId").value("matrix-transpose"));
     var advance = insertionEvent(events, now, "stage");
     advance.set("inputSnapshot", boards.get(1));
     advance.putObject("details").put("activePlayMs", 40);
@@ -1076,6 +1084,7 @@ class SharedGameIntegrationTest {
           .andExpect(status().isOk());
       var state = getState(token);
       assertFalse(state.path("completed").path(id).asBoolean(),id);
+      assertTrue(state.path("unlockedTopicIds").isEmpty(), "Classroom wins cannot unlock personal map topics");
       boolean assignmentEarned = java.util.stream.StreamSupport.stream(state.path("achievements").spliterator(), false)
           .anyMatch(badge -> "assignment-first".equals(badge.path("id").asText()));
       assertEquals(id.equals(ids.getLast()), assignmentEarned, "Award only after the full set is complete");
@@ -1804,7 +1813,7 @@ class SharedGameIntegrationTest {
     return Map.of("clientAttemptId", id, "lessonId", lesson, "stage", 1, "actions", actions);
   }
 
-  @Test void easyAndMediumMapProofsDoNotUnlockTheNextSortOrSearchLesson() throws Exception {
+  @Test void easyOpensTheNextSortOrSearchLessonWithoutCompletingTheTopic() throws Exception {
     var learner = register("early.sort.search@example.test");
     var token = bearer(learner);
     jdbc.update("""
@@ -1813,8 +1822,10 @@ class SharedGameIntegrationTest {
         """, store.id(), learner.path("userId").asText());
     for (var difficulty : List.of("easy", "medium")) {
       var linear = issueMapChallenge(token, "search", "linear", difficulty);
-      submitSearch(token, searchCompletion(linear, "linear")).andExpect(status().isOk())
-          .andExpect(jsonPath("$.completed.linear").doesNotExist());
+      var result = submitSearch(token, searchCompletion(linear, "linear")).andExpect(status().isOk())
+          .andExpect(jsonPath("$.completed.linear").doesNotExist()).andExpect(jsonPath("$.unlockedTopicIds").isEmpty());
+      if ("easy".equals(difficulty)) result.andExpect(jsonPath("$.newlyUnlockedLessonId").value("binary"));
+      else result.andExpect(jsonPath("$.newlyUnlockedTopicId").doesNotExist());
 
       var selection = issueMapChallenge(token, "sort", "selection", difficulty);
       var actions = new ArrayList<Map<String, Object>>();
@@ -1830,8 +1841,13 @@ class SharedGameIntegrationTest {
       }
       submitSearch(token, Map.of("clientAttemptId", selection.path("clientAttemptId").asText(),
           "lessonId", "selection", "stage", 1, "actions", actions)).andExpect(status().isOk())
-          .andExpect(jsonPath("$.completed.selection").doesNotExist());
+          .andExpect(jsonPath("$.completed.selection").doesNotExist()).andExpect(jsonPath("$.newlyUnlockedTopicId").doesNotExist());
     }
+    // A direct win in a locked topic remains available for replay and cannot open further content.
+    submitLinked(token, linkedRoute(token, "linked-list", 1)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.completed['linked-list']").doesNotExist())
+        .andExpect(jsonPath("$.newlyUnlockedLessonId").doesNotExist())
+        .andExpect(jsonPath("$.unlockedTopicIds").isEmpty());
   }
 
   private JsonNode issueMapChallenge(String token, String family, String lesson, String difficulty) throws Exception {
@@ -1927,6 +1943,7 @@ class SharedGameIntegrationTest {
           .andExpect(status().isOk());
       proof.put("actions", actions);
       submitSearch(token, proof).andExpect(status().isOk())
+          .andExpect(jsonPath("$.newlyUnlockedTopicId").doesNotExist())
           .andExpect(jsonPath("$.attemptScore.timeScore").value(1000))
           .andExpect(jsonPath("$.attemptScore.verifiedErrors").value(0));
     }

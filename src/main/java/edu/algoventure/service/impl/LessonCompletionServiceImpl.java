@@ -91,6 +91,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final TreeWorkChallengeService treeWork;
   private final MatrixChallengeService matrixChallenges;
   private final MapCourseService mapCourses;
+  private final TopicEntryService topicEntries;
 
   @Override
   public Result complete(String userId, CompleteLessonRequest request) {
@@ -183,7 +184,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
         || evaluation.path("clearedStage").asInt() != stage.number() || score == null || score.stars() == 0)
       throw ApplicationException.validationFailed("Máy chủ chưa xác minh thao tác và thời gian của chặng.");
 
-    requirePrerequisites(publishedLesson(lessonId), loadCompletion(userId));
+    requirePrerequisites(userId, publishedLesson(lessonId), loadCompletion(userId));
     boolean finished = mapCourses.accept(userId, lessonId, stage, score) && stage.number() == 3;
     Instant completedAt = finished ? completeMapLesson(userId, lessonId, 1, true) : null;
     acceptedAttempts.saveAndFlush(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage.number(),
@@ -259,7 +260,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (!linked && stage != 1) throw ApplicationException.validationFailed("Chặng học không hợp lệ.");
 
     var completion = loadCompletion(userId);
-    requirePrerequisites(lesson, completion);
+    requirePrerequisites(userId, lesson, completion);
     if (linked && !completion.hasPreviousLinkedStages(lessonId, stage)) {
       throw ApplicationException.validationFailed("Hãy hoàn thành chặng trước của bài học.");
     }
@@ -307,10 +308,10 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     return snapshot;
   }
 
-  private void requirePrerequisites(Algorithm lesson, LessonCompletionSnapshot completion) {
-    var required = new LinkedHashSet<>(LessonPrerequisites.requiredBefore(lesson.getId()));
-    required.addAll(configuredPrerequisites(lesson));
-    if (!required.stream().allMatch(completion::isComplete)) {
+  private void requirePrerequisites(String userId, Algorithm lesson, LessonCompletionSnapshot completion) {
+    if (!configuredPrerequisites(lesson).stream().allMatch(completion::isComplete)
+        || (!LessonPrerequisites.requiredBefore(lesson.getId()).stream().allMatch(completion::isComplete)
+            && !topicEntries.canAccess(userId, lesson.getId()))) {
       throw ApplicationException.validationFailed("Hãy hoàn thành bài tiên quyết trước.");
     }
   }

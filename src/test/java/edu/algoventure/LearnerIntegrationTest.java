@@ -531,7 +531,7 @@ class LearnerIntegrationTest {
     return new MatrixRun(completion, events);
   }
 
-  private static List<GameplayActionRequest> traverseMatrixGraph(String lesson, JsonNode board, int count, int columns) {
+  static List<GameplayActionRequest> traverseMatrixGraph(String lesson, JsonNode board, int count, int columns) {
     var neighbors = new ArrayList<List<Integer>>();
     for (int i = 0; i < count; i++) neighbors.add(new ArrayList<>());
     for (var edge : board.path("graph").path("links")) {
@@ -574,7 +574,7 @@ class LearnerIntegrationTest {
     return false;
   }
 
-  private static List<Integer> traverseMatrix(String lesson, int rows, int columns) {
+  static List<Integer> traverseMatrix(String lesson, int rows, int columns) {
     var order = new ArrayList<Integer>();
     if ("matrix-spiral".equals(lesson)) {
       int[] dr = {0, 1, 0, -1}, dc = {1, 0, -1, 0};

@@ -35,4 +35,12 @@ public class GameStateResponse {
     List<PlayerAchievement> newAchievements;
     Map<String, List<String>> mixedDifficulties;
     Map<String, Integer> mapCourseStages;
+    List<String> mapEasyPassedLessonIds;
+    Map<String, List<String>> mapPassedDifficulties;
+    List<String> unlockedLessonIds;
+    List<String> unlockedTopicIds;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    String newlyUnlockedLessonId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    String newlyUnlockedTopicId;
 }

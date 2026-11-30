@@ -21,6 +21,7 @@ import edu.algoventure.dto.response.LearningObservationsResponse;
 import edu.algoventure.dto.response.LearningUploadResponse;
 import edu.algoventure.dto.response.ObservationSupportResponse;
 import edu.algoventure.enums.AttemptStatus;
+import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.enums.PracticeSource;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
@@ -76,6 +77,8 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final GameStageScores stageScores;
     private final PendingAttemptGrading pendingScores;
     private final AdminInteractionLog adminInteractionLog;
+    private final CompletionRecommendationService completionRecommendations;
+    private final TopicEntryService topicEntries;
 
     public String owner(Authentication auth) {
         return users.idByEmail(auth.getName());
@@ -106,8 +109,12 @@ public class LearningLogServiceImpl implements LearningLogService {
             throw ApplicationException.validationFailed("Nguồn bài chơi không khớp bài giao.");
         if ((v.getActivity() != null) != (v.getExerciseId() != null) || (v.getRecommendationId() != null && v.getExerciseId() == null))
             throw ApplicationException.validationFailed("Thông tin bài luyện bổ trợ chưa đầy đủ.");
-        String metadata = s.encode(new BubbleAttemptMetadata(v));
         var previous = attempts.findById(new LearningAttemptId(uid, aid));
+        UUID requestedChoice = v.getDifficultyRecommendationId();
+        var bubbleMetadata = new BubbleAttemptMetadata(v);
+        bubbleMetadata.setDifficultyRecommendationId(completionRecommendations.attributionId(uid, aid, requestedChoice,
+                previous.orElse(null), issued.orElse(null), v.getSource(), v.getActivity(), v.getMode()));
+        String metadata = s.encode(bubbleMetadata);
         if (previous.isPresent() && !previous.get().getMetadata().equals(metadata))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng với cấu hình khác.");
         if (previous.isEmpty() && v.getExerciseId() != null) {
@@ -236,6 +243,8 @@ public class LearningLogServiceImpl implements LearningLogService {
             interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), receivedAt));
         }
         if (addsEvents) {
+            if (old.isEmpty() && !v.getEvents().isEmpty())
+                completionRecommendations.recordChoice(uid, aid, requestedChoice, issued.orElse(null), v.getSource(), v.getActivity());
             adminInteractionLog.registerPlayer(uid);
             attempt.acknowledge(status, v.getEvents().size(), clientTimeScore);
             if (status == AttemptStatus.COMPLETED && chargedTiming && !paused && v.getActivity() == null
@@ -249,7 +258,9 @@ public class LearningLogServiceImpl implements LearningLogService {
                         evaluations.stream().map(s::encode).toList(), oldRows, receivedAt);
             }
         }
-        return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore());
+        boolean checkEntry = status == AttemptStatus.COMPLETED
+                && v.getSource() == PracticeSource.MAP && v.getActivity() == null && issued.isPresent() && !importedGuest;
+        return acknowledge(uid, id, attempt, checkEntry);
     }
 
     public LearningUploadResponse uploadGameplay(Authentication auth, UUID id, UploadGameplayAttemptRequest upload) {
@@ -265,10 +276,14 @@ public class LearningLogServiceImpl implements LearningLogService {
         if (gameChallenges.existsByIdAndLessonId(aid, "bubble"))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng cho Bubble Sort.");
         var previous = attempts.findById(new LearningAttemptId(uid, aid));
+        var issued = gameChallenges.findById(upload.getServerChallengeId() == null ? aid : upload.getServerChallengeId().toString());
         var metadataValues = s.map("schemaVersion", upload.getSchemaVersion(), "engineVersion", upload.getEngineVersion(), "lessonId", upload.getLessonId(), "mode", upload.getMode(), "source", upload.getSource(), "assignmentId", upload.getAssignmentId(), "difficulty", upload.getDifficulty(), "stage", upload.getStage(), "startedAt", upload.getStartedAt());
         if (upload.getActivity() != null) metadataValues.put("activity", upload.getActivity());
         if (upload.getExerciseId() != null) metadataValues.put("exerciseId", upload.getExerciseId());
         if (upload.getRecommendationId() != null) metadataValues.put("recommendationId", upload.getRecommendationId());
+        var choice = completionRecommendations.attributionId(uid, aid, upload.getDifficultyRecommendationId(), previous.orElse(null),
+                issued.orElse(null), upload.getSource(), upload.getActivity(), upload.getMode());
+        if (choice != null) metadataValues.put("difficultyRecommendationId", choice);
         if (upload.getTimingRulesVersion() != null) metadataValues.put("timingRulesVersion", upload.getTimingRulesVersion());
         validateSnapshot(upload.getInputSnapshot());
         if (upload.getInputSnapshot() != null) metadataValues.put("inputSnapshot", upload.getInputSnapshot());
@@ -300,7 +315,6 @@ public class LearningLogServiceImpl implements LearningLogService {
                 && !id.equals(upload.getServerChallengeId())) {
             throw ApplicationException.validationFailed("Mã nhật ký Matrix phải trùng mã đề máy chủ.");
         }
-        var issued = gameChallenges.findById(upload.getServerChallengeId() == null ? aid : upload.getServerChallengeId().toString());
         if (upload.getServerChallengeId() != null && issued.isEmpty()) throw new ResourceNotFoundException();
         JsonNode initialState = upload.getInputSnapshot();
         MapCourseService.Stage mapStage = null;
@@ -388,6 +402,8 @@ public class LearningLogServiceImpl implements LearningLogService {
             interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), receivedAt));
         }
         if (addsEvents) {
+            if (old.isEmpty() && !encoded.isEmpty())
+                completionRecommendations.recordChoice(uid, aid, upload.getDifficultyRecommendationId(), issued.orElse(null), upload.getSource(), upload.getActivity());
             adminInteractionLog.registerPlayer(uid);
             attempt.acknowledge(status, encoded.size(), clientTimeScore);
             if (stageReplay != null && aid.equals(replayChallenge.getId()) && !currentInsertion) {
@@ -401,7 +417,27 @@ public class LearningLogServiceImpl implements LearningLogService {
                         .ifPresent(challenge -> finalizePendingScore(attempt, challenge, encoded, evaluations, oldRows, receivedAt));
             }
         }
-        return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore());
+        boolean selectable = LessonConfiguration.hasDifficultyPresets(upload.getLessonId());
+        boolean checkEntry = issued.isPresent() && upload.getSource() == PracticeSource.MAP && upload.getActivity() == null
+                && "play".equals(upload.getMode()) && (selectable ? status == AttemptStatus.COMPLETED
+                    : (mapStage == null || mapStage.number() == 1)
+                    && (status == AttemptStatus.COMPLETED || stageReplay != null && stageReplay.cleared().stream()
+                        .anyMatch(stage -> stage.number() == 1 && (stage.eventIndex() >= old.size()
+                            || stage.eventIndex() == encoded.size() - 1))));
+        return acknowledge(uid, id, attempt, checkEntry);
+    }
+
+    private LearningUploadResponse acknowledge(String uid, UUID id, LearningAttempt attempt, boolean checkEntry) {
+        if (checkEntry) {
+            // The JDBC projection must see this transaction's new terminal event and acknowledged prefix.
+            attempts.flush();
+            var entry = topicEntries.entries(uid, id.toString());
+            return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore(),
+                    entry.passedLessons(), entry.passedDifficulties(), entry.unlockedLessons(), entry.unlockedTopics(),
+                    entry.newLesson(), entry.newTopic());
+        }
+        return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore(),
+                null, null, null, null, null, null);
     }
 
     private void finalizePendingScore(LearningAttempt attempt, GameChallenge challenge, List<String> events,

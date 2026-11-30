@@ -65,4 +65,6 @@ public class UploadGameplayAttemptRequest {
     @NotNull
     @Size(max = 10000)
     private List<@NotNull @Valid GameplayEventRequest> events;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private UUID difficultyRecommendationId;
 }

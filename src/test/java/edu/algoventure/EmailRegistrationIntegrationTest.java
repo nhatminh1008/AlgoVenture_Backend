@@ -119,6 +119,7 @@ class EmailRegistrationIntegrationTest {
         mvc.perform(get("/api/game/me/state").header("Authorization", token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.profile.name").value("Edited Guest Name"))
                 .andExpect(jsonPath("$.completed.bubble").value(true))
+                .andExpect(jsonPath("$.unlockedTopicIds").isEmpty())
                 .andExpect(jsonPath("$.bubbleDifficulties", org.hamcrest.Matchers.contains("easy", "medium")))
                 .andExpect(jsonPath("$.guestBubbleTrialId").value(trial.toString()));
 
@@ -157,7 +158,8 @@ class EmailRegistrationIntegrationTest {
                 .andExpect(status().isNotFound());
         for (int retry = 0; retry < 2; retry++)
             mvc.perform(put(url).header("Authorization", token).contentType("application/json").content(upload))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(events.size()));
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(events.size()))
+                    .andExpect(jsonPath("$.newlyUnlockedTopicId").doesNotExist());
 
         String userId = verified.path("userId").asText();
         assertEquals(events.size(), jdbc.queryForObject("SELECT count(*) FROM learning_interactions WHERE user_id=? AND client_attempt_id=?",

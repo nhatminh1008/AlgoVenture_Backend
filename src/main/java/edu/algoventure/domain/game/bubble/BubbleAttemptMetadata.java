@@ -45,10 +45,13 @@ public class BubbleAttemptMetadata {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Integer timingRulesVersion;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private UUID difficultyRecommendationId;
 
     public BubbleAttemptMetadata(UploadBubbleAttemptRequest v) {
         this(v.getSchemaVersion(), v.getEngineVersion(), v.getLessonId(), v.getMode(), v.getSource(), v.getAssignmentId(),
                 v.getDifficulty(), v.getInput(), v.getStartedAt(), v.getActivity(), v.getExerciseId(), v.getRecommendationId(),
-                v.getTimeLimitSeconds(), v.getSortOrder(), v.getGuestTrialId() == null ? null : true, v.getTimingRulesVersion());
+                v.getTimeLimitSeconds(), v.getSortOrder(), v.getGuestTrialId() == null ? null : true, v.getTimingRulesVersion(),
+                v.getDifficultyRecommendationId());
     }
 }

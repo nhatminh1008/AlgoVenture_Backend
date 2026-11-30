@@ -3,5 +3,6 @@ package edu.algoventure.service;
 import edu.algoventure.dto.response.GameStateResponse;
 
 public interface GameStateService {
-    GameStateResponse state(String userId);
+    default GameStateResponse state(String userId) { return state(userId, null); }
+    GameStateResponse state(String userId, String completedAttempt);
 }

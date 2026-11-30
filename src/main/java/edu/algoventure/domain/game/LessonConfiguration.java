@@ -16,7 +16,7 @@ public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, b
     public static final int MAX_TIME_SECONDS = 86400;
     public static final int DEFAULT_TIME_SECONDS = 300;
     private static final List<Integer> DEFAULT_STARS = List.of(100, 200, 300);
-    private static final Set<String> DIFFICULTY_PRESETS = Set.of(
+    public static final Set<String> DIFFICULTY_PRESETS = Set.of(
             "bubble", "selection", "insertion", "merge", "quick", "linear", "binary",
             "stack-mixed", "queue-mixed",
             "graph-basics", "bfs", "dfs", "dijkstra");

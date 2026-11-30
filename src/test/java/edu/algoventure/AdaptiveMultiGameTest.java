@@ -50,7 +50,7 @@ class AdaptiveMultiGameTest {
 
   @BeforeEach void setup() {
     service = new AdaptiveServiceImpl(portal,users,catalog,gateway,features,accounts,algorithms,
-        assignments,completions,interactions,recommendations,transaction);
+        assignments,completions,interactions,recommendations,transaction,mock(edu.algoventure.service.impl.TopicEntryService.class));
     when(portal.catalog()).thenReturn(curriculum);
     when(curriculum.isCurrent(anyString())).thenReturn(true);
     when(portal.decode(anyString())).thenAnswer(i -> json.readValue(i.getArgument(0,String.class),Object.class));

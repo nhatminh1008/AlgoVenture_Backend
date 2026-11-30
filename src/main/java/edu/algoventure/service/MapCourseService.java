@@ -91,12 +91,12 @@ public class MapCourseService {
     @Transactional
     public Issued issue(String userId, String lessonId, Integer requestedStage) {
         if (!LessonConfiguration.hasCourseStageTimeLimits(lessonId)) throw new ResourceNotFoundException();
-        if (requestedStage != null && (!TREE.contains(lessonId) || requestedStage < 1 || requestedStage > 3))
+        if (requestedStage != null && (requestedStage < 1 || requestedStage > 3))
             throw ApplicationException.validationFailed("Mức độ khó không hợp lệ.");
         accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
-        // A completed learner may replay any Tree stage, including a legacy completion predating courses.
+        // A completed learner may replay any stage, including a legacy completion predating courses.
         boolean completedReplay = requestedStage != null && Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM completion_records
                     WHERE user_id = ? AND lesson_id = ? AND assignment_id IS NULL AND award_recorded)

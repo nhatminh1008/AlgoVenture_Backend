@@ -341,10 +341,13 @@ class BubbleInteractionIntegrationTest {
     var events = new ArrayList<Map<String, Object>>();
     while (!trace.done()) events.add(move(trace, events.size() + 1, trace.items().get(trace.pair()).getId(), trace.pair() + 1));
     events.add(event(events.size() + 1, "completed", 12000));
-    upload(token, attemptId, header(input, events)).andExpect(status().isOk());
+    fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp()-INTERVAL '13 seconds' WHERE id=?", attemptId.toString());
+    upload(token, attemptId, header(input, events)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.newlyUnlockedLessonId").value("selection"));
     mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
         .content(json.writeValueAsString(Map.of("lessonId", "bubble", "clientAttemptId", attemptId, "stage", 1))))
         .andExpect(status().isOk()).andExpect(jsonPath("$.completed.bubble").value(true))
+        .andExpect(jsonPath("$.unlockedTopicIds").isEmpty()).andExpect(jsonPath("$.newlyUnlockedLessonId").value("selection"))
         .andExpect(jsonPath("$.bubbleDifficulties.length()").value(1))
         .andExpect(jsonPath("$.bubbleDifficulties[0]").value("easy"));
 

@@ -232,7 +232,7 @@ class PortalIntegrationTest {
       topic.path("lessons").forEach(lesson -> ids.add(lesson.get(0).asText()));
       byTopic.put(topic.path("id").asText(), ids);
     });
-    assertEquals(List.of("linear", "binary", "bubble", "selection", "insertion", "merge", "quick",
+    assertEquals(List.of("bubble", "selection", "insertion", "merge", "quick", "linear", "binary",
         "matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs"), byTopic.get("array"));
     assertEquals(List.of("stack-push", "stack-pop", "stack-peek", "stack-mixed"), byTopic.get("stack"));
     assertEquals(List.of("queue-enqueue", "queue-dequeue", "queue-peek", "queue-mixed"), byTopic.get("queue"));

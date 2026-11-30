@@ -59,6 +59,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
   private final LearningInteractionRepository interactions;
   private final AdaptiveRecommendationRepository recommendations;
   private final TransactionTemplate transaction;
+  private final TopicEntryService topicEntries;
 
   @Value("${app.ai.bubble-feature-model-enabled:false}")
   private boolean bubbleFeatureModelEnabled;
@@ -101,7 +102,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
       for (String id : required) {
         boolean met = id.startsWith("linked-") ? completion.isComplete(id)
             : rows.stream().anyMatch(row -> id.equals(row.getLessonId()));
-        if (!met) return null;
+        if (!met && (prerequisites != null && prerequisites.contains(id) || !topicEntries.canAccess(uid, lessonId))) return null;
       }
     }
     return lesson.get();
@@ -295,7 +296,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
           .filter(exercise -> GameDifficulty.fromValue(exercise.getDifficulty()).compareTo(maximumDifficulty) <= 0)
           .toList();
     } else if (exercises.size() > 1) {
-      String lastExercise = recommendations.findTop5ByUserIdOrderByCreatedAtDescIdDesc(uid).stream()
+      String lastExercise = recommendations.findRecentPractice(uid).stream()
           .filter(record -> Objects.equals(((Map<?, ?>) s.decode(record.getContextJson())).get("assignmentId"),
               Objects.toString(assignmentId, null)))
           .map(record -> (Map<?, ?>) s.decode(record.getResponseJson()))

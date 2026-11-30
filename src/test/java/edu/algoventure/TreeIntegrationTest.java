@@ -215,6 +215,9 @@ class TreeIntegrationTest {
     for (String id : ids.subList(3, ids.size()))
       treeWork(token, id, true, assignment.getId()).andExpect(status().isOk());
     var current = state(token);
+    assertTrue(current.path("unlockedTopicIds").isEmpty());
+    complete(token, "tree-basics").andExpect(status().isOk())
+        .andExpect(jsonPath("$.mapEasyPassedLessonIds[0]").value("tree-basics"));
     for (String id : ids) assertFalse(current.path("completed").path(id).asBoolean(), id);
     Set<String> rules = new HashSet<>();
     current.path("lessonRules").forEach(rule -> rules.add(rule.path("id").asText()));

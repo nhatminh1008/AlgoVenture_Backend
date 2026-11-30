@@ -93,7 +93,9 @@ public class GameServiceImpl implements GameService {
         return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
                 result.getLessonProgress(), lessonRules(), leaderboardEnabled(), result.getBubbleDifficulties(),
                 result.getBubbleNextAction(), result.getSelectionStarted(), result.getGuestBubbleTrialId(), null,
-                result.getAchievements(), null, result.getMixedDifficulties(), result.getMapCourseStages());
+                result.getAchievements(), null, result.getMixedDifficulties(), result.getMapCourseStages(),
+                result.getMapEasyPassedLessonIds(), result.getMapPassedDifficulties(), result.getUnlockedLessonIds(),
+                result.getUnlockedTopicIds(), null, null);
     }
 
     @Override
@@ -206,8 +208,8 @@ public class GameServiceImpl implements GameService {
     public GameStateResponse complete(Authentication auth, CompleteLessonRequest request) {
         String userId = user(auth);
         var result = lessonCompletion.complete(userId, request);
-        var state = gameState.state(userId);
         String attemptId = request.getClientAttemptId().toString();
+        var state = gameState.state(userId, request.getAssignmentId() == null ? attemptId : null);
         if (result.checkAchievements()) achievements.award(userId, state, attemptId);
         return state.withAttemptScore(result.score()).withAchievements(achievements.forPlayer(userId))
                 .withNewAchievements(achievements.forAttempt(userId, attemptId));
