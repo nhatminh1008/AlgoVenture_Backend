@@ -13,20 +13,25 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestReporter;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -99,6 +104,57 @@ class TopicEntryEveryLessonIntegrationTest {
             List.of("tree-basics","tree-dfs","tree-bfs","bst-search","bst-insert","bst-delete"),
             List.of("graph-basics","bfs","dfs","dijkstra"));
     private static final List<String> TOPIC_IDS = List.of("array","linked","stack","queue","tree","graph");
+
+    private static Stream<String> currentLessons() {
+        return TOPICS.stream().flatMap(Collection::stream);
+    }
+
+    @ParameterizedTest(name = "{0}: publication preserves recorded progress")
+    @MethodSource("currentLessons")
+    void adminPublicationBlocksNewChallengesWithoutDeletingRecordedProgress(String id) throws Exception {
+        String user = registerFor(id);
+        var admin = (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf())
+                .contentType("application/json").content(json.writeValueAsBytes(Map.of(
+                        "email", "admin@algoventure.edu", "password", "Admin@Test123"))))
+                .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
+        var win = issue();
+        upload(win, true);
+        complete(win);
+        entities.flush();
+        entities.clear();
+        var recorded = state();
+        var scores = jdbc.queryForList("select * from game_stage_scores where user_id=? order by client_attempt_id,stage", user);
+        var awards = jdbc.queryForList("select * from completion_records where user_id=? order by lesson_id,stage,id", user);
+        int challenges = jdbc.queryForObject("select count(*) from game_challenges where user_id=?", Integer.class, user);
+
+        setPublication(admin, "Unpublished");
+        var unpublished = state();
+        var rule = Stream.of(json.treeToValue(unpublished.path("lessonRules"), JsonNode[].class))
+                .filter(row -> id.equals(row.path("id").asText())).findFirst().orElseThrow();
+        assertFalse(rule.path("published").asBoolean());
+        unpublished.path("unlockedLessonIds").forEach(unlocked -> assertNotEquals(id, unlocked.asText()));
+        response(challengeRequest(challengeFamily()), 404);
+        assertEquals(challenges, jdbc.queryForObject("select count(*) from game_challenges where user_id=?", Integer.class, user));
+        assertEquals(recorded.path("completed"), unpublished.path("completed"));
+        assertEquals(recorded.path("lessonProgress"), unpublished.path("lessonProgress"));
+        assertEquals(recorded.path("profile").path("history"), unpublished.path("profile").path("history"));
+        assertEquals(scores, jdbc.queryForList("select * from game_stage_scores where user_id=? order by client_attempt_id,stage", user));
+        assertEquals(awards, jdbc.queryForList("select * from completion_records where user_id=? order by lesson_id,stage,id", user));
+
+        setPublication(admin, "Publish");
+        response(challengeRequest(challengeFamily()), 201);
+        assertEquals(recorded.path("lessonProgress"), state().path("lessonProgress"));
+    }
+
+    private void setPublication(MockHttpSession admin, String publication) throws Exception {
+        var config = json.readTree(jdbc.queryForObject("select config from algorithms where id=?", String.class, lesson));
+        mvc.perform(put("/api/admin/algorithms/" + lesson).session(admin).with(csrf())
+                .contentType("application/json").content(json.writeValueAsBytes(Map.of(
+                        "name", lesson, "difficulty", "Easy", "status", publication, "config", config))))
+                .andExpect(status().isOk());
+        entities.flush();
+        entities.clear();
+    }
 
     @Test void everyEasyOpensTheNextLessonAndOnlyAnEntireTopicOpensTheNextEntry() throws Exception {
         registerFor("bubble");
@@ -223,10 +279,13 @@ class TopicEntryEveryLessonIntegrationTest {
         return response(post("/api/game/me/completions").contentType("application/json").content(json.writeValueAsBytes(request)),200);
     }
 
-    private Board issue() throws Exception {
-        String family = lesson.equals("bubble") ? "bubble" : SortTrace.supports(lesson) ? "sort" :
+    private String challengeFamily() {
+        return lesson.equals("bubble") ? "bubble" : SortTrace.supports(lesson) ? "sort" :
                 lesson.startsWith("linked-") ? "linked-route" : lesson.startsWith("stack-") || lesson.startsWith("queue-") ? "collection" :
                 GraphTrace.supports(lesson) ? "graph" : lesson.equals("linear") || lesson.equals("binary") ? "search" : "map-course";
+    }
+
+    private MockHttpServletRequestBuilder challengeRequest(String family) {
         var req = post("/api/game/me/"+family+"-challenges").param("lessonId",lesson);
         switch (family) {
             case "linked-route" -> req.param("stage","1").param("randomInput","true");
@@ -234,7 +293,12 @@ class TopicEntryEveryLessonIntegrationTest {
             case "map-course" -> req.param("stage","1");
             default -> req.param("difficulty",difficulty.value());
         }
-        var issued = response(req,201);
+        return req;
+    }
+
+    private Board issue() throws Exception {
+        String family = challengeFamily();
+        var issued = response(challengeRequest(family),201);
         entities.flush(); // Mimic the completed issuing HTTP transaction, including generated database timestamps.
         String id = issued.path("clientAttemptId").asText();
         List<Integer> values = integers(issued.path("input"));
