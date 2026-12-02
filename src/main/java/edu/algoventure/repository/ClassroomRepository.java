@@ -14,9 +14,6 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ClassroomRepository extends JpaRepository<Classroom, String> {
-  @Lock(LockModeType.PESSIMISTIC_READ)
-  Optional<Classroom> findByInviteCode(String inviteCode);
-
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select classroom from Classroom classroom where classroom.id = :id")
   Optional<Classroom> lockForUpdate(String id);

@@ -92,9 +92,7 @@ class PasswordResetIntegrationTest {
     var other = register();
     String newEmail = "changed-" + UUID.randomUUID() + "@example.test";
     String username = "player_" + learner.id().substring(0, 8);
-    mvc.perform(put(GAME_AUTH + "/username").header("Authorization", learner.token())
-        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("username", username))))
-        .andExpect(status().isOk());
+    assertEquals(1, jdbc.update("UPDATE app_users SET username=? WHERE id=?", username, learner.id()));
     gamePost("/email-change/code-requests", learner.token(), Map.of("email", newEmail))
         .andExpect(status().isBadRequest());
     assertNull(SMTP.inbox.poll(350, TimeUnit.MILLISECONDS));

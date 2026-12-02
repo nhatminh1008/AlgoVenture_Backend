@@ -1,5 +1,6 @@
 package edu.algoventure;
-import edu.algoventure.dto.request.CompleteLessonRequest;
+
+import static edu.algoventure.ClassroomJoinCodeTestSupport.issueJoinCode;import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.service.*;
 import edu.algoventure.repository.*;
@@ -146,7 +147,7 @@ class LearnerIntegrationTest {
     String selected = learner("selected-assignment@example.test");
     String excluded = learner("excluded-assignment@example.test");
     for (String token : List.of(selected, excluded)) {
-      postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
+      postJson("/api/learner/classes/join", token, Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     }
     String selectedUserId = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, "selected-assignment@example.test");
     var delivery = Map.of("assignmentTemplateId", assignmentTemplateId, "recipientUserIds", List.of(selectedUserId),
@@ -180,7 +181,7 @@ class LearnerIntegrationTest {
 
     var otherClassroom = postJson("/api/instructor/classes", teacher,
         Map.of("name", "Template reuse", "description", "", "level", "basic"));
-    postJson("/api/learner/classes/join", selected, Map.of("code", otherClassroom.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join", selected, Map.of("code", issueJoinCode(mvc, json, teacher, otherClassroom.path("id").asText())));
     String otherDeliveryPath = "/api/instructor/classes/" + otherClassroom.path("id").asText() + "/assignment-deliveries";
     var otherAssignment = postJson(otherDeliveryPath, teacher, Map.of("assignmentTemplateId", assignmentTemplateId,
         "recipientUserIds", List.of(selectedUserId), "due", "2099-12-05", "deliveryRequestId", UUID.randomUUID()));
@@ -238,7 +239,7 @@ class LearnerIntegrationTest {
     String learnerEmail = "matrix-student@example.test";
     String student = learner(learnerEmail);
     String outsider = learner("matrix-outsider@example.test");
-    postJson("/api/learner/classes/join", student, Map.of("code", classroom.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join", student, Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     var assignment = postJson("/api/instructor/assignments", teacher,
         Map.of("classId", classId, "title", "Matrix practice", "description", "", "status", "Active",
             "due", "2099-12-01", "lessonIds", ids));
@@ -267,7 +268,7 @@ class LearnerIntegrationTest {
 
     var validationClass = postJson("/api/instructor/classes", teacher,
         Map.of("name", "Matrix validation", "description", "", "level", "basic"));
-    postJson("/api/learner/classes/join", student, Map.of("code", validationClass.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join", student, Map.of("code", issueJoinCode(mvc, json, teacher, validationClass.path("id").asText())));
     String validationClassId = validationClass.path("id").asText();
     String clockAssignment = matrixValidationAssignment(teacher, validationClassId, "Clock flags");
     fixtures.update("UPDATE algorithms SET config=? WHERE id='matrix'",
@@ -376,7 +377,7 @@ class LearnerIntegrationTest {
     var classroom = postJson("/api/instructor/classes", teacher,
         Map.of("name", "Publication check", "description", "", "level", "basic"));
     String email = "publication-check@example.test";
-    postJson("/api/learner/classes/join", learner(email), Map.of("code", classroom.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join", learner(email), Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     String uid = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
     String template = postJson("/api/instructor/assignment-templates", teacher,
         Map.of("title", "Two lessons", "description", "", "algorithmIds", List.of("matrix", "selection"))).path("id").asText();
@@ -403,7 +404,7 @@ class LearnerIntegrationTest {
     var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
     var classroom = postJson("/api/instructor/classes", teacher,
         Map.of("name", "Timed assignment", "description", "", "level", "basic"));
-    postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join", token, Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     var config = Map.of("input", List.of(2, 1), "timeLimitSeconds", 30, "difficulty", "easy");
     var sortConfig = Map.of("input", List.of(2, 1), "timeLimitSeconds", 30, "difficulty", "easy", "sortOrder", "ascending");
     String assignment = postJson("/api/instructor/assignments", teacher,
@@ -608,7 +609,7 @@ class LearnerIntegrationTest {
     for (var role : edu.algoventure.enums.UserRole.values()) {
       String email = "reports-" + role.value() + "@example.test";
       String token = learner(email);
-      postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
+      postJson("/api/learner/classes/join", token, Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
       // Preserve old memberships to cover imported data and historical role changes.
       fixtures.update("UPDATE app_users SET role=? WHERE email=?", role.code(), email);
     }
@@ -628,14 +629,14 @@ class LearnerIntegrationTest {
     var teacher=login("instructor@algoventure.edu","Instructor@Test123");
     var classroom=postJson("/api/instructor/classes",teacher,Map.of("name","Connected Classroom","description","","topicId","sorting","level","basic"));
     String cid=classroom.path("id").asText();
-    assertEquals(8,classroom.path("inviteCode").asText().length());
+    assertEquals(8,issueJoinCode(mvc, json, teacher, classroom.path("id").asText()).length());
     String studentEmail = "classroom-student@example.test";
     String outsiderEmail = "classroom-outsider@example.test";
     var student=learner(studentEmail);
     var outsider=learner(outsiderEmail);
     mvc.perform(get("/api/learner/classes")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/learner/classes").session(teacher)).andExpect(status().isUnauthorized());
-    postJson("/api/learner/classes/join",student,Map.of("code",classroom.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join",student,Map.of("code",issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     assertEquals(cid,getJson("/api/learner/classes",student).get(0).path("id").asText());
     assertTrue(getJson("/api/learner/classes",outsider).isEmpty());
     // Game profile fields are initialized lazily on first game API access (not at login).
@@ -657,7 +658,7 @@ class LearnerIntegrationTest {
     mvc.perform(delete("/api/learner/classes/"+cid).header("Authorization",student).with(csrf())).andExpect(status().isNoContent());
     assertTrue(getJson("/api/learner/classes",student).isEmpty());
     mvc.perform(get("/api/learner/assignments/"+qid).header("Authorization",student)).andExpect(status().isNotFound());
-    postJson("/api/learner/classes/join",student,Map.of("code",classroom.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join",student,Map.of("code",issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     assertEquals(1,getJson("/api/learner/assignments/"+qid+"/attempts",student).size());
     assertNoGameProfiles(studentEmail, outsiderEmail);
     assertEquals(3, fixtures.scalar("""
@@ -683,7 +684,7 @@ class LearnerIntegrationTest {
         Map.of("name", "Timed quiz", "description", "", "level", "basic"));
     String classId = classroom.path("id").asText();
     String student = learner("timed-quiz@example.test");
-    postJson("/api/learner/classes/join", student, Map.of("code", classroom.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join", student, Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     var question = Map.of("id", "q1", "prompt", "Pick A", "options",
         List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
         "correctOptionId", "a", "explanation", "A is correct", "points", 1);
@@ -732,7 +733,7 @@ class LearnerIntegrationTest {
         Map.of("name", "Timed challenge", "description", "", "level", "basic"));
     String classId = classroom.path("id").asText();
     String student = learner("timed-challenge@example.test");
-    postJson("/api/learner/classes/join", student, Map.of("code", classroom.path("inviteCode").asText()));
+    postJson("/api/learner/classes/join", student, Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     String userId = fixtures.scalar("SELECT id FROM app_users WHERE email = 'timed-challenge@example.test'", String.class);
     var template = postJson("/api/instructor/assignment-templates", teacher, Map.of(
         "title", "Practice with one start", "description", "", "algorithmIds", List.of("linear", "binary", "linked-traversal")));
@@ -786,7 +787,7 @@ class LearnerIntegrationTest {
     var room = postJson("/api/instructor/classes", teacher, Map.of(
         "name", "Selected quiz " + useDraft, "description", "", "level", "basic"));
     String classId = room.path("id").asText();
-    String code = room.path("inviteCode").asText();
+    String code = issueJoinCode(mvc, json, teacher, room.path("id").asText());
     String selected = learner("quiz-selected@example.test");
     String excluded = learner("quiz-excluded@example.test");
     String stale = learner("quiz-stale@example.test");
@@ -907,8 +908,8 @@ class LearnerIntegrationTest {
     String email = "quiz-library-recipient@example.test";
     String token = learner(email), excluded = learner("quiz-library-excluded@example.test");
     for (var classroom : List.of(a, b)) {
-      postJson("/api/learner/classes/join", token, Map.of("code", classroom.path("inviteCode").asText()));
-      postJson("/api/learner/classes/join", excluded, Map.of("code", classroom.path("inviteCode").asText()));
+      postJson("/api/learner/classes/join", token, Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
+      postJson("/api/learner/classes/join", excluded, Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())));
     }
     String student = fixtures.scalar("SELECT id FROM app_users WHERE email=?", String.class, email);
     String classPath = "/api/instructor/classes/";
@@ -960,7 +961,7 @@ class LearnerIntegrationTest {
     var room = postJson("/api/instructor/classes", teacher,
         Map.of("name", "Quiz additional recipients", "description", "", "level", "basic"));
     String classId = room.path("id").asText();
-    var join = Map.of("code", room.path("inviteCode").asText());
+    var join = Map.of("code", issueJoinCode(mvc, json, teacher, room.path("id").asText()));
     String first = learner("quiz-first-recipient@example.test");
     String excluded = learner("quiz-excluded-recipient@example.test");
     String newcomer = learner("quiz-new-recipient@example.test");

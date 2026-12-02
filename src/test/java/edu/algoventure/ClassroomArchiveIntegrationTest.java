@@ -1,5 +1,6 @@
 package edu.algoventure;
 
+import static edu.algoventure.ClassroomJoinCodeTestSupport.issueJoinCode;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -8,12 +9,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.repository.AssignmentRepository;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -71,6 +77,12 @@ class ClassroomArchiveIntegrationTest {
       assertEquals(1, database.queryForObject("SELECT count(*) FROM " + schema + ".enrollments WHERE class_id='room'", Integer.class));
       assertEquals(87, database.queryForObject("SELECT score FROM " + schema + ".quiz_attempts WHERE id='attempt'", Integer.class));
       assertEquals("Published", database.queryForObject("SELECT status FROM " + schema + ".quizzes WHERE id='quiz'", String.class));
+      Flyway.configure().dataSource(dataSource).schemas(schema).target("69").load().migrate();
+      assertEquals(1, Flyway.configure().dataSource(dataSource).schemas(schema).target("70").load().migrate().migrationsExecuted);
+      assertEquals(1, database.queryForObject("SELECT count(*) FROM " + schema + ".classroom_join_codes "
+          + "WHERE code='OLD12345' AND classroom_id='room' AND issued_at IS NULL AND expires_at <= CURRENT_TIMESTAMP",
+          Integer.class));
+      assertEquals(1, database.queryForObject("SELECT count(*) FROM " + schema + ".enrollments WHERE class_id='room'", Integer.class));
     } finally {
       database.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }
@@ -96,7 +108,7 @@ class ClassroomArchiveIntegrationTest {
 
     var reopened = read(write(put(lock), admin, Map.of("locked", false)), 200);
     assertFalse(reopened.hasNonNull("archivedAt"));
-    assertEquals(classroom.path("inviteCode"), reopened.path("inviteCode"));
+    assertFalse(reopened.has("inviteCode"));
     assertEquals(classroom.path("instructorId"), reopened.path("instructorId"));
     assertEquals(classroom.path("createdAt"), reopened.path("createdAt"));
 
@@ -105,13 +117,93 @@ class ClassroomArchiveIntegrationTest {
     mvc.perform(write(put(lock), admin, Map.of("locked", false))).andExpect(status().isConflict());
   }
 
+  @Test void classroomCodeMustBeIssuedAndExpiresWithoutRenewal() throws Exception {
+    var owner = login("instructor@algoventure.edu");
+    var classroom = read(write(post("/api/instructor/classes"), owner, classBody("Temporary join code")), 201);
+    String id = classroom.path("id").asText();
+    String codePath = "/api/instructor/classes/" + id + "/join-code";
+    assertFalse(classroom.has("inviteCode"));
+    var initial = read(get(codePath).session(owner), 200);
+    assertFalse(initial.hasNonNull("code"));
+    assertFalse(initial.path("expired").asBoolean());
+    assertEquals(0, fixtures.scalar("SELECT count(*) FROM classroom_join_codes WHERE classroom_id=?", Integer.class, id));
+
+    var issued = read(post(codePath).session(owner).with(csrf()), 200);
+    String code = issued.path("code").asText();
+    assertTrue(code.matches("[A-Z0-9]{8}"));
+    assertEquals(Duration.ofMinutes(10), Duration.between(
+        OffsetDateTime.parse(issued.path("serverTime").asText()), OffsetDateTime.parse(issued.path("expiresAt").asText())));
+    var reloaded = read(get(codePath).session(owner), 200);
+    var duplicate = read(post(codePath).session(owner).with(csrf()), 200);
+    for (var response : List.of(reloaded, duplicate)) {
+      assertEquals(code, response.path("code").asText());
+      assertEquals(issued.path("expiresAt"), response.path("expiresAt"));
+    }
+
+    String member = register("temporary-code-member@example.test");
+    String newcomer = register("temporary-code-newcomer@example.test");
+    read(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", member), 201);
+    fixtures.update("UPDATE classroom_join_codes SET expires_at = clock_timestamp() WHERE code=?", code);
+    var expired = read(get(codePath).session(owner), 200);
+    assertFalse(expired.hasNonNull("code"));
+    assertTrue(expired.path("expired").asBoolean());
+    assertEquals(1, fixtures.scalar("SELECT count(*) FROM classroom_join_codes WHERE classroom_id=?", Integer.class, id));
+    assertEquals(1, fixtures.scalar("SELECT count(*) FROM enrollments WHERE class_id=?", Integer.class, id));
+
+    var rejection = read(payload(post("/api/learner/classes/join"), Map.of("code", code))
+        .header("Authorization", newcomer), 400);
+    assertEquals("Mã tham gia đã hết hạn. Hãy xin mã mới từ giảng viên.", rejection.path("message").asText());
+    String newCode = issueJoinCode(mvc, json, owner, id);
+    assertNotEquals(code, newCode);
+    read(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", newcomer), 400);
+    read(payload(post("/api/learner/classes/join"), Map.of("code", newCode)).header("Authorization", newcomer), 201);
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void concurrentRequestsShareOneCodeAndExpiry() throws Exception {
+    var owner = login("instructor@algoventure.edu");
+    var classroom = read(write(post("/api/instructor/classes"), owner, classBody("Parallel code " + UUID.randomUUID())), 201);
+    String id = classroom.path("id").asText();
+    String path = "/api/instructor/classes/" + id + "/join-code";
+    var ready = new CountDownLatch(2);
+    var start = new CountDownLatch(1);
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var beforeIssue = read(get(path).session(owner), 200);
+      assertFalse(beforeIssue.hasNonNull("code"));
+      assertFalse(beforeIssue.path("expired").asBoolean());
+
+      java.util.concurrent.Callable<JsonNode> issue = () -> {
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) throw new AssertionError("Code issuance did not start");
+        return read(post(path).session(owner).with(csrf()), 200);
+      };
+      var first = executor.submit(issue);
+      var second = executor.submit(issue);
+      assertTrue(ready.await(5, TimeUnit.SECONDS));
+      start.countDown();
+      var initial = first.get(10, TimeUnit.SECONDS);
+      var duplicate = second.get(10, TimeUnit.SECONDS);
+      assertTrue(initial.hasNonNull("code"));
+      assertEquals(initial.path("code"), duplicate.path("code"));
+      assertEquals(initial.path("expiresAt"), duplicate.path("expiresAt"));
+      var reloaded = read(get(path).session(owner), 200);
+      assertEquals(initial.path("code"), reloaded.path("code"));
+      assertEquals(initial.path("expiresAt"), reloaded.path("expiresAt"));
+      assertEquals(1, new JdbcTemplate(dataSource).queryForObject(
+          "SELECT count(*) FROM classroom_join_codes WHERE classroom_id=?", Integer.class, id));
+    } finally {
+      new JdbcTemplate(dataSource).update("DELETE FROM classrooms WHERE id=?", id);
+    }
+  }
+
   @Test void archivedAssignmentsAndClassPreserveResultsAndStopNewWrites() throws Exception {
     var owner = login("instructor@algoventure.edu");
     var admin = login("admin@algoventure.edu");
     var classroom = read(write(post("/api/instructor/classes"), owner,
         classBody("Archive history class")), 201);
     String cid = classroom.path("id").asText();
-    String code = classroom.path("inviteCode").asText();
+    String code = issueJoinCode(mvc, json, owner, classroom.path("id").asText());
     String learner = register("archive-history@example.test");
     String outsider = register("archive-outsider@example.test");
     String uid = idOf("archive-history@example.test");
@@ -193,6 +285,9 @@ class ClassroomArchiveIntegrationTest {
     mvc.perform(quizSubmit(secondQuiz, quizClaim(), learner)).andExpect(status().isConflict());
     mvc.perform(graphIssue(challenge, learner)).andExpect(status().isConflict());
     mvc.perform(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", outsider))
+        .andExpect(status().isBadRequest());
+    String newCode = issueJoinCode(mvc, json, owner, cid);
+    mvc.perform(payload(post("/api/learner/classes/join"), Map.of("code", newCode)).header("Authorization", outsider))
         .andExpect(status().isCreated());
   }
 
@@ -203,7 +298,7 @@ class ClassroomArchiveIntegrationTest {
     String studentId = idOf(email);
     var owner = login("instructor@algoventure.edu");
     var classroom = read(write(post("/api/instructor/classes"), owner, classBody("Bell class")), 201);
-    read(payload(post("/api/learner/classes/join"), Map.of("code", classroom.path("inviteCode").asText()))
+    read(payload(post("/api/learner/classes/join"), Map.of("code", issueJoinCode(mvc, json, owner, classroom.path("id").asText())))
         .header("Authorization", token), 201);
     String cid = classroom.path("id").asText();
     var task = new java.util.HashMap<>(challengeBody(cid, "Graph bell"));
@@ -231,6 +326,7 @@ class ClassroomArchiveIntegrationTest {
     var advice = read(get(path).header("Authorization", token), 200);
     assertEquals(1, advice.size());
     assertEquals("lesson_timed_out", advice.get(0).path("kind").asText());
+    assertEquals(id, advice.get(0).path("attemptId").asText());
     assertEquals("graph-basics", advice.get(0).path("lessonId").asText());
     assertEquals(1, read(get(detail).header("Authorization", token), 200).at("/lessons/0/timedOutStages").asInt(-1));
     assertEquals(0, read(get(path).header("Authorization", outsider), 200).size());

@@ -1,5 +1,6 @@
 package edu.algoventure;
 
+import static edu.algoventure.ClassroomJoinCodeTestSupport.issueJoinCode;
 import edu.algoventure.enums.UserStatus;
 
 import edu.algoventure.enums.ClassroomLevel;
@@ -192,7 +193,7 @@ class PortalIntegrationTest {
     createActiveUser(admin, email, "learner");
     String learner = gameLoginToken(json.writeValueAsString(Map.of("email", email, "password", "ApiTest@12345")));
     mvc.perform(post("/api/learner/classes/join").header("Authorization", learner).contentType("application/json")
-        .content(json.writeValueAsString(Map.of("code", classroom.path("inviteCode").asText()))))
+        .content(json.writeValueAsString(Map.of("code", issueJoinCode(mvc, json, instructor, classroom.path("id").asText())))))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(classId));
 
     var lessons = List.of("tree-dfs", "stack-push", "bubble");
@@ -254,7 +255,7 @@ class PortalIntegrationTest {
     String email = "membership.learner@example.test";
     String learnerId = createActiveUser(admin, email, "learner");
     String learner = gameLoginToken(json.writeValueAsString(Map.of("email", email, "password", "ApiTest@12345")));
-    String inviteCode = jdbc.queryForObject("SELECT invite_code FROM classrooms WHERE id=?", String.class, classId);
+    String inviteCode = issueJoinCode(mvc, json, instructor, classId);
     mvc.perform(post("/api/learner/classes/join").header("Authorization", learner).contentType("application/json")
             .content(json.writeValueAsString(Map.of("code", inviteCode))))
         .andExpect(status().isCreated());

@@ -550,8 +550,7 @@ class InstructorProgressIntegrationTest {
 
     private String classroom(String owner, String name) {
         String id = id();
-        em.persist(new Classroom(id, owner, name, name.toLowerCase(java.util.Locale.ROOT), "", ClassroomLevel.BASIC,
-                id.substring(0, 8).toUpperCase(java.util.Locale.ROOT)));
+        em.persist(new Classroom(id, owner, name, name.toLowerCase(java.util.Locale.ROOT), "", ClassroomLevel.BASIC));
         return id;
     }
 

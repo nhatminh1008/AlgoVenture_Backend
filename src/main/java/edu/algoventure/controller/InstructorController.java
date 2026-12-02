@@ -17,6 +17,8 @@ import edu.algoventure.dto.request.SaveQuizRequest;
 import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
 
 import edu.algoventure.service.InstructorService;
+import edu.algoventure.service.ClassroomJoinCodeService;
+import org.springframework.http.CacheControl;
 import edu.algoventure.service.impl.InstructorProgressService;
 import edu.algoventure.dto.response.InstructorProgressResponse.*;
 import jakarta.validation.Valid;
@@ -33,6 +35,7 @@ import org.springframework.web.bind.annotation.*;
 public class InstructorController {
 
     private final InstructorService instructorService;
+    private final ClassroomJoinCodeService joinCodes;
     private final InstructorProgressService progress;
 
     @GetMapping("/classes/{classId}/students/{enrollmentId}/progress")
@@ -132,6 +135,20 @@ public class InstructorController {
                                                          @PathVariable String classId,
                                                          @Valid @RequestBody SaveClassroomRequest classroom) {
         return ResponseEntity.ok(instructorService.updateClass(authentication, classId, classroom));
+    }
+
+    @GetMapping("/classes/{classId}/join-code")
+    public ResponseEntity<ClassroomJoinCodeService.Status> joinCode(Authentication authentication,
+                                                                   @PathVariable String classId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(joinCodes.status(instructorService.owner(authentication), classId));
+    }
+
+    @PostMapping("/classes/{classId}/join-code")
+    public ResponseEntity<ClassroomJoinCodeService.Status> issueJoinCode(Authentication authentication,
+                                                                        @PathVariable String classId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(joinCodes.issue(instructorService.owner(authentication), classId));
     }
 
     // Đưa lớp học vào trạng thái lưu trữ.

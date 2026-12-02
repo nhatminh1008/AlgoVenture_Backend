@@ -55,6 +55,7 @@ class BubbleInteractionIntegrationTest {
   @MockitoSpyBean edu.algoventure.integration.AdaptiveGateway adaptiveGateway;
   @Autowired PersistenceFixture fixtures;
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired PortalService store;
+  @Autowired ClassroomJoinCodeService joinCodes;
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   @Autowired AccountService accounts;
   @Autowired JdbcTemplate jdbc;
@@ -466,8 +467,9 @@ class BubbleInteractionIntegrationTest {
     var classroom = classrooms.save(instructor, null,
         new SaveClassroomRequest("Concurrent Bubble " + suffix, "", ClassroomLevel.BASIC));
     try {
+      String code = joinCodes.issue(instructor, classroom.getId()).code();
       mvc.perform(post("/api/learner/classes/join").header("Authorization", token).contentType("application/json")
-          .content(json.writeValueAsString(Map.of("code", classroom.getInviteCode())))).andExpect(status().isCreated());
+          .content(json.writeValueAsString(Map.of("code", code)))).andExpect(status().isCreated());
       String assignmentId = assignments.save(instructor, null,
           new SaveAssignmentRequest(classroom.getId(), "Bubble " + suffix, "", AssignmentStatus.ACTIVE,
               LocalDate.now().plusDays(1), List.of("bubble"))).getId();

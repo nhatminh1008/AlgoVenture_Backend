@@ -29,8 +29,6 @@ public class Classroom {
     private String description;
     @Column(nullable = false, length = 20)
     private ClassroomLevel level;
-    @Column(name = "invite_code", nullable = false, length = 8)
-    private String inviteCode;
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -49,14 +47,13 @@ public class Classroom {
     }
 
     public Classroom(String id, String instructorId, String name, String nameKey, String description,
-                     ClassroomLevel level, String inviteCode) {
+                     ClassroomLevel level) {
         this.id = id;
         this.instructorId = instructorId;
         this.name = name;
         this.nameKey = nameKey;
         this.description = description;
         this.level = level;
-        this.inviteCode = inviteCode;
     }
 
     public void update(String name, String nameKey, String description, ClassroomLevel level) {
@@ -68,10 +65,6 @@ public class Classroom {
 
     public String getId() {
         return id;
-    }
-
-    public String getInviteCode() {
-        return inviteCode;
     }
 
     @PrePersist

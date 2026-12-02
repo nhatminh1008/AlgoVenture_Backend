@@ -11,6 +11,7 @@ import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.ClassroomRepository;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.ClassroomService;
+import edu.algoventure.service.ClassroomJoinCodeService;
 import edu.algoventure.service.PortalService;
 
 import java.time.OffsetDateTime;
@@ -26,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ClassroomServiceImpl implements ClassroomService {
     private final ClassroomRepository classrooms;
+    private final ClassroomJoinCodeService joinCodes;
     private final AccountRepository accounts;
     private final PortalService portal;
     private final AuditService auditService;
@@ -40,10 +42,10 @@ public class ClassroomServiceImpl implements ClassroomService {
 
     @Override
     public void archive(String owner, String classId) {
-        var classroom = classrooms.findFirstByIdAndInstructorId(classId, owner)
-                .orElseThrow(ResourceNotFoundException::new);
+        var classroom = classrooms.lockForUpdate(classId)
+                .filter(value -> value.getInstructorId().equals(owner)).orElseThrow(ResourceNotFoundException::new);
         if (classroom.getArchivedAt() != null) return;
-        classroom.archive(OffsetDateTime.now(ZoneOffset.UTC));
+        archiveWithJoinCodes(classroom);
         auditService.log(owner, "classroom.archive");
     }
 
@@ -52,7 +54,7 @@ public class ClassroomServiceImpl implements ClassroomService {
         var classroom = classrooms.lockForUpdate(classId).orElseThrow(ResourceNotFoundException::new);
         if (locked != (classroom.getArchivedAt() != null)) {
             if (locked) {
-                classroom.archive(OffsetDateTime.now(ZoneOffset.UTC));
+                archiveWithJoinCodes(classroom);
             } else {
                 classroom.reopen();
             }
@@ -72,7 +74,7 @@ public class ClassroomServiceImpl implements ClassroomService {
         if (existing == null) {
             String id = portal.id();
             classroom = classrooms.save(new Classroom(id, owner, name, key, description,
-                    request.getLevel(), id.replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT)));
+                    request.getLevel()));
         } else {
             existing.update(name, key, description, request.getLevel());
             classroom = existing;
@@ -80,6 +82,12 @@ public class ClassroomServiceImpl implements ClassroomService {
         classrooms.flush();
         auditService.log(owner, "classroom.save");
         return portal.classroom(classroom);
+    }
+
+    private void archiveWithJoinCodes(Classroom classroom) {
+        var now = OffsetDateTime.now(ZoneOffset.UTC);
+        classroom.archive(now);
+        joinCodes.expire(classroom.getId(), now);
     }
 
     private void requireActiveInstructor(String id) {

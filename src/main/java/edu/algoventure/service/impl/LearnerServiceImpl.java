@@ -31,6 +31,7 @@ import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.QuizAttemptRepository;
 import edu.algoventure.repository.QuizRepository;
+import edu.algoventure.service.ClassroomJoinCodeService;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.LearnerService;
@@ -55,6 +56,7 @@ public class LearnerServiceImpl implements LearnerService {
 
   private final AccountService users;
   private final ClassroomRepository classrooms;
+  private final ClassroomJoinCodeService joinCodes;
   private final EnrollmentRepository enrollments;
 
   private final AccountRepository accounts;
@@ -88,10 +90,7 @@ public class LearnerServiceImpl implements LearnerService {
     public LearnerClassResponse join(Authentication a,  JoinClassRequest v) {
         String uid = user(a);
     accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
-    var classroom = classrooms.findByInviteCode(v.getCode().toUpperCase(Locale.ROOT))
-        .orElseThrow(() -> ApplicationException.validationFailed("Mã mời không tồn tại."));
-    if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
-    String cid = classroom.getId();
+    String cid = joinCodes.requireUsableClass(v.getCode()).getId();
         if (enrollments.existsByUserIdAndClassId(uid, cid))
             throw ApplicationException.validationFailed("Bạn đã tham gia lớp này.");
         enrollments.saveAndFlush(new Enrollment(s.id(), cid, uid));

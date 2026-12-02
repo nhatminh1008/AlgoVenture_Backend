@@ -139,7 +139,7 @@ public class PortalServiceImpl implements PortalService {
 
     @Override
     public ClassroomResponse classroom(Classroom value) {
-    return new ClassroomResponse(value.getId(), value.getInviteCode(), value.getInstructorId(), value.getName(),
+    return new ClassroomResponse(value.getId(), value.getInstructorId(), value.getName(),
         value.getDescription(), value.getLevel().value(),
         value.getCreatedAt().toInstant().toString(), archiveTime(value.getArchivedAt()));
   }

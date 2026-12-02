@@ -6,7 +6,6 @@ import lombok.Value;
 @Value
 public class ClassroomResponse {
     String id;
-    String inviteCode;
     String instructorId;
     String name;
     String description;

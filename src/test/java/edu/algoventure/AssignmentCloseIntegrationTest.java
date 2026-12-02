@@ -1,5 +1,6 @@
 package edu.algoventure;
 
+import static edu.algoventure.ClassroomJoinCodeTestSupport.issueJoinCode;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -395,7 +396,7 @@ class AssignmentCloseIntegrationTest {
     var data = new Scenario(teacher, classroom.path("id").asText(), learner.path("userId").asText(),
         "Bearer " + learner.path("token").asText());
     try {
-      read(jsonPost("/api/learner/classes/join", Map.of("code", classroom.path("inviteCode").asText()))
+      read(jsonPost("/api/learner/classes/join", Map.of("code", issueJoinCode(mvc, json, teacher, classroom.path("id").asText())))
           .header("Authorization", data.token), 201);
       return data;
     } catch (Exception | AssertionError e) {
