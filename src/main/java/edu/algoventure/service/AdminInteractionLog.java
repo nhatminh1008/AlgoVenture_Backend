@@ -4,6 +4,7 @@ import edu.algoventure.exception.ApplicationException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
@@ -92,15 +93,31 @@ public class AdminInteractionLog implements ApplicationRunner {
         }
     }
 
-    public Page page(int page, String playerCode) {
+    public Page page(int page, String playerCode, LocalDate fromDate, LocalDate toDate) {
         if (key == null) {
             throw ApplicationException.serviceUnavailable("Nhật ký tương tác chưa được cấu hình.");
         }
-        long offset = (long) page * PAGE_SIZE;
-        var rows = playerCode == null
-                ? jdbc.query(SELECT_EVENTS + PAGE_EVENTS, EVENT, PAGE_SIZE + 1, offset)
-                : jdbc.query(SELECT_EVENTS + "WHERE player_code = ?\n" + PAGE_EVENTS,
-                        EVENT, playerCode, PAGE_SIZE + 1, offset);
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw ApplicationException.validationFailed("Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.");
+        }
+        var conditions = new ArrayList<String>();
+        var parameters = new ArrayList<Object>();
+        if (playerCode != null) {
+            conditions.add("player_code = ?");
+            parameters.add(playerCode);
+        }
+        if (fromDate != null) {
+            conditions.add("event_day >= ?");
+            parameters.add(fromDate);
+        }
+        if (toDate != null) {
+            conditions.add("event_day <= ?");
+            parameters.add(toDate);
+        }
+        String where = conditions.isEmpty() ? "" : "WHERE " + String.join(" AND ", conditions) + "\n";
+        parameters.add(PAGE_SIZE + 1);
+        parameters.add((long) page * PAGE_SIZE);
+        var rows = jdbc.query(SELECT_EVENTS + where + PAGE_EVENTS, EVENT, parameters.toArray());
         boolean hasNext = rows.size() > PAGE_SIZE;
         return new Page(hasNext ? rows.subList(0, PAGE_SIZE) : rows, hasNext);
     }

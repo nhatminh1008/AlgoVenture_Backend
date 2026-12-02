@@ -356,7 +356,7 @@ Test profile không dùng cấu hình PostgreSQL portable của IDE. Nếu muố
 
 ## Nhật ký tương tác dành cho Admin
 
-Migration V52 tạo view `public.admin_interaction_log`. Portal đọc cùng view này qua `GET /api/admin/interaction-logs` và chỉ trả mã người chơi, ngày nhận UTC, bài học, loại sự kiện, số bước và đúng/sai nếu có. Khóa `GAMEPLAY_LOG_HMAC_KEY` cần ít nhất 32 byte ngẫu nhiên mã hóa Base64, dùng chung cho các backend của cùng môi trường và giữ trong nơi quản lý secret của backend. Khi khởi động với khóa, backend tạo mã cho dữ liệu cũ chưa có mã. Mã đã lưu được dùng lại khi người chơi gửi thêm log.
+Migration V52 tạo view `public.admin_interaction_log`. Portal đọc cùng view này qua `GET /api/admin/interaction-logs` và chỉ trả mã người chơi, ngày nhận theo giờ Việt Nam (UTC+7, từ migration V67), bài học, loại sự kiện, số bước và đúng/sai nếu có. Khóa `GAMEPLAY_LOG_HMAC_KEY` cần ít nhất 32 byte ngẫu nhiên mã hóa Base64, dùng chung cho các backend của cùng môi trường và giữ trong nơi quản lý secret của backend. Khi khởi động với khóa, backend tạo mã cho dữ liệu cũ chưa có mã. Mã đã lưu được dùng lại khi người chơi gửi thêm log.
 
 Nếu nhóm vận hành cần cấp quyền đọc SQL cho người kiểm tra log, tạo một role riêng chỉ có quyền đọc view. Nhóm quản lý tài khoản SQL ngoài Portal, thông qua tài khoản đã được phân quyền trên PostgreSQL.
 

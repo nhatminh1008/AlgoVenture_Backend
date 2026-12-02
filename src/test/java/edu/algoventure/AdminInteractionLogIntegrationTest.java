@@ -55,9 +55,9 @@ class AdminInteractionLogIntegrationTest {
         log.registerPlayer(owner);
         log.run(null);
         assertEquals(code, playerCode(owner));
-        assertEquals(List.of("started"), log.page(0, anotherCode).events().stream()
+        assertEquals(List.of("started"), log.page(0, anotherCode, null, null).events().stream()
                 .map(AdminInteractionLog.Event::eventKind).toList());
-        var ownerEvents = log.page(0, code).events();
+        var ownerEvents = log.page(0, code, null, null).events();
         assertEquals(3, ownerEvents.size());
         assertEquals(List.of(false, true), ownerEvents.stream()
                 .filter(event -> "move".equals(event.eventKind())).map(AdminInteractionLog.Event::correct).toList());
@@ -86,6 +86,44 @@ class AdminInteractionLogIntegrationTest {
         mvc.perform(get(PATH).session(login(INSTRUCTOR, "Instructor@Test123"))).andExpect(status().isForbidden());
         mvc.perform(get(PATH).session(admin).param("playerCode", owner)).andExpect(status().isBadRequest());
         mvc.perform(get(PATH + "/" + code + "/identity").session(admin)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void filtersInclusiveVietnamReceiptDays() throws Exception {
+        String owner = registerLearner();
+        addEventOn(owner, "2026-11-30T16:59:59Z");
+        addEventOn(owner, "2026-11-30T17:00:00Z");
+        addEventOn(owner, "2026-12-01T23:59:59+07:00");
+        addEventOn(owner, "2026-12-01T17:00:00Z");
+        log.registerPlayer(owner);
+
+        MockHttpSession admin = login(ADMIN, "Admin@Test123");
+        String code = playerCode(owner);
+        String day = "2026-12-01";
+        mvc.perform(get(PATH).session(admin).param("playerCode", code).param("fromDate", day).param("toDate", day))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events.length()").value(2))
+                .andExpect(jsonPath("$.events[0].eventDay").value(day))
+                .andExpect(jsonPath("$.events[1].eventDay").value(day))
+                .andExpect(jsonPath("$.hasNext").value(false));
+        mvc.perform(get(PATH).session(admin).param("playerCode", code).param("fromDate", day))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(3))
+                .andExpect(jsonPath("$.events[0].eventDay").value("2026-12-02"));
+        mvc.perform(get(PATH).session(admin).param("playerCode", code).param("toDate", day))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(3))
+                .andExpect(jsonPath("$.events[2].eventDay").value("2026-11-30"));
+        mvc.perform(get(PATH).session(admin).param("fromDate", "2026-12-02").param("toDate", day))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(PATH).session(admin).param("fromDate", "invalid"))
+                .andExpect(status().isBadRequest());
+    }
+
+    private void addEventOn(String owner, String receivedAt) {
+        String attempt = addEvent(owner, "started", "{}");
+        db.update("""
+                UPDATE learning_interactions SET received_at = CAST(? AS timestamptz)
+                WHERE user_id = ? AND client_attempt_id = ?
+                """, receivedAt, owner, attempt);
     }
 
     private String registerLearner() throws Exception {
