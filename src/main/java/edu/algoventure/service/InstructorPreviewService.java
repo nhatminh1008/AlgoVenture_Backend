@@ -9,6 +9,7 @@ import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.dto.response.*;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.enums.UserRole;
+import edu.algoventure.model.Classroom;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.repository.*;
 import java.util.*;
@@ -37,24 +38,24 @@ public class InstructorPreviewService {
         return account.id();
     }
 
-    private void requireClass(String owner, String classId) {
-        classrooms.findByIdAndInstructorId(classId, owner).filter(c -> c.getArchivedAt() == null)
-            .orElseThrow(ResourceNotFoundException::new);
+    private Classroom requireClass(String owner, String classId) {
+        return classrooms.findByIdAndInstructorId(classId, owner).orElseThrow(ResourceNotFoundException::new);
     }
 
     public List<LearnerClassResponse> classes(Authentication auth) {
         return classrooms.findAllByInstructorIdOrderByCreatedAt(owner(auth)).stream()
-            .filter(c -> c.getArchivedAt() == null)
-            .map(c -> new LearnerClassResponse(c.getId(), c.getName(), "", "", null)).toList();
+            .map(c -> new LearnerClassResponse(c.getId(), c.getName(), "", "",
+                c.getArchivedAt() == null ? null : c.getArchivedAt().toInstant().toString())).toList();
     }
 
     public List<LearnerAssignmentResponse> assignments(Authentication auth, String classId) {
-        requireClass(owner(auth), classId);
+        var classroom = requireClass(owner(auth), classId);
+        String archivedAt = classroom.getArchivedAt() == null ? null : classroom.getArchivedAt().toInstant().toString();
         var result = new ArrayList<LearnerAssignmentResponse>();
-        assignments.findAllByClassId(classId).stream().filter(a -> a.getArchivedAt() == null)
-            .forEach(a -> result.add(challenge(portal.assignment(a), false)));
-        quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream().filter(q -> q.getArchivedAt() == null)
-            .forEach(q -> result.add(quiz(portal.quiz(q))));
+        assignments.findAllByClassId(classId).stream().filter(a -> archivedAt != null || a.getArchivedAt() == null)
+            .forEach(a -> result.add(withArchive(challenge(portal.assignment(a), false), archivedAt)));
+        quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream().filter(q -> archivedAt != null || q.getArchivedAt() == null)
+            .forEach(q -> result.add(withArchive(quiz(portal.quiz(q)), archivedAt)));
         return List.copyOf(result);
     }
 
@@ -62,18 +63,29 @@ public class InstructorPreviewService {
         String owner = owner(auth);
         var assignment = assignments.findById(id);
         LearnerAssignmentResponse content;
+        String archivedAt;
         if (assignment.isPresent()) {
             var row = assignment.get();
-            requireClass(owner, row.getClassId());
-            if (row.getArchivedAt() != null) throw new ResourceNotFoundException();
+            var classroom = requireClass(owner, row.getClassId());
+            archivedAt = classroom.getArchivedAt() == null ? null : classroom.getArchivedAt().toInstant().toString();
+            if (archivedAt == null && row.getArchivedAt() != null) throw new ResourceNotFoundException();
             content = challenge(portal.assignment(row), true);
         } else {
-            var row = quizzes.findById(id).filter(q -> q.getArchivedAt() == null)
-                .orElseThrow(ResourceNotFoundException::new);
-            requireClass(owner, row.getClassId());
+            var row = quizzes.findById(id).orElseThrow(ResourceNotFoundException::new);
+            var classroom = requireClass(owner, row.getClassId());
+            archivedAt = classroom.getArchivedAt() == null ? null : classroom.getArchivedAt().toInstant().toString();
+            if (archivedAt == null && row.getArchivedAt() != null) throw new ResourceNotFoundException();
             content = quiz(portal.quiz(row));
         }
-        return new Preview(content, game.lessonRules());
+        return new Preview(withArchive(content, archivedAt), game.lessonRules());
+    }
+
+    private LearnerAssignmentResponse withArchive(LearnerAssignmentResponse row, String archivedAt) {
+        if (archivedAt == null) return row;
+        return new LearnerAssignmentResponse(row.getId(), row.getClassroomId(), row.getTitle(), row.getDescription(),
+            row.getDueAt(), row.getKind(), row.getLessonIds(), row.getQuestions(), row.getLessonConfigs(),
+            row.getCompletedLessonIds(), row.getLinkedLevels(), archivedAt, row.isPreciseDeadline(),
+            row.getMaxAttempts(), row.getAllowRetake(), row.getStartedLessonStages());
     }
 
     private LearnerAssignmentResponse challenge(AssignmentResponse assignment, boolean resolveInputs) {

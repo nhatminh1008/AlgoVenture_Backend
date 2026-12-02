@@ -1,6 +1,9 @@
 package edu.algoventure.service.impl;
 
 import edu.algoventure.domain.game.LessonConfiguration;
+import edu.algoventure.enums.GameDifficulty;
+import edu.algoventure.repository.AcceptedAttemptRepository;
+import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.CatalogService;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -19,11 +22,15 @@ import org.springframework.stereotype.Service;
 public class TopicEntryService {
     private final JdbcClient jdbc;
     private final String proofs;
+    private final AcceptedAttemptRepository accepted;
+    private final GuestBubbleTransferService guestBubble;
     private final Map<String, List<String>> curriculum = new LinkedHashMap<>();
 
-    public TopicEntryService(JdbcClient jdbc, CatalogService catalog,
-                             @Value("classpath:topic-entry-proofs.sql") Resource proofs) throws IOException {
+    public TopicEntryService(JdbcClient jdbc, CatalogService catalog, AcceptedAttemptRepository accepted,
+                             GuestBubbleTransferService guestBubble, @Value("classpath:topic-entry-proofs.sql") Resource proofs) throws IOException {
         this.jdbc = jdbc;
+        this.accepted = accepted;
+        this.guestBubble = guestBubble;
         this.proofs = proofs.getContentAsString(StandardCharsets.UTF_8);
         for (var topic : catalog.topics()) {
             var lessons = new ArrayList<String>();
@@ -46,6 +53,21 @@ public class TopicEntryService {
             if (right == null) return left;
             return ORDER.compare(left, right) >= 0 ? left : right;
         }
+    }
+
+    public boolean canSelectDifficulty(String userId, String lessonId, GameDifficulty requested, GameDifficulty initiallyOpen) {
+        if (requested.ordinal() <= initiallyOpen.ordinal()) return true;
+        var wins = new ArrayList<>(entries(userId, null).passedDifficulties().getOrDefault(lessonId, List.of()));
+        if ("bubble".equals(lessonId)) {
+            wins.addAll(accepted.findCompletedBubbleDifficulties(userId));
+            guestBubble.find(userId).ifPresent(trial -> wins.addAll(trial.difficulties()));
+        }
+        if (wins.stream().map(GameDifficulty::fromValue)
+                .anyMatch(passed -> passed.ordinal() >= requested.ordinal() - 1)) return true;
+        // Bubble Easy also records a lesson completion. Match the state API's legacy-Hard rule,
+        // so that an Easy win (including a transferred guest trial) only opens Medium.
+        return completedAt(userId).containsKey(lessonId) && (!"bubble".equals(lessonId)
+                || wins.stream().noneMatch(level -> level.equals("easy") || level.equals("hard")));
     }
 
     boolean canAccess(String userId, String lessonId) {

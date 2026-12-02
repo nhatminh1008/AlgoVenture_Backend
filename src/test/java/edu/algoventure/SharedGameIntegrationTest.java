@@ -86,6 +86,8 @@ class SharedGameIntegrationTest {
   @Autowired GameChallengeRepository issuedChallenges;
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   @BeforeEach void enableLeaderboard() {
+    // This suite verifies full replay proofs, not the initially locked difficulty policy.
+    jdbc.update("UPDATE algorithms SET difficulty='Hard'");
     jdbc.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
   }
   JsonNode register(String email) throws Exception {
@@ -964,7 +966,7 @@ class SharedGameIntegrationTest {
   }
 
   private Map<String, Object> insertionScoringBody(List<Integer> thresholds, int points) {
-    return Map.of("name", "Insertion Sort", "difficulty", "Easy", "status", "Published",
+    return Map.of("name", "Insertion Sort", "difficulty", "Hard", "status", "Published",
         "config", Map.of("timeLimit", 300, "starThresholds", thresholds, "hintsAllowed", true, "prerequisites", List.of()),
         "scoring", Map.of("pointsPerStep", points, "penaltyPerError", 25));
   }
@@ -1029,8 +1031,12 @@ class SharedGameIntegrationTest {
     assertEquals(json.valueToTree(List.of("bubble", "selection", "linear")), rule.path("prerequisites"));
     var publicRules = mvc.perform(get("/api/game/lesson-rules")).andExpect(status().isOk()).andReturn();
     assertEquals(rule, rowWith(json.readTree(publicRules.getResponse().getContentAsString()), "id", "insertion"));
-    mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token).param("lessonId", "insertion"))
-        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(84));
+    mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token).param("lessonId", "insertion").param("difficulty", "medium"))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(137));
+    mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token).param("lessonId", "insertion").param("difficulty", "easy"))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.timeLimitSeconds").value(154));
+    mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token).param("lessonId", "insertion").param("difficulty", "hard"))
+        .andExpect(status().isBadRequest());
   }
 
   @ParameterizedTest
@@ -1781,7 +1787,7 @@ class SharedGameIntegrationTest {
     var config = Map.of("timeLimit", 300, "starThresholds", List.of(100, 200, 300),
         "hintsAllowed", true, "prerequisites", prerequisites);
     mvc.perform(put("/api/admin/algorithms/{lesson}", lesson).session(admin).with(csrf())
-        .contentType("application/json").content(body(Map.of("name", lesson, "difficulty", "Easy",
+        .contentType("application/json").content(body(Map.of("name", lesson, "difficulty", "Hard",
             "status", publication, "config", config)))).andExpect(status().isOk());
   }
 

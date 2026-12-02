@@ -49,7 +49,7 @@ class BubbleInteractionIntegrationTest {
   // Random policy and descending gameplay are covered by SortOrderIntegrationTest.
   @org.junit.jupiter.api.BeforeEach
   void useAscendingSortProofs() {
-    transaction.executeWithoutResult(status -> fixtures.update("UPDATE algorithms SET config=jsonb_set(config::jsonb, '{sortOrder}', '\"ascending\"'::jsonb)::text WHERE id IN ('bubble','selection','insertion','merge','quick')"));
+    transaction.executeWithoutResult(status -> fixtures.update("UPDATE algorithms SET difficulty='Hard',config=jsonb_set(config::jsonb, '{sortOrder}', '\"ascending\"'::jsonb)::text WHERE id IN ('bubble','selection','insertion','merge','quick')"));
   }
 
   @MockitoSpyBean edu.algoventure.integration.AdaptiveGateway adaptiveGateway;

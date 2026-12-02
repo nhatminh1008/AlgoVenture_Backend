@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import edu.algoventure.service.impl.MapDifficultyAccess;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
@@ -23,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class GraphChallengeService {
     private final AccountService accounts;
+    private final MapDifficultyAccess difficultyAccess;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
@@ -50,6 +53,7 @@ public class GraphChallengeService {
         String userId = accounts.idByEmail(auth.getName());
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
                 .getLessonConfigs().get(lessonId);
+        if (assignmentId == null) difficultyAccess.require(userId, algorithm, GameDifficulty.values()[level]);
         String difficulty = switch (level) {
             case 0 -> "easy";
             case 1 -> "medium";

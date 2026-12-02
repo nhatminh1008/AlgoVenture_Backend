@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -50,6 +51,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Import(PersistenceFixture.class)
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class GameplayLoggingIntegrationTest {
+  @BeforeEach void openReplayDifficulties() {
+    fixtures.update("UPDATE algorithms SET difficulty='Hard'");
+  }
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
   @Autowired PersistenceFixture fixtures;

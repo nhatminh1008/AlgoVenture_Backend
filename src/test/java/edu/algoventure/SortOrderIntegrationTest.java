@@ -37,7 +37,7 @@ class SortOrderIntegrationTest {
     @Autowired LearningLogService logs;
 
     private void policy(String lesson, String order) {
-        fixtures.update("UPDATE algorithms SET config=jsonb_set(config::jsonb, '{sortOrder}', to_jsonb(cast(? as text)))::text WHERE id=?", order, lesson);
+        fixtures.update("UPDATE algorithms SET difficulty='Hard',config=jsonb_set(config::jsonb, '{sortOrder}', to_jsonb(cast(? as text)))::text WHERE id=?", order, lesson);
     }
     private UsernamePasswordAuthenticationToken admin() { return new UsernamePasswordAuthenticationToken("admin@algoventure.edu", ""); }
 

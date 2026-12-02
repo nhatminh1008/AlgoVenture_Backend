@@ -42,6 +42,7 @@ class CompletionRecommendationIntegrationTest {
 
     @BeforeEach
     void registerLearner() throws Exception {
+        jdbc.update("UPDATE algorithms SET difficulty='Hard' WHERE id='bubble'");
         jdbc.update("update feature_toggles set enabled=true where id='adaptive'");
         var registration = json.readTree(mvc.perform(post("/api/game/auth/register").contentType("application/json")
                 .content(json.writeValueAsString(Map.of("email", UUID.randomUUID()+"@example.test", "password", "Fixture@12345",

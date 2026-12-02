@@ -114,7 +114,7 @@ class GoogleLoginIntegrationTest {
         String email = freshEmail();
         String id = create(email, UserRole.LEARNER, UserStatus.ACTIVE);
         String username = freshUsername();
-        users.changeUsername(id, username.toUpperCase(java.util.Locale.ROOT));
+        users.initializeUsername(id, username.toUpperCase(java.util.Locale.ROOT));
         db.update("""
                 INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
                 VALUES (?,?,?,1,CURRENT_TIMESTAMP,true,false)
@@ -156,7 +156,7 @@ class GoogleLoginIntegrationTest {
         String username = freshUsername();
         String existingId = create(freshEmail(), UserRole.LEARNER, UserStatus.ACTIVE);
         String reserved = freshUsername();
-        users.changeUsername(existingId, reserved);
+        users.initializeUsername(existingId, reserved);
         when(google.exchangeDesktop(eq("new-desktop"), anyString(), anyString(), anyString()))
                 .thenReturn(new Identity("desktop-sub-" + email, email));
         var pending = mvc.perform(post("/api/game/auth/google").contentType("application/json")
@@ -225,10 +225,11 @@ class GoogleLoginIntegrationTest {
     }
 
     @Test
-    void portalProfileCanSetUsernameAndSignInWithoutChangingRole() throws Exception {
+    void portalProfileKeepsCreatedUsernameAndCannotChangeIdentifiers() throws Exception {
         String email = freshEmail();
         String username = freshUsername();
         String id = create(email, UserRole.ADMIN, UserStatus.ACTIVE);
+        users.initializeUsername(id, username);
         var session = (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json")
                         .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))
                 .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
