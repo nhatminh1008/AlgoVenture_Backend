@@ -118,12 +118,16 @@ public class Account {
         authVersion++;
     }
 
-    public void updatePersonal(String email, String name, LocalDate dateOfBirth, String phone, String address) {
+    public void changeEmail(String email) {
         if (!this.email.equals(email)) {
             authVersion++;
             googleSubject = null;
         }
         this.email = email;
+    }
+
+    public void updatePersonal(String email, String name, LocalDate dateOfBirth, String phone, String address) {
+        changeEmail(email);
         this.name = name;
         this.dateOfBirth = dateOfBirth;
         this.phone = phone;

@@ -49,35 +49,24 @@ class PasswordChangeIntegrationTest {
 
     @ParameterizedTest
     @CsvSource({
-        "admin@algoventure.edu, Admin@Test123, false",
-        "instructor@algoventure.edu, Instructor@Test123, false",
-        "password-change@example.test, Learner@Test123, true"
+        "admin@algoventure.edu, Admin@Test123",
+        "instructor@algoventure.edu, Instructor@Test123"
     })
-    void changesOwnPasswordAndRevokesExistingPortalAndGameSessions(String email, String oldPassword, boolean learner)
+    void changesOwnPortalPasswordAndRevokesExistingPortalAndGameSessions(String email, String oldPassword)
             throws Exception {
-        if (learner) {
-            mvc.perform(post("/api/game/auth/register").contentType(MediaType.APPLICATION_JSON)
-                    .content(json.writeValueAsString(Map.of("email", email, "password", oldPassword, "fullName", "Test Learner"))))
-                    .andExpect(status().isCreated());
-        }
         MockHttpSession portal = portalSession(email, oldPassword);
         MockHttpSession otherPortal = portalSession(email, oldPassword);
         var game = login("/api/game/auth/login", email, oldPassword).andExpect(status().isOk()).andReturn();
         String bearer = "Bearer " + json.readTree(game.getResponse().getContentAsString()).path("token").asText();
         String valid = changeBody(oldPassword, NEW_PASSWORD);
-        if (learner) {
-            mvc.perform(post(GAME_CHANGE).contentType(MediaType.APPLICATION_JSON).content(valid))
-                    .andExpect(status().isUnauthorized());
-        } else {
-            mvc.perform(post(PORTAL_CHANGE).session(portal).contentType(MediaType.APPLICATION_JSON).content(valid))
-                    .andExpect(status().isForbidden());
-        }
+        mvc.perform(post(PORTAL_CHANGE).session(portal).contentType(MediaType.APPLICATION_JSON).content(valid))
+                .andExpect(status().isForbidden());
         for (String rejected : new String[] {
                 changeBody("Wrong@Test123", NEW_PASSWORD), changeBody(oldPassword, oldPassword),
                 changeBody(oldPassword, "NoSpecial123"), changeBody(oldPassword, "É!".repeat(25)) }) {
-            change(learner, portal, bearer, rejected).andExpect(status().isBadRequest());
+            change(portal, rejected).andExpect(status().isBadRequest());
         }
-        change(learner, portal, bearer, valid).andExpect(status().isNoContent());
+        change(portal, valid).andExpect(status().isNoContent());
 
         mvc.perform(get("/api/auth/me").session(otherPortal)).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/game/me/state").header("Authorization", bearer)).andExpect(status().isUnauthorized());
@@ -87,10 +76,9 @@ class PasswordChangeIntegrationTest {
         login("/api/game/auth/login", email, NEW_PASSWORD).andExpect(status().isOk());
     }
 
-    private ResultActions change(boolean learner, MockHttpSession portal, String bearer, String body) throws Exception {
-        var request = learner ? post(GAME_CHANGE).header("Authorization", bearer)
-                : post(PORTAL_CHANGE).session(portal).with(csrf());
-        return mvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(body));
+    private ResultActions change(MockHttpSession portal, String body) throws Exception {
+        return mvc.perform(post(PORTAL_CHANGE).session(portal).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private String changeBody(String currentPassword, String newPassword) throws Exception {

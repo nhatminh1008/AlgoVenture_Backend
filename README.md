@@ -273,7 +273,7 @@ Google ghép với tài khoản AlgoVenture đang hoạt động qua email đã 
 
 Nếu email Google chưa có tài khoản, Portal và Unity desktop yêu cầu đặt tên đăng nhập, mật khẩu và họ tên. Ngày sinh, điện thoại và địa chỉ là tùy chọn. Sau khi lưu, tài khoản có vai trò Learner và có thể vào Unity. Phiên hoàn thiện hồ sơ hết hạn sau 10 phút.
 
-Người dùng có thể nhập email hoặc tên đăng nhập cùng mật khẩu. Tài khoản hiện có đặt tên đăng nhập trong hồ sơ. Luồng đăng ký Learner qua OTP hỗ trợ nhập tên đăng nhập tùy chọn.
+Người dùng có thể nhập email hoặc tên đăng nhập cùng mật khẩu. Luồng đăng ký Learner qua OTP hỗ trợ nhập tên đăng nhập tùy chọn.
 
 ## Quên mật khẩu qua SMTP
 
@@ -286,6 +286,8 @@ Portal và Unity mở luồng **Quên mật khẩu** từ màn hình đăng nh�
 - `POST /api/auth/password-resets` nhận `{"token":"…","newPassword":"…"}` và trả `204` sau khi đổi mật khẩu thành công.
 
 Flyway V21 tạo bảng lưu hash token. Token mặc định hết hạn sau 30 phút và dùng một lần. Mỗi tài khoản đang hoạt động có tối đa 5 lượt phát hành trong 30 phút. Link mới thay thế link cũ. Đổi mật khẩu thành công thu hồi phiên portal và JWT cũ. Gửi email chạy sau khi DB commit trong hàng đợi của backend. Nếu gửi lỗi, người dùng có thể yêu cầu link mới trong giới hạn lượt.
+
+Trong Unity, **Player Profile → Edit profile** cho phép đổi email sau khi xác thực email hiện tại. Người chơi nhập email hiện tại và xác thực mã gửi đến địa chỉ đó, sau đó nhập email mới và xác thực mã thứ hai. Khi đổi mật khẩu, người chơi xác thực mã gửi về email hiện tại rồi nhập và xác nhận mật khẩu mới. Hai luồng dùng cấu hình SMTP và `PASSWORD_RESET_OTP_SECRET`. Flyway V68 tạo bảng lưu mã xác thực và token dưới dạng hash. V69 lưu trạng thái đã xác thực email hiện tại. Sau khi lưu, người chơi đăng nhập lại.
 
 ## Đăng ký Learner và xác thực email
 

@@ -27,6 +27,11 @@ public class AuthRateLimiter {
         check("password_reset", operation, source, limit);
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void checkGameCredentials(String operation, String source, int limit) {
+        check("game_credentials", operation, source, limit);
+    }
+
     private void check(String flow, String operation, String source, int limit) {
         var window = Instant.now().truncatedTo(ChronoUnit.HOURS);
         jdbc.update("DELETE FROM auth_rate_limits WHERE flow = ? AND window_start < ?",

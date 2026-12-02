@@ -66,6 +66,7 @@ class PasswordResetIntegrationTest {
   private static final String OTP_REQUEST = "/api/auth/password-reset-otp-requests";
   private static final String OTP_RESEND = "/api/auth/password-reset-otp-resends";
   private static final String OTP_VERIFY = "/api/auth/password-reset-otp-verifications";
+  private static final String GAME_AUTH = "/api/game/auth";
   private static final Pattern OTP = Pattern.compile("Mã đặt lại mật khẩu AlgoVenture của bạn là ([0-9]{6})");
   private static final Pattern LINK = Pattern.compile(
       "http://127[.]0[.]0[.]1:5173/#reset-token=([A-Za-z0-9_-]{43})");
@@ -83,6 +84,95 @@ class PasswordResetIntegrationTest {
   @AfterAll
   static void closeInbox() throws Exception {
     SMTP.close();
+  }
+
+  @Test
+  void gameEmailChangeVerifiesCurrentMailboxBeforeRequestingCodeForNewMailbox() throws Exception {
+    var learner = register();
+    var other = register();
+    String newEmail = "changed-" + UUID.randomUUID() + "@example.test";
+    String username = "player_" + learner.id().substring(0, 8);
+    mvc.perform(put(GAME_AUTH + "/username").header("Authorization", learner.token())
+        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("username", username))))
+        .andExpect(status().isOk());
+    gamePost("/email-change/code-requests", learner.token(), Map.of("email", newEmail))
+        .andExpect(status().isBadRequest());
+    assertNull(SMTP.inbox.poll(350, TimeUnit.MILLISECONDS));
+    var challenge = body(gamePost("/email-change/code-requests", learner.token(), Map.of("email", learner.email()))
+        .andExpect(status().isAccepted()));
+    String id = challenge.path("challengeId").asText();
+    String currentOtp = SMTP.receiveProof(learner.email(),
+        Pattern.compile("Mã xác nhận email hiện tại AlgoVenture của bạn là ([0-9]{6})"));
+    var newCodeRequest = Map.of("challengeId", id, "email", newEmail);
+    gamePost("/email-change/new-code-requests", learner.token(), newCodeRequest).andExpect(status().isBadRequest());
+    String wrongOtp = currentOtp.equals("000000") ? "000001" : "000000";
+    gamePost("/email-change/code-verifications", learner.token(), Map.of("challengeId", id, "otp", wrongOtp))
+        .andExpect(status().isBadRequest());
+    gamePost("/email-change/new-code-requests", learner.token(), newCodeRequest).andExpect(status().isBadRequest());
+    assertNull(SMTP.inbox.poll(350, TimeUnit.MILLISECONDS));
+    var currentProof = Map.of("challengeId", id, "otp", currentOtp);
+    gamePost("/email-change/code-verifications", other.token(), currentProof).andExpect(status().isBadRequest());
+    gamePost("/email-change/code-verifications", learner.token(), currentProof).andExpect(status().isNoContent());
+    gamePost("/email-change/code-verifications", learner.token(), currentProof).andExpect(status().isBadRequest());
+    gamePost("/email-change", learner.token(), currentProof).andExpect(status().isBadRequest());
+    gamePost("/email-change/new-code-requests", learner.token(), Map.of("challengeId", id, "email", other.email()))
+        .andExpect(status().isConflict());
+    gamePost("/email-change/new-code-requests", learner.token(), newCodeRequest).andExpect(status().isAccepted());
+    String newOtp = SMTP.receiveProof(newEmail,
+        Pattern.compile("Mã xác thực email mới AlgoVenture của bạn là ([0-9]{6})"));
+    assertNotEquals(currentOtp, newOtp);
+    gamePost("/email-change/new-code-requests", learner.token(), newCodeRequest)
+        .andExpect(status().isTooManyRequests());
+    gamePost("/email-change", learner.token(), currentProof).andExpect(status().isBadRequest());
+    gamePost("/login", null, Map.of("email", newEmail, "password", OLD_PASSWORD)).andExpect(status().isUnauthorized());
+    var verified = Map.of("challengeId", id, "otp", newOtp);
+    gamePost("/email-change", other.token(), verified).andExpect(status().isBadRequest());
+    gamePost("/email-change", learner.token(), verified).andExpect(status().isNoContent());
+    gamePost("/email-change", learner.token(), verified).andExpect(status().isUnauthorized());
+    gamePost("/login", null, Map.of("email", learner.email(), "password", OLD_PASSWORD)).andExpect(status().isUnauthorized());
+    var signedIn = body(gamePost("/login", null, Map.of("email", newEmail, "password", OLD_PASSWORD))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(learner.id())));
+    mvc.perform(get(GAME_AUTH + "/username").header("Authorization", "Bearer " + signedIn.path("token").asText()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.username").value(username));
+  }
+
+  @Test
+  void gamePasswordChangeRequiresVerifiedOtpAndMatchingConfirmation() throws Exception {
+    var learner = register();
+    var other = register();
+    gamePost("/password-change/code-requests", null, Map.of()).andExpect(status().isUnauthorized());
+    gamePost("/change-password", learner.token(), Map.of("currentPassword", OLD_PASSWORD, "newPassword", NEW_PASSWORD))
+        .andExpect(status().isBadRequest());
+    var challenge = body(gamePost("/password-change/code-requests", learner.token(), Map.of())
+        .andExpect(status().isAccepted()));
+    String id = challenge.path("challengeId").asText();
+    String otp = SMTP.receiveProof(learner.email(), Pattern.compile("Mã đổi mật khẩu AlgoVenture của bạn là ([0-9]{6})"));
+    String wrongOtp = otp.equals("000000") ? "000001" : "000000";
+    gamePost("/password-change/code-verifications", learner.token(), Map.of("challengeId", id, "otp", wrongOtp))
+        .andExpect(status().isBadRequest());
+    var proof = Map.of("challengeId", id, "otp", otp);
+    var grant = body(gamePost("/password-change/code-verifications", learner.token(), proof).andExpect(status().isOk()));
+    gamePost("/password-change/code-verifications", learner.token(), proof).andExpect(status().isBadRequest());
+    String token = grant.path("token").asText();
+    var change = Map.of("token", token, "newPassword", NEW_PASSWORD, "confirmation", NEW_PASSWORD);
+    gamePost("/change-password", other.token(), change).andExpect(status().isBadRequest());
+    gamePost("/change-password", learner.token(),
+        Map.of("token", token, "newPassword", NEW_PASSWORD, "confirmation", OLD_PASSWORD)).andExpect(status().isBadRequest());
+    gamePost("/change-password", learner.token(), change).andExpect(status().isNoContent());
+    gamePost("/change-password", learner.token(), change).andExpect(status().isUnauthorized());
+    gamePost("/login", null, Map.of("email", learner.email(), "password", OLD_PASSWORD)).andExpect(status().isUnauthorized());
+    gamePost("/login", null, Map.of("email", learner.email(), "password", NEW_PASSWORD))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(learner.id()));
+  }
+
+  private ResultActions gamePost(String path, String token, Map<String, String> payload) throws Exception {
+    var request = post(GAME_AUTH + path).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(payload));
+    if (token != null) request.header("Authorization", token);
+    return mvc.perform(request);
+  }
+
+  private JsonNode body(ResultActions response) throws Exception {
+    return json.readTree(response.andReturn().getResponse().getContentAsString());
   }
 
   @Test
@@ -453,11 +543,20 @@ class PasswordResetIntegrationTest {
     }
 
     private String receiveProof(String email, Pattern proof) throws Exception {
+      var message = receiveMessage();
+      assertEquals(email, message.getAllRecipients()[0].toString());
+      return readProof(message, proof);
+    }
+
+    private MimeMessage receiveMessage() throws Exception {
       byte[] mail = inbox.poll(8, TimeUnit.SECONDS);
       assertNotNull(mail, "Expected mail via loopback SMTP");
       var message = new MimeMessage(Session.getInstance(new Properties()), new ByteArrayInputStream(mail));
-      assertEquals(email, message.getAllRecipients()[0].toString());
       assertEquals("no-reply@example.test", message.getFrom()[0].toString());
+      return message;
+    }
+
+    private String readProof(MimeMessage message, Pattern proof) throws Exception {
       var match = proof.matcher(message.getContent().toString());
       assertTrue(match.find(), "Expected the reset proof in the email");
       return match.group(1);

@@ -110,21 +110,21 @@ public class PasswordResetMail {
                 var message = new SimpleMailMessage();
                 message.setFrom(properties.from());
                 message.setTo(event.email());
-                message.setSubject("AlgoVenture - Mã đặt lại mật khẩu");
+                message.setSubject("AlgoVenture - Mã " + event.action());
                 message.setText("""
-                        Mã đặt lại mật khẩu AlgoVenture của bạn là %s.
+                        Mã %s AlgoVenture của bạn là %s.
 
                         Mã có hiệu lực trong %d phút và chỉ sử dụng được một lần.
-                        Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này.
-                        """.formatted(event.otp(), event.ttlMinutes()));
+                        Nếu bạn không yêu cầu %s, hãy bỏ qua email này.
+                        """.formatted(event.action(), event.otp(), event.ttlMinutes(), event.action()));
                 try {
                     sender.send(message);
                 } catch (MailException e) {
-                    log.warn("Password reset OTP email could not be delivered.");
+                    log.warn("Account OTP email could not be delivered.");
                 }
             });
         } catch (TaskRejectedException e) {
-            log.warn("Password reset OTP mail queue is full.");
+            log.warn("Account OTP mail queue is full.");
         }
     }
 
@@ -167,10 +167,14 @@ public class PasswordResetMail {
         }
     }
 
-    public record OtpDelivery(String email, String otp, long ttlMinutes) {
+    public record OtpDelivery(String email, String otp, long ttlMinutes, String action) {
+        public OtpDelivery(String email, String otp, long ttlMinutes) {
+            this(email, otp, ttlMinutes, "đặt lại mật khẩu");
+        }
+
         @Override
         public String toString() {
-            return "Password reset OTP delivery";
+            return "Account OTP delivery";
         }
     }
 
