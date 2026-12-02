@@ -26,6 +26,24 @@ public class GameNotificationService {
         String userId = learner.user(auth);
         var cards = new ArrayList<>(classroomCards(userId));
         cards.addAll(latestMapResult(userId));
+        cards.addAll(availabilityCards(userId));
+        return cards;
+    }
+
+    private List<GameNotification> availabilityCards(String userId) {
+        var cards = new ArrayList<>(jdbc.query("""
+                select c.id,c.name from classrooms c where c.archived_at is not null
+                  and (c.instructor_id=? or exists(select 1 from enrollments e where e.class_id=c.id and e.user_id=?))
+                order by c.archived_at desc,c.id
+                """, (r, i) -> new GameNotification(r.getString("id"), null, null, null,
+                "classroom_archived", null, null, r.getString("name")), userId, userId));
+        cards.addAll(jdbc.query("""
+                select a.id,a.name from algorithms a where a.status='Draft'
+                  and (exists(select 1 from learning_attempts p where p.user_id=? and p.lesson_id=a.id)
+                    or exists(select 1 from completion_records p where p.user_id=? and p.lesson_id=a.id))
+                order by a.id
+                """, (r, i) -> new GameNotification(null, null, null, r.getString("id"),
+                "lesson_unpublished", null, null, r.getString("name")), userId, userId));
         return cards;
     }
 

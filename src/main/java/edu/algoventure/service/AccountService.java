@@ -33,5 +33,7 @@ public interface AccountService {
 
     AccountResponse changeUsername(String id, String username);
 
+    AccountResponse initializeUsername(String id, String username);
+
     AccountResponse updatePersonal(String id, String email, String name, LocalDate dateOfBirth, String phone, String address);
 }

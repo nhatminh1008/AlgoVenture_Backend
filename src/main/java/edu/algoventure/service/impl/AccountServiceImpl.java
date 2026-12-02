@@ -14,6 +14,7 @@ import edu.algoventure.service.AccountService;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -119,8 +120,8 @@ public class AccountServiceImpl implements AccountService {
             String id, String email, String name, LocalDate dateOfBirth, String phone, String address) {
         var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
         String normalizedEmail = email == null ? account.getEmail() : email.trim().toLowerCase(Locale.ROOT);
-        if (account.getRole() == UserRole.ADMIN && !account.getEmail().equals(normalizedEmail)) {
-            throw ApplicationException.validationFailed("Không thể thay đổi email quản trị viên.");
+        if (!account.getEmail().equalsIgnoreCase(normalizedEmail)) {
+            throw ApplicationException.validationFailed("Email không thể thay đổi sau khi tạo tài khoản.");
         }
         accounts.findByEmail(normalizedEmail)
                 .filter(other -> !other.getId().equals(id))
@@ -128,7 +129,7 @@ public class AccountServiceImpl implements AccountService {
                     throw ApplicationException.resourceConflict("Email đã được sử dụng.");
                 });
         account.updatePersonal(
-                normalizedEmail,
+                account.getEmail(),
                 name.trim(),
                 dateOfBirth,
                 phone == null ? null : phone.trim(),
@@ -139,9 +140,23 @@ public class AccountServiceImpl implements AccountService {
 
     @Override
     public AccountResponse changeUsername(String id, String value) {
-        String username = UsernamePolicy.normalize(value);
         var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
         if (!account.getStatus().allowsAuthentication()) throw new AccountStatusException(account.getStatus());
+        if (!Objects.equals(account.getUsername(), UsernamePolicy.normalize(value))) {
+            throw ApplicationException.validationFailed("Tên đăng nhập không thể thay đổi sau khi tạo tài khoản.");
+        }
+        return publicAccount(account);
+    }
+
+    @Override
+    public AccountResponse initializeUsername(String id, String value) {
+        String username = UsernamePolicy.normalize(value);
+        var account = accounts.lockById(id).orElseThrow(ResourceNotFoundException::new);
+        if (account.getUsername() != null && !account.getUsername().equals(username))
+            throw ApplicationException.validationFailed("Tên đăng nhập không thể thay đổi sau khi tạo tài khoản.");
+        accounts.findByUsername(username).filter(other -> !other.getId().equals(id)).ifPresent(other -> {
+            throw ApplicationException.resourceConflict("Tên đăng nhập đã được sử dụng.");
+        });
         account.changeUsername(username);
         try {
             accounts.flush();

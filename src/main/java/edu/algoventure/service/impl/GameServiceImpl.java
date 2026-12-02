@@ -79,6 +79,7 @@ public class GameServiceImpl implements GameService {
     private final GameChallengeRepository challenges;
     private final LearningAttemptRepository learningAttempts;
     private final GameFeatures features;
+    private final MapDifficultyAccess difficultyAccess;
     private final LeaderboardService leaderboards;
     private final VersionedCache cache;
 
@@ -169,6 +170,7 @@ public class GameServiceImpl implements GameService {
                 throw ApplicationException.validationFailed("Độ khó Bubble Sort không hợp lệ.");
             difficulty = GameDifficulty.fromValue(requestedDifficulty);
         }
+        if (assignmentId == null) difficultyAccess.require(uid, algorithm, difficulty);
         List<Integer> input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
         Map<?, ?> custom = null;
         if (assignmentId != null) {

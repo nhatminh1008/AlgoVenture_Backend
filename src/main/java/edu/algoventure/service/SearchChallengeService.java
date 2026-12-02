@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import edu.algoventure.service.impl.MapDifficultyAccess;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SearchTrace;
@@ -29,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SearchChallengeService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private final AccountService accounts;
+    private final MapDifficultyAccess difficultyAccess;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
@@ -47,6 +50,7 @@ public class SearchChallengeService {
                 .getLessonConfigs().get(lessonId);
 
         GameDifficulty difficulty = assignmentId == null ? requestedDifficulty : GameDifficulty.HARD;
+        if (assignmentId == null) difficultyAccess.require(userId, algorithm, difficulty);
         SearchDeck deck = "linear".equals(lessonId) ? linearDeck(difficulty) : binaryDeck(difficulty);
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));

@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import edu.algoventure.service.impl.MapDifficultyAccess;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.CollectionTrace;
@@ -39,6 +41,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CollectionChallengeService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private final AccountService accounts;
+    private final MapDifficultyAccess difficultyAccess;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
@@ -62,7 +65,8 @@ public class CollectionChallengeService {
         else {
             var minimum = GameDifficulty.valueOf(algorithm.getDifficulty().name());
             var requested = requestedDifficulty == null ? minimum : GameDifficulty.fromValue(requestedDifficulty);
-            difficulty = requested.compareTo(minimum) < 0 ? minimum : requested;
+            difficulty = requested;
+            difficultyAccess.require(userId, algorithm, difficulty);
         }
         int timeLimit = LessonConfiguration.assignmentTimeLimit(config)
                 .orElseGet(() -> LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class))

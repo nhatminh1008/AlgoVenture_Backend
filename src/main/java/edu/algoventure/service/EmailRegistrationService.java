@@ -98,7 +98,7 @@ public class EmailRegistrationService {
         String userId = UUID.randomUUID().toString();
         accounts.create(userId, registration.getEmail(), request.fullName().strip(),
                 passwords.encode(request.password()), UserRole.LEARNER, UserStatus.ACTIVE);
-        if (request.username() != null) accounts.changeUsername(userId, request.username());
+        if (request.username() != null) accounts.initializeUsername(userId, request.username());
         UUID guestTrialId = guestBubble.registerTrial(userId, request.guestTrial());
         registration.markVerified(now);
         audit.log(userId, "learner.register");

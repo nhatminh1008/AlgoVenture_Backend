@@ -4,6 +4,8 @@ import edu.algoventure.enums.UserStatus;
 
 import edu.algoventure.enums.UserRole;
 import edu.algoventure.security.PasswordPolicy;
+import edu.algoventure.security.UsernamePolicy;
+import jakarta.validation.constraints.Pattern;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
@@ -25,6 +27,8 @@ public class CreateUserRequest {
     @Email
     @Size(max = 254)
     private String email;
+    @Pattern(regexp = UsernamePolicy.PATTERN, message = UsernamePolicy.MESSAGE)
+    private String username;
     @NotBlank
     @Size(max = 100)
     private String name;

@@ -1,5 +1,7 @@
 package edu.algoventure.service;
 
+import edu.algoventure.service.impl.MapDifficultyAccess;
+
 import edu.algoventure.domain.game.SortOrder;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -33,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SortChallengeService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private final AccountService accounts;
+    private final MapDifficultyAccess difficultyAccess;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
@@ -61,6 +64,7 @@ public class SortChallengeService {
                 .getLessonConfigs().get(lessonId);
         GameDifficulty difficulty = assignmentId == null ? requestedDifficulty
                 : config == null ? GameDifficulty.HARD : GameDifficulty.fromValue(Objects.toString(config.get("difficulty"), "easy"));
+        if (assignmentId == null) difficultyAccess.require(userId, algorithm, difficulty);
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = LessonConfiguration.assignmentTimeLimit(config).orElse(lessonConfig.timeLimitFor(difficulty.value()));
         List<Integer> input = config != null && config.get("input") instanceof List<?> values

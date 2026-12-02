@@ -57,6 +57,8 @@ public class ClassroomSecurity {
                                 "/api/game/auth/google", "/api/game/auth/google/web").permitAll()
                         .requestMatchers("/api/game/instructor-preview/**").hasRole(UserRole.INSTRUCTOR.name())
                         .requestMatchers("/api/game/me/completion-recommendations/**").hasRole(UserRole.LEARNER.name())
+                        .requestMatchers(HttpMethod.GET, "/api/learner/game-notifications")
+                            .hasAnyRole(UserRole.ADMIN.name(), UserRole.INSTRUCTOR.name(), UserRole.LEARNER.name())
                         .requestMatchers("/api/learner/**").hasRole(UserRole.LEARNER.name())
                         .anyRequest().hasAnyRole(UserRole.ADMIN.name(), UserRole.INSTRUCTOR.name(), UserRole.LEARNER.name()))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((q, r, e) -> SecurityConfig.error(json, r, 401, "Vui lòng đăng nhập để tiếp tục.")).accessDeniedHandler((q, r, e) -> SecurityConfig.error(json, r, 403, "Bạn không có quyền truy cập.")))

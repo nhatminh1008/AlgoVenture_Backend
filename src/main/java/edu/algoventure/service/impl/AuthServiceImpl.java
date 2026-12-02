@@ -52,13 +52,10 @@ public class AuthServiceImpl implements AuthService {
     public AccountResponse updateProfile(Authentication auth, UpdatePersonalProfileRequest form) {
         var current = me(auth);
         var before = users.byIdForUpdate(current.id());
+        if (form.getUsername() != null) users.changeUsername(before.id(), form.getUsername());
         var after = users.updatePersonal(before.id(), form.getEmail(), form.getName(), form.getDateOfBirth(),
                 form.getPhone(), form.getAddress());
         var changed = new ArrayList<String>();
-        if (form.getUsername() != null && !form.getUsername().equalsIgnoreCase(before.getUsername())) {
-            after = users.changeUsername(before.id(), form.getUsername());
-            changed.add("username");
-        }
         if (!Objects.equals(before.email(), after.email())) changed.add("email");
         if (!Objects.equals(before.name(), after.name())) changed.add("name");
         if (!Objects.equals(before.getDateOfBirth(), after.getDateOfBirth())) changed.add("dateOfBirth");

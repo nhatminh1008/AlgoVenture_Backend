@@ -107,6 +107,7 @@ public class AdminServiceImpl implements AdminService {
                 passwords.encode(v.getPassword()),
                 v.getRole(),
                 v.getStatus());
+        if (v.getUsername() != null) users.initializeUsername(id, v.getUsername());
         var created = updateAccountProfileFields(users.byId(id), v.getProfile());
         auditService.logAccountChange(actor(a), "user.create", id, List.of());
         return created;
