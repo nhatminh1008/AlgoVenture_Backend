@@ -969,6 +969,39 @@ class SharedGameIntegrationTest {
         "scoring", Map.of("pointsPerStep", points, "penaltyPerError", 25));
   }
 
+  @Test void adminLessonTimeLimitsRequireAtLeastThirtySeconds() throws Exception {
+    var admin = loginAdmin();
+    var config = json.createObjectNode().put("timeLimit", 29).put("hintsAllowed", true);
+    config.putArray("prerequisites");
+    var limits = config.putObject("timeLimitsByDifficulty").put("easy", 10).put("hard", 29);
+    var update = Map.of("name", "Bubble Sort", "difficulty", "Easy", "status", "Published", "config", config);
+
+    mvc.perform(put("/api/admin/algorithms/bubble").session(admin).with(csrf())
+        .contentType("application/json").content(body(update)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors['config.timeLimit']").value("Giới hạn thời gian tối thiểu là 30 giây."))
+        .andExpect(jsonPath("$.errors['config.timeLimitsByDifficulty[easy]']").value("Giới hạn thời gian tối thiểu là 30 giây."))
+        .andExpect(jsonPath("$.errors['config.timeLimitsByDifficulty[hard]']").value("Giới hạn thời gian tối thiểu là 30 giây."));
+
+    config.put("timeLimit", 30.5);
+    limits.put("easy", 30.5).putNull("hard");
+    mvc.perform(put("/api/admin/algorithms/bubble").session(admin).with(csrf())
+        .contentType("application/json").content(body(update)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors['config.timeLimit']").exists())
+        .andExpect(jsonPath("$.errors['config.timeLimitsByDifficulty[easy]']").exists())
+        .andExpect(jsonPath("$.errors['config.timeLimitsByDifficulty[hard]']").exists());
+
+    config.put("timeLimit", 30);
+    limits.put("easy", 30).remove("hard");
+    var saved = mvc.perform(put("/api/admin/algorithms/bubble").session(admin).with(csrf())
+        .contentType("application/json").content(body(update)))
+        .andExpect(status().isOk()).andReturn();
+    var row = rowWith(json.readTree(saved.getResponse().getContentAsString()), "id", "bubble");
+    assertEquals(30, row.path("config").path("timeLimit").asInt());
+    assertEquals(json.valueToTree(Map.of("easy", 30)), row.path("config").path("timeLimitsByDifficulty"));
+  }
+
   @Test void publishedLessonRulesReflectTheSavedAdminConfiguration() throws Exception {
     var admin = loginAdmin();
     var config = Map.of("timeLimit", 137, "timeLimitsByDifficulty", Map.of("easy", 154, "hard", 84),

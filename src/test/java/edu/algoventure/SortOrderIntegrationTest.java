@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
@@ -42,8 +43,8 @@ class SortOrderIntegrationTest {
 
     @Test void selectionOnTheMapIssuesTheDifficultyFromThePublishedLessonRules() {
         var config = new AlgorithmConfigRequest();
-        config.setTimeLimit(300);
-        config.setTimeLimitsByDifficulty(Map.of("hard", 123));
+        config.setTimeLimit(BigDecimal.valueOf(300));
+        config.setTimeLimitsByDifficulty(Map.of("hard", BigDecimal.valueOf(123)));
         config.setPrerequisites(List.of());
         var change = new UpdateAlgorithmRequest("Selection Sort", AlgorithmDifficulty.HARD, AlgorithmStatus.PUBLISHED, config, null);
         administration.configure(admin(), "selection", change);
@@ -60,7 +61,7 @@ class SortOrderIntegrationTest {
     @Test void adminCanSavePolicyAndDescendingBubbleCanBeLoggedAndCompleted() {
         var row=administration.algorithms().stream().filter(r->r.getId().equals("bubble")).findFirst().orElseThrow();
         var config=new AlgorithmConfigRequest();
-        config.setTimeLimit(300); config.setStarThresholds(List.of(100,200,300));
+        config.setTimeLimit(BigDecimal.valueOf(300)); config.setStarThresholds(List.of(100,200,300));
         config.setHintsAllowed(true); config.setPrerequisites(List.of()); config.setSortOrder("descending");
         var change=new UpdateAlgorithmRequest();
         change.setName(row.getName()); change.setDifficulty(row.getDifficulty()); change.setStatus(row.getStatus()); change.setConfig(config);
