@@ -2,7 +2,6 @@ package edu.algoventure.service.impl;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import edu.algoventure.domain.ClassroomDeadline;
-import edu.algoventure.dto.request.QuizOptionRequest;
 import edu.algoventure.dto.request.QuizQuestionRequest;
 import edu.algoventure.dto.request.SaveQuizRequest;
 import edu.algoventure.dto.request.SaveQuizTemplateRequest;
@@ -22,8 +21,10 @@ import edu.algoventure.repository.QuizTemplateRepository;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.QuizService;
+import jakarta.validation.Validator;
 
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -39,44 +40,91 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class QuizServiceImpl implements QuizService {
+    private static final String INVALID_CONTENT = "Hãy kiểm tra lại nội dung quiz.";
+    private static final String DUPLICATE_CHOICE = "các lựa chọn không được trùng nhau.";
+    private static final Pattern EDGE_WHITESPACE = Pattern.compile("^[\\s\\p{Z}\\uFEFF]+|[\\s\\p{Z}\\uFEFF]+$");
+
     private final QuizRepository quizzes;
     private final QuizTemplateRepository templates;
     private final EnrollmentRepository enrollments;
     private final PortalService portal;
     private final AuditService auditService;
+    private final Validator validator;
 
     private void validate(SaveQuizRequest request) {
         boolean publishing = request.getStatus() == QuizStatus.PUBLISHED;
         validateDeadline(request.getDue(), request.getDueTime(), publishing);
         if (request.getStatus() == QuizStatus.CLOSED)
             throw ApplicationException.validationFailed("Hãy dùng thao tác đóng bài đã công bố.");
-        validateQuestions(request.getQuestions(), publishing);
+        validateContent(request.getTitle(), request.getQuestions());
     }
 
     private void validateDeadline(LocalDate due, LocalTime dueTime, boolean publishing) {
         if (dueTime != null && due == null)
-            throw ApplicationException.validationFailed("Select a date before setting a deadline time.");
-        if (publishing && ClassroomDeadline.expired(due, dueTime, Instant.now()))
-            throw ApplicationException.validationFailed("The deadline must be in the future.");
+            throw ApplicationException.validationFailed("Select a date before setting a deadline time.",
+                    Map.of("due", "Hãy chọn ngày trước khi đặt giờ hết hạn."));
+        var now = Instant.now();
+        if (publishing && ClassroomDeadline.expired(due, dueTime, now)) {
+            var fields = ClassroomDeadline.expired(due, now)
+                    ? Map.of("due", "Ngày hết hạn đã qua. Hãy chọn hôm nay hoặc một ngày sau đó.")
+                    : Map.of("dueTime", "Giờ hết hạn phải sau thời điểm hiện tại (UTC+7).");
+            throw ApplicationException.validationFailed("The deadline must be in the future.", fields);
+        }
     }
 
-    private void validateQuestions(List<QuizQuestionRequest> questions, boolean publishing) {
-        if (publishing && questions.isEmpty())
-            throw ApplicationException.validationFailed("Thêm ít nhất một câu hỏi.");
+    private void validateContent(String title, List<QuizQuestionRequest> questions) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        if (trimText(title).isEmpty()) fields.put("title", "Tên bộ câu hỏi cần có từ 1 đến 100 ký tự.");
+        if (questions.isEmpty()) fields.put("questions", "Thêm ít nhất một câu hỏi.");
         Set<String> ids = new HashSet<>();
-        for (QuizQuestionRequest question : questions) {
-            if (!ids.add(question.getId())) throw ApplicationException.validationFailed("Mã câu hỏi bị trùng.");
-            Set<String> options = new HashSet<>(), labels = new HashSet<>();
-            for (QuizOptionRequest option : question.getOptions()) {
-                if (!options.add(option.getId())) throw ApplicationException.validationFailed("Mã lựa chọn bị trùng.");
-                if (publishing && (option.getText().isBlank() || !labels.add(option.getText().trim().toLowerCase(Locale.ROOT))))
-                    throw ApplicationException.validationFailed("Lựa chọn không được trống hoặc trùng nhau.");
+        for (int index = 0; index < questions.size(); index++) {
+            var question = questions.get(index);
+            String path = "questions[" + index + "]";
+            if (trimText(question.getId()).isEmpty() || !ids.add(question.getId()))
+                fields.put(path + ".id", "mã câu hỏi không hợp lệ.");
+            if (trimText(question.getPrompt()).isEmpty())
+                fields.put(path + ".prompt", "nhập nội dung câu hỏi.");
+
+            Set<String> optionIds = new HashSet<>();
+            Map<String, String> labels = new HashMap<>();
+            for (int optionIndex = 0; optionIndex < question.getOptions().size(); optionIndex++) {
+                var option = question.getOptions().get(optionIndex);
+                String optionPath = path + ".options[" + optionIndex + "]";
+                if (trimText(option.getId()).isEmpty() || !optionIds.add(option.getId()))
+                    fields.put(optionPath + ".id", "lựa chọn không hợp lệ hoặc vượt quá 500 ký tự.");
+                String field = optionPath + ".text";
+                String label = trimText(option.getText()).toLowerCase(Locale.ROOT);
+                if (label.isEmpty()) {
+                    fields.put(field, "hãy nhập nội dung cho lựa chọn này.");
+                } else {
+                    String first = labels.putIfAbsent(label, field);
+                    if (first != null) {
+                        fields.put(first, DUPLICATE_CHOICE);
+                        fields.put(field, DUPLICATE_CHOICE);
+                    }
+                }
             }
-            if (!question.getCorrectOptionId().isEmpty() && !options.contains(question.getCorrectOptionId()))
-                throw ApplicationException.validationFailed("Đáp án không còn trong các lựa chọn.");
-            if (publishing && (question.getPrompt().isBlank() || question.getCorrectOptionId().isBlank()))
-                throw ApplicationException.validationFailed("Câu hỏi cần có nội dung và đáp án đúng.");
+            if (trimText(question.getCorrectOptionId()).isEmpty())
+                fields.put(path + ".correctOptionId", "chọn một đáp án đúng.");
+            else if (!optionIds.contains(question.getCorrectOptionId()))
+                fields.put(path + ".correctOptionId", "đáp án đúng không còn trong các lựa chọn.");
         }
+        if (!fields.isEmpty()) throw ApplicationException.validationFailed(INVALID_CONTENT, fields);
+    }
+
+    private String trimText(String value) {
+        return EDGE_WHITESPACE.matcher(value).replaceAll("");
+    }
+
+    private void validateStoredContent(String title, String description, List<QuizQuestionRequest> questions) {
+        var violations = validator.validate(new SaveQuizTemplateRequest(title, description, questions));
+        if (!violations.isEmpty()) {
+            Map<String, String> fields = new TreeMap<>();
+            for (var violation : violations)
+                fields.putIfAbsent(violation.getPropertyPath().toString(), violation.getMessage());
+            throw ApplicationException.validationFailed(INVALID_CONTENT, fields);
+        }
+        validateContent(title, questions);
     }
 
     public QuizResponse save(String owner, String quizId, SaveQuizRequest request) {
@@ -96,7 +144,7 @@ public class QuizServiceImpl implements QuizService {
             if (replay.isPresent()) {
                 var quiz = replay.get();
                 if (quiz.getQuizTemplateId() != null || !request.getClassId().equals(quiz.getClassId()) || quizId != null && !quizId.equals(quiz.getId())
-                        || !request.getTitle().trim().equals(quiz.getTitle())
+                        || !trimText(request.getTitle()).equals(quiz.getTitle())
                         || !request.getDescription().equals(quiz.getDescription())
                         || !Objects.equals(request.getDue(), quiz.getDue())
                         || !Objects.equals(request.getDueTime(), quiz.getDueTime())
@@ -114,9 +162,9 @@ public class QuizServiceImpl implements QuizService {
             if (quiz.getArchivedAt() != null) throw ApplicationException.resourceConflict("Bài giao đã lưu trữ.");
             if (quiz.getStatus() != QuizStatus.DRAFT)
                 throw ApplicationException.validationFailed("Nội dung đã công bố được giữ nguyên.");
-            quiz.update(request.getTitle().trim(), request.getDescription(), request.getStatus(), request.getDue(), questions);
+            quiz.update(trimText(request.getTitle()), request.getDescription(), request.getStatus(), request.getDue(), questions);
         } else {
-            quiz = new Quiz(portal.id(), request.getClassId(), request.getTitle().trim(), request.getDescription(),
+            quiz = new Quiz(portal.id(), request.getClassId(), trimText(request.getTitle()), request.getDescription(),
                     request.getStatus(), request.getDue(), questions);
         }
         quiz.configureDeadline(request.getDueTime());
@@ -138,15 +186,15 @@ public class QuizServiceImpl implements QuizService {
 
     @Override
     public QuizTemplateResponse saveTemplate(String owner, String id, SaveQuizTemplateRequest request) {
-        validateQuestions(request.questions(), false);
+        validateContent(request.title(), request.questions());
         String questions = portal.encode(request.questions());
         QuizTemplate template;
         if (id == null) {
-            template = templates.save(new QuizTemplate(portal.id(), owner, request.title().trim(), request.description(), questions));
+            template = templates.save(new QuizTemplate(portal.id(), owner, trimText(request.title()), request.description(), questions));
         } else {
             template = ownedTemplateForWrite(owner, id);
             requireEditableTemplate(template);
-            template.update(request.title().trim(), request.description(), questions);
+            template.update(trimText(request.title()), request.description(), questions);
         }
         auditService.log(owner, "quiz_template.save");
         return templateResponse(template);
@@ -192,7 +240,7 @@ public class QuizServiceImpl implements QuizService {
         }
         if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
         validateDeadline(request.due(), request.dueTime(), true);
-        validateQuestions(questionsOf(template), true);
+        validateStoredContent(template.getTitle(), template.getDescription(), questionsOf(template));
         requireCurrentLearners(classId, recipients);
         var quiz = new Quiz(portal.id(), classId, template.getTitle(), template.getDescription(),
                 QuizStatus.PUBLISHED, request.due(), template.getQuestions());
@@ -219,14 +267,18 @@ public class QuizServiceImpl implements QuizService {
         var suffix = " (bản sao)";
         int end = Math.min(title.length(), 100 - suffix.length());
         if (end < title.length() && Character.isHighSurrogate(title.charAt(end - 1))) end--;
-        var copy = templates.save(new QuizTemplate(portal.id(), owner, title.substring(0, end) + suffix,
-                description, questions));
+        validateStoredContent(title, description, decodeQuestions(questions));
+        var copy = templates.save(new QuizTemplate(portal.id(), owner, title.substring(0, end) + suffix, description, questions));
         auditService.log(owner, "quiz_template.copy");
         return templateResponse(copy);
     }
 
     private List<QuizQuestionRequest> questionsOf(QuizTemplate template) {
-        return portal.decode(template.getQuestions(), new TypeReference<>() {});
+        return decodeQuestions(template.getQuestions());
+    }
+
+    private List<QuizQuestionRequest> decodeQuestions(String questions) {
+        return portal.decode(questions, new TypeReference<>() {});
     }
 
     private QuizTemplateResponse templateResponse(QuizTemplate template) {

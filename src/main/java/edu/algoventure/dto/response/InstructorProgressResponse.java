@@ -54,9 +54,10 @@ public final class InstructorProgressResponse {
             boolean undone, ActionVerification verification) {}
 
     public record QuizProgress(String id, String title, LocalDate due, Instant cutoff,
-            Reception reception, Timing timing, boolean applicabilityKnown, QuizStatistics statistics) {}
+            Reception reception, Timing timing, boolean applicabilityKnown, QuizStatistics statistics, Integer maxPoints) {}
 
-    public record QuizStatistics(long submissions, Integer latestScore, Integer bestScore, Instant latestSubmittedAt) {}
+    public record QuizStatistics(long submissions, Integer latestScore, Integer bestScore, Instant latestSubmittedAt,
+            Integer bestPoints) {}
 
     public record QuizStudent(Student student, QuizProgress quiz) {}
 
@@ -64,7 +65,7 @@ public final class InstructorProgressResponse {
 
     public record QuizHistory(String className, Student student, QuizProgress quiz, ResultPage<Attempt> attempts) {}
 
-    public record Attempt(String id, Instant submittedAt, int score) {}
+    public record Attempt(String id, Instant submittedAt, int score, Integer earnedPoints, Integer maxPoints) {}
 
     public record AttemptDetail(Attempt attempt, List<Answer> answers, boolean hasUnknownAnswers) {}
 

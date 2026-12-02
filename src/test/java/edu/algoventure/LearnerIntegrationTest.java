@@ -898,6 +898,53 @@ class LearnerIntegrationTest {
   }
 
   @Test
+  void quizDraftWritesRequireCompleteContentAndReportInvalidFields() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    String library = "/api/instructor/quiz-templates";
+    var question = new LinkedHashMap<String, Object>(Map.of("id", "q", "prompt", "Chọn đáp án",
+        "options", List.of(Map.of("id", "a", "text", "ĐÚNG"), Map.of("id", "b", "text", "Sai")),
+        "correctOptionId", "a", "explanation", "", "points", 4));
+    var content = new LinkedHashMap<String, Object>(Map.of(
+        "title", "Kiểm tra lưu quiz", "description", "", "questions", List.of()));
+    mvc.perform(post(library).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(content))).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.questions").value("Thêm ít nhất một câu hỏi."));
+    assertTrue(getJson(library, teacher).isEmpty());
+
+    content.put("questions", List.of(question));
+    var saved = postJson(library, teacher, content);
+    String path = library + "/" + saved.path("id").asText();
+    var invalid = new LinkedHashMap<>(question);
+    invalid.put("options", List.of(Map.of("id", "a", "text", "ĐÚNG"), Map.of("id", "b", "text", "\u00A0đúng ")));
+    invalid.put("prompt", " ");
+    invalid.put("correctOptionId", "missing");
+    content.put("questions", List.of(invalid));
+    mvc.perform(put(path).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(content))).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors['questions[0].prompt']").exists())
+        .andExpect(jsonPath("$.errors['questions[0].options[0].text']").value("các lựa chọn không được trùng nhau."))
+        .andExpect(jsonPath("$.errors['questions[0].options[1].text']").value("các lựa chọn không được trùng nhau."))
+        .andExpect(jsonPath("$.errors['questions[0].correctOptionId']").exists());
+    assertEquals(saved, getJson(library, teacher).get(0));
+
+    for (var points : List.of(0, 1.5, 21)) {
+      invalid.put("points", points);
+      mvc.perform(post(library).session(teacher).with(csrf()).contentType("application/json")
+          .content(json.writeValueAsString(content))).andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.errors['questions[0].points']").value("điểm phải là số nguyên từ 1 đến 20."));
+    }
+    assertEquals(1, getJson(library, teacher).size());
+
+    question.put("points", 20);
+    question.put("correctOptionId", "b");
+    content.put("questions", List.of(question));
+    mvc.perform(put(path).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(content))).andExpect(status().isOk())
+        .andExpect(jsonPath("$.questions[0].points").value(20));
+    assertEquals("b", getJson(library, teacher).get(0).path("questions").get(0).path("correctOptionId").asText());
+  }
+
+  @Test
   void quizLibraryDraftsAreIndependentAndDeliveriesKeepSeparateScores() throws Exception {
     var admin = login("admin@algoventure.edu", "Admin@Test123");
     String ownerEmail = "quiz-library-owner@example.test";
@@ -908,15 +955,20 @@ class LearnerIntegrationTest {
     assertTrue(getJson("/api/instructor/state", teacher).path("classes").isEmpty());
 
     String library = "/api/instructor/quiz-templates";
-    var draft = postJson(library, teacher, Map.of("title", "Reusable quiz", "description", "", "questions", List.of()));
-    String templateId = draft.path("id").asText();
-    assertFalse(draft.path("locked").asBoolean());
-    assertEquals(draft, getJson(library, teacher).get(0));
-    assertTrue(getJson(library, otherTeacher).isEmpty());
     var question = Map.of("id", "q", "prompt", "Pick A", "options",
         List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")),
         "correctOptionId", "a", "explanation", "", "points", 4);
     var content = Map.of("title", "Reusable quiz", "description", "", "questions", List.of(question));
+    var draft = postJson(library, teacher, content);
+    String templateId = draft.path("id").asText();
+    assertFalse(draft.path("locked").asBoolean());
+    assertEquals(draft, getJson(library, teacher).get(0));
+    assertTrue(getJson(library, otherTeacher).isEmpty());
+    fixtures.update("UPDATE quiz_templates SET questions = '[]' WHERE id = ?", templateId);
+    assertTrue(getJson(library, teacher).get(0).path("questions").isEmpty());
+    mvc.perform(post(library + "/" + templateId + "/duplicate").session(teacher).with(csrf()))
+        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.questions").exists());
+    assertEquals(1, getJson(library, teacher).size());
     var update = put(library + "/" + templateId).with(csrf()).contentType("application/json")
         .content(json.writeValueAsString(content));
     mvc.perform(update.session(otherTeacher)).andExpect(status().isNotFound());
@@ -939,6 +991,24 @@ class LearnerIntegrationTest {
         .content(json.writeValueAsString(requestA))).andExpect(status().isBadRequest());
     assertFalse(getJson(library, teacher).get(0).path("locked").asBoolean());
     mvc.perform(update.session(teacher)).andExpect(status().isOk());
+
+    var today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+    var invalidDeadline = new HashMap<>(requestA);
+    invalidDeadline.put("due", today.minusDays(1));
+    mvc.perform(post(deliveriesA).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(invalidDeadline))).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.due").exists());
+    invalidDeadline.put("due", today);
+    invalidDeadline.put("dueTime", "00:00");
+    mvc.perform(post(deliveriesA).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(invalidDeadline))).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.dueTime").exists());
+    invalidDeadline.remove("due");
+    mvc.perform(post(deliveriesA).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(invalidDeadline))).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.due").exists());
+    assertFalse(getJson(library, teacher).get(0).path("locked").asBoolean());
+    assertEquals(0L, fixtures.scalar("SELECT COUNT(*) FROM quizzes WHERE class_id = ?", Long.class, classA));
 
     var quizA = postJson(deliveriesA, teacher, requestA);
     assertEquals(quizA.path("id"), postJson(deliveriesA, teacher, requestA).path("id"));
@@ -972,6 +1042,15 @@ class LearnerIntegrationTest {
     assertEquals(1, resultsA.path("total").asInt());
     assertEquals(1, resultsB.path("total").asInt());
     assertNotEquals(resultsA.path("items"), resultsB.path("items"));
+    var duplicate = postJson(library + "/" + templateId + "/duplicate", teacher, Map.of());
+    var copyPath = classPath + classA + "/quizzes/" + quizA.path("id").asText() + "/copy-to-library";
+    var copy = postJson(copyPath, teacher, Map.of());
+    assertEquals(quizA.path("questions"), copy.path("questions"));
+    assertEquals(copy.path("questions"), duplicate.path("questions"));
+    fixtures.update("UPDATE quizzes SET questions = '[]' WHERE id = ?", quizA.path("id").asText());
+    mvc.perform(post(copyPath).session(teacher).with(csrf()))
+        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.questions").exists());
+    assertEquals(3, getJson(library, teacher).size());
   }
 
   @Test

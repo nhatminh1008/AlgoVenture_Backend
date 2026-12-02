@@ -13,10 +13,12 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 public class QuizOptionRequest {
-    @NotBlank
-    @Size(max = 100)
+    private static final String INVALID_CHOICE = "lựa chọn không hợp lệ hoặc vượt quá 500 ký tự.";
+
+    @NotBlank(message = INVALID_CHOICE)
+    @Size(max = 100, message = INVALID_CHOICE)
     private String id;
-    @NotNull
-    @Size(max = 500)
+    @NotNull(message = "hãy nhập nội dung cho lựa chọn này.")
+    @Size(max = 500, message = INVALID_CHOICE)
     private String text;
 }

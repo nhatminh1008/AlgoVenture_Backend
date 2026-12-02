@@ -41,22 +41,24 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, String
     }
 
     @Query(value = """
-            select user_id as "userId", quiz_id as "quizId", submissions,
-                   score as "latestScore", best_score as "bestScore", submitted_at as "latestSubmittedAt"
+            select user_id as "userId", quiz_id as "quizId", submissions, id as "attemptId", result,
+                   latest_score as "latestScore", score as "bestScore", latest_submitted_at as "latestSubmittedAt"
               from (
-                select user_id, quiz_id, score, submitted_at,
+                select user_id, quiz_id, id, result, score,
                        count(*) over (partition by user_id, quiz_id) as submissions,
-                       max(score) over (partition by user_id, quiz_id) as best_score,
-                       row_number() over (partition by user_id, quiz_id order by submitted_at desc, id desc) as position
+                       first_value(score) over latest as latest_score,
+                       first_value(submitted_at) over latest as latest_submitted_at,
+                       dense_rank() over (partition by user_id, quiz_id order by score desc) as best_rank
                   from quiz_attempts a
                  where quiz_id in (:quizIds) and user_id in (:userIds)
+                window latest as (partition by user_id, quiz_id order by submitted_at desc, id desc)
               ) ranked
-             where position = 1
+             where best_rank = 1
             """, nativeQuery = true)
     List<QuizStatisticsRow> findStatistics(List<String> quizIds, List<String> userIds);
 
     @Query("""
-            select a.id as id, a.submittedAt as submittedAt, a.score as score from QuizAttempt a
+            select a.id as id, a.submittedAt as submittedAt, a.score as score, a.result as result from QuizAttempt a
             where a.quizId = :quizId and a.userId = :userId order by a.submittedAt desc, a.id desc
             """)
     Page<AttemptHeader> findAttemptHeaders(String quizId, String userId, Pageable page);
@@ -84,11 +86,14 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, String
         int getLatestScore();
         int getBestScore();
         java.time.Instant getLatestSubmittedAt();
+        String getAttemptId();
+        String getResult();
     }
 
     interface AttemptHeader {
         String getId();
         OffsetDateTime getSubmittedAt();
         int getScore();
+        String getResult();
     }
 }

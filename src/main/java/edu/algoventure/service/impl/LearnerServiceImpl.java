@@ -291,7 +291,7 @@ public class LearnerServiceImpl implements LearnerService {
         String attempt = s.id();
     var submittedAt = OffsetDateTime.now(ZoneOffset.UTC);
     var result = new QuizSubmissionResponse(attempt, id, submittedAt.toInstant().toString(),
-        answers, correct, questions.size(), score);
+        answers, correct, questions.size(), score, earned, totalPoints);
     attempts.save(new QuizAttempt(attempt, uid, id, v.getClientAttemptId().toString(), submittedAt, s.encode(result), score));
     achievements.submittedQuiz(uid, correct == questions.size());
     return result;

@@ -14,7 +14,6 @@ import edu.algoventure.model.Assignment;
 import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.model.Quiz;
-import edu.algoventure.model.QuizAttempt;
 import edu.algoventure.repository.AcceptedAttemptRepository;
 import edu.algoventure.repository.AcceptedAttemptRepository.AssignmentLessonScore;
 import edu.algoventure.repository.AssignmentRepository;
@@ -103,7 +102,8 @@ public class InstructorProgressService {
                 .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT && quiz.includesRecipient(student.getUserId())).toList();
         var stats = statistics(classQuizzes.stream().map(Quiz::getId).toList(), List.of(student.getUserId()),
                 QuizStatisticsRow::getQuizId);
-        var results = classQuizzes.stream().map(quiz -> quizProgress(quiz, stats.get(quiz.getId()), archived, now)).toList();
+        var results = classQuizzes.stream().map(quiz -> quizProgress(quiz, quizScale(quiz),
+                stats.getOrDefault(quiz.getId(), List.of()), archived, now)).toList();
         var scores = results.stream().map(quiz -> quiz.statistics().bestScore()).filter(Objects::nonNull).toList();
         return new StudentReport(classroom.getName(), studentIdentity(student), averageBest(scores), scores.size(),
                 practice.stream().mapToInt(AssignmentProgress::completedItems).sum(),
@@ -318,9 +318,11 @@ public class InstructorProgressService {
         var members = enrollments.findReportQuizRecipients(classId, quizId, query.strip().toLowerCase(Locale.ROOT), pageRequest(page));
         var stats = statistics(List.of(quizId),
                 members.stream().map(ReportStudent::getUserId).toList(), QuizStatisticsRow::getUserId);
+        var scale = quizScale(quiz);
         var now = Instant.now();
         return resultPage(members.map(student -> new QuizStudent(studentIdentity(student),
-                quizProgress(quiz, stats.get(student.getUserId()), classroom.getArchivedAt() != null, now))));
+                quizProgress(quiz, scale, stats.getOrDefault(student.getUserId(), List.of()),
+                        classroom.getArchivedAt() != null, now))));
     }
 
     public QuizHistory quizHistory(Authentication auth, String classId, String enrollmentId, String quizId, int page) {
@@ -329,10 +331,13 @@ public class InstructorProgressService {
         var quiz = quiz(classId, quizId);
         if (!quiz.includesRecipient(student.getUserId())) throw new ResourceNotFoundException();
         var stats = statistics(List.of(quizId), List.of(student.getUserId()), QuizStatisticsRow::getQuizId);
+        var scale = quizScale(quiz);
         var history = attempts.findAttemptHeaders(quizId, student.getUserId(), pageRequest(page))
-                .map(row -> new Attempt(row.getId(), row.getSubmittedAt().toInstant(), row.getScore()));
+                .map(row -> new Attempt(row.getId(), row.getSubmittedAt().toInstant(), row.getScore(),
+                        earnedPoints(quizId, row.getId(), row.getResult(), row.getScore(), scale), scale.maxPoints()));
         return new QuizHistory(classroom.getName(), studentIdentity(student),
-                quizProgress(quiz, stats.get(quizId), classroom.getArchivedAt() != null, Instant.now()), resultPage(history));
+                quizProgress(quiz, scale, stats.getOrDefault(quizId, List.of()),
+                        classroom.getArchivedAt() != null, Instant.now()), resultPage(history));
     }
 
     public AttemptDetail attempt(Authentication auth, String classId, String enrollmentId, String quizId, String attemptId) {
@@ -342,7 +347,12 @@ public class InstructorProgressService {
         if (!quiz.includesRecipient(student.getUserId())) throw new ResourceNotFoundException();
         var attempt = attempts.findByIdAndQuizIdAndUserId(attemptId, quizId, student.getUserId())
                 .orElseThrow(ResourceNotFoundException::new);
-        return review(attempt, questions(quiz));
+        var scale = quizScale(quiz);
+        var result = attemptResult(quizId, attemptId, attempt.getResult());
+        var review = reviewAnswers(result, scale.questions());
+        var header = new Attempt(attempt.getId(), attempt.getSubmittedAt().toInstant(), attempt.getScore(),
+                earnedPoints(result, attempt.getScore(), scale, review), scale.maxPoints());
+        return new AttemptDetail(header, review.answers(), review.incomplete());
     }
 
     public QuizQuestionReport quizQuestions(Authentication auth, String classId, String quizId) {
@@ -352,7 +362,8 @@ public class InstructorProgressService {
         var counts = new LinkedHashMap<String, EnumMap<Outcome, Integer>>();
         questions.forEach(question -> counts.putIfAbsent(question.getId(), new EnumMap<>(Outcome.class)));
         for (var attempt : latest) {
-            for (var answer : review(attempt, questions).answers()) {
+            var result = attemptResult(quizId, attempt.getId(), attempt.getResult());
+            for (var answer : reviewAnswers(result, questions).answers()) {
                 var outcomes = counts.get(answer.questionId());
                 if (outcomes != null) outcomes.merge(answer.outcome(), 1, Integer::sum);
             }
@@ -372,17 +383,39 @@ public class InstructorProgressService {
         return portal.decode(quiz.getQuestions(), new TypeReference<List<QuizQuestionResponse>>() {});
     }
 
-    private AttemptDetail review(QuizAttempt attempt, List<QuizQuestionResponse> questions) {
-        var saved = new LinkedHashMap<String, JsonNode>();
-        JsonNode result;
+    private record QuizScale(List<QuizQuestionResponse> questions, Integer maxPoints) {}
+
+    private QuizScale quizScale(Quiz quiz) {
+        List<QuizQuestionResponse> snapshot;
         try {
-            result = portal.decode(attempt.getResult(), JsonNode.class);
-        } catch (IllegalStateException invalidLegacyResult) {
-            result = null;
+            snapshot = questions(quiz);
+        } catch (IllegalStateException invalidLegacyQuiz) {
+            return new QuizScale(List.of(), null);
         }
-        boolean usable = result != null && result.path("answers").isArray()
-                && (!result.hasNonNull("assignmentId") || attempt.getQuizId().equals(result.path("assignmentId").asText()))
-                && (!result.hasNonNull("id") || attempt.getId().equals(result.path("id").asText()));
+        if (snapshot == null || snapshot.stream().anyMatch(Objects::isNull)) return new QuizScale(List.of(), null);
+        long points = snapshot.stream().mapToLong(QuizQuestionResponse::getPoints).sum();
+        var maxPoints = points > 0 && points <= Integer.MAX_VALUE
+                && snapshot.stream().allMatch(question -> question.getPoints() > 0) ? (int) points : null;
+        return new QuizScale(snapshot, maxPoints);
+    }
+
+    private record ReviewedAnswers(List<Answer> answers, boolean incomplete) {}
+
+    private JsonNode attemptResult(String quizId, String attemptId, String storedResult) {
+        try {
+            var result = portal.decode(storedResult, JsonNode.class);
+            if (result != null && result.isObject()
+                    && (!result.hasNonNull("assignmentId") || quizId.equals(result.path("assignmentId").asText()))
+                    && (!result.hasNonNull("id") || attemptId.equals(result.path("id").asText()))) return result;
+        } catch (IllegalStateException invalidLegacyResult) {
+            return MissingNode.getInstance();
+        }
+        return MissingNode.getInstance();
+    }
+
+    private ReviewedAnswers reviewAnswers(JsonNode result, List<QuizQuestionResponse> questions) {
+        var saved = new LinkedHashMap<String, JsonNode>();
+        boolean usable = result.path("answers").isArray();
         if (usable) {
             for (JsonNode answer : result.path("answers")) {
                 if (!answer.path("questionId").isTextual() || answer.path("questionId").asText().isBlank()) continue;
@@ -406,8 +439,61 @@ public class InstructorProgressService {
         boolean incomplete = !usable || answers.isEmpty() || inconsistent
                 || (result.path("total").isIntegralNumber() && result.path("total").asInt() != questions.size())
                 || answers.stream().anyMatch(answer -> answer.outcome() == Outcome.UNKNOWN);
-        return new AttemptDetail(new Attempt(attempt.getId(), attempt.getSubmittedAt().toInstant(), attempt.getScore()),
-                answers, incomplete);
+        return new ReviewedAnswers(answers, incomplete);
+    }
+
+    private Integer earnedPoints(String quizId, String attemptId, String result, int score, QuizScale scale) {
+        if (scale.maxPoints() == null) return null;
+        return earnedPoints(attemptResult(quizId, attemptId, result), score, scale, null);
+    }
+
+    private Integer earnedPoints(JsonNode result, int score, QuizScale scale, ReviewedAnswers review) {
+        if (scale.maxPoints() == null) return null;
+        int total = scale.maxPoints();
+        var savedPoints = integerValue(result.path("earnedPoints"));
+        if (Objects.equals(integerValue(result.path("maxPoints")), total) && savedPoints != null
+                && savedPoints >= 0 && savedPoints <= total && Math.round(savedPoints * 100.0 / total) == score)
+            return savedPoints;
+
+        var answers = review != null ? review : reviewAnswers(result, scale.questions());
+        if (answers.incomplete()) return uniqueLegacyPoints(score, scale);
+        int earned = 0;
+        for (int index = 0; index < scale.questions().size(); index++) {
+            if (answers.answers().get(index).outcome() == Outcome.CORRECT) earned += scale.questions().get(index).getPoints();
+        }
+        return Math.round(earned * 100.0 / total) == score ? earned : null;
+    }
+
+    private static Integer uniqueLegacyPoints(int score, QuizScale scale) {
+        if (score < 0 || score > 100) return null;
+        int total = scale.maxPoints();
+        // Invert the half-open rounding interval before checking the quiz's available point values.
+        long first = Math.max(0, Math.ceilDiv((2L * score - 1) * total, 200));
+        long last = Math.min(total, Math.ceilDiv((2L * score + 1) * total, 200) - 1);
+        if (first != last) return null;
+
+        int target = (int) Math.min(first, total - first);
+        if (target == 0) return (int) first;
+        boolean[] reachable = new boolean[target + 1];
+        reachable[0] = true;
+        for (var question : scale.questions()) {
+            int points = question.getPoints();
+            for (int value = target; value >= points; value--) reachable[value] |= reachable[value - points];
+        }
+        return reachable[target] ? (int) first : null;
+    }
+
+    private Integer bestPoints(List<QuizStatisticsRow> bestAttempts, QuizScale scale) {
+        // Different point totals can round to the same best percentage.
+        int best = 0;
+        boolean incomplete = false;
+        for (var attempt : bestAttempts) {
+            var earned = earnedPoints(attempt.getQuizId(), attempt.getAttemptId(), attempt.getResult(), attempt.getBestScore(), scale);
+            if (earned == null) incomplete = true;
+            else if (earned.equals(scale.maxPoints())) return earned;
+            else best = Math.max(best, earned);
+        }
+        return incomplete ? null : best;
     }
 
     private Answer answer(QuizQuestionResponse question, JsonNode selection) {
@@ -443,10 +529,10 @@ public class InstructorProgressService {
         return new Student(student.getEnrollmentId(), student.getName(), student.getEmail());
     }
 
-    private Map<String, QuizStatisticsRow> statistics(List<String> quizIds, List<String> userIds,
+    private Map<String, List<QuizStatisticsRow>> statistics(List<String> quizIds, List<String> userIds,
             Function<QuizStatisticsRow, String> key) {
         if (quizIds.isEmpty() || userIds.isEmpty()) return Map.of();
-        return attempts.findStatistics(quizIds, userIds).stream().collect(Collectors.toMap(key, row -> row));
+        return attempts.findStatistics(quizIds, userIds).stream().collect(Collectors.groupingBy(key));
     }
 
     private static AssignmentProgress assignmentProgress(Assignment assignment, List<String> lessons,
@@ -459,15 +545,18 @@ public class InstructorProgressService {
                 reception, timing(finished < lessons.size(), reception, cutoff, now), finished, lessons.size());
     }
 
-    private static QuizProgress quizProgress(Quiz quiz, QuizStatisticsRow stats, boolean archivedClass, Instant now) {
-        var statistics = stats == null ? new QuizStatistics(0, null, null, null)
-                : new QuizStatistics(stats.getSubmissions(), stats.getLatestScore(), stats.getBestScore(), stats.getLatestSubmittedAt());
+    private QuizProgress quizProgress(Quiz quiz, QuizScale scale, List<QuizStatisticsRow> bestAttempts,
+            boolean archivedClass, Instant now) {
+        var stats = bestAttempts.isEmpty() ? null : bestAttempts.getFirst();
+        var statistics = stats == null ? new QuizStatistics(0, null, null, null, null)
+                : new QuizStatistics(stats.getSubmissions(), stats.getLatestScore(), stats.getBestScore(),
+                        stats.getLatestSubmittedAt(), bestPoints(bestAttempts, scale));
         var reception = reception(quiz, archivedClass, now);
         var due = quiz.getDue();
         var cutoff = ClassroomDeadline.cutoff(due, quiz.getDueTime());
         return new QuizProgress(quiz.getId(), quiz.getTitle(), due, cutoff, reception,
                 timing(stats == null, reception, cutoff, now),
-                quiz.isRecipientScoped() || stats != null || applies(quiz, archivedClass), statistics);
+                quiz.isRecipientScoped() || stats != null || applies(quiz, archivedClass), statistics, scale.maxPoints());
     }
 
     private static PageRequest pageRequest(int page) {

@@ -1,12 +1,14 @@
 package edu.algoventure.dto.request;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import lombok.AllArgsConstructor;
@@ -19,22 +21,26 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 public class QuizQuestionRequest {
-    @NotBlank
-    @Size(max = 100)
+    private static final String INVALID_POINTS = "điểm phải là số nguyên từ 1 đến 20.";
+
+    @NotBlank(message = "mã câu hỏi không hợp lệ.")
+    @Size(max = 100, message = "mã câu hỏi không hợp lệ.")
     private String id;
-    @NotNull
-    @Size(max = 2000)
+    @NotNull(message = "nhập nội dung câu hỏi.")
+    @Size(max = 2000, message = "nội dung câu hỏi tối đa 2000 ký tự.")
     private String prompt;
-    @NotNull
-    @Size(min = 2, max = 6)
+    @NotNull(message = "cần từ 2 đến 6 lựa chọn.")
+    @Size(min = 2, max = 6, message = "cần từ 2 đến 6 lựa chọn.")
     private List<@NotNull @Valid QuizOptionRequest> options;
-    @NotNull
-    @Size(max = 100)
+    @NotNull(message = "chọn một đáp án đúng.")
+    @Size(max = 100, message = "đáp án đúng không còn trong các lựa chọn.")
     private String correctOptionId;
-    @NotNull
-    @Size(max = 2000)
+    @NotNull(message = "giải thích tối đa 2000 ký tự.")
+    @Size(max = 2000, message = "giải thích tối đa 2000 ký tự.")
     private String explanation;
-    @Min(1)
-    @Max(20)
-    private int points;
+    @NotNull(message = INVALID_POINTS)
+    @Min(value = 1, message = INVALID_POINTS)
+    @Max(value = 20, message = INVALID_POINTS)
+    @Digits(integer = 2, fraction = 0, message = INVALID_POINTS)
+    private BigDecimal points;
 }
