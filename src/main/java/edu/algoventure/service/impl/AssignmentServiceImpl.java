@@ -189,8 +189,13 @@ public class AssignmentServiceImpl implements AssignmentService {
     }
     if (classroom.getArchivedAt() != null)
       throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
-    if (ClassroomDeadline.expired(request.due(), request.dueTime(), Instant.now()))
-      throw ApplicationException.validationFailed("Hạn hoàn thành không thể ở quá khứ.");
+    var now = Instant.now();
+    if (ClassroomDeadline.expired(request.due(), request.dueTime(), now)) {
+      var fields = ClassroomDeadline.expired(request.due(), now)
+          ? Map.of("due", "Ngày hết hạn đã qua. Hãy chọn hôm nay hoặc một ngày sau đó.")
+          : Map.of("dueTime", "Giờ hết hạn phải sau thời điểm hiện tại (UTC+7).");
+      throw ApplicationException.validationFailed("Hạn hoàn thành không thể ở quá khứ.", fields);
+    }
     if (recipientUserIds.isEmpty() || recipientUserIds.size() != request.recipientUserIds().size()
         || !new HashSet<>(enrolledUserIds(classroomId)).containsAll(recipientUserIds)) {
       throw ApplicationException.validationFailed("Hãy chọn sinh viên hiện thuộc lớp để giao bài.");

@@ -17,7 +17,9 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
@@ -737,10 +739,27 @@ class LearnerIntegrationTest {
     String userId = fixtures.scalar("SELECT id FROM app_users WHERE email = 'timed-challenge@example.test'", String.class);
     var template = postJson("/api/instructor/assignment-templates", teacher, Map.of(
         "title", "Practice with one start", "description", "", "algorithmIds", List.of("linear", "binary", "linked-traversal")));
-    var delivery = postJson("/api/instructor/classes/" + classId + "/assignment-deliveries", teacher, Map.of(
+    String deliveryPath = "/api/instructor/classes/" + classId + "/assignment-deliveries";
+    var payload = new HashMap<String, Object>(Map.of(
         "assignmentTemplateId", template.path("id").asText(), "recipientUserIds", List.of(userId),
-        "deliveryRequestId", UUID.randomUUID(), "due", "2099-12-01", "dueTime", "00:00",
+        "deliveryRequestId", UUID.randomUUID(),
         "maxAttempts", 9, "allowRetake", true));
+    var today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+    payload.put("due", today.minusDays(1));
+    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.due").isString());
+    payload.put("due", today);
+    payload.put("dueTime", "00:00");
+    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.dueTime").isString());
+    assertEquals(0L, fixtures.scalar("SELECT COUNT(*) FROM assignments WHERE class_id = ?", Long.class, classId));
+
+    payload.put("due", "2099-12-01");
+    var delivery = postJson(deliveryPath, teacher, payload);
     assertEquals(1, delivery.path("maxAttempts").asInt());
     assertFalse(delivery.path("allowRetake").asBoolean());
     assertEquals(LocalTime.MIDNIGHT, LocalTime.parse(delivery.path("dueTime").asText()));
