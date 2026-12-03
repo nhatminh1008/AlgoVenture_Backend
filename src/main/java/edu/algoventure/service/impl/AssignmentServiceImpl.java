@@ -71,9 +71,8 @@ public class AssignmentServiceImpl implements AssignmentService {
   public void archive(String owner, String assignmentId) {
     var classroom = portal.ownedAssignmentClassForWrite(assignmentId, owner);
     var assignment = assignments.findByIdAndClassId(assignmentId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
-    if (assignment.getStatus() != AssignmentStatus.DRAFT)
-      throw ApplicationException.resourceConflict("Chỉ có thể xóa bài giao ở trạng thái bản nháp.");
     if (assignment.getArchivedAt() != null) return;
+    if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
     assignment.archive(OffsetDateTime.now(ZoneOffset.UTC));
     auditService.log(owner, "assignment.archive");
   }
@@ -155,10 +154,8 @@ public class AssignmentServiceImpl implements AssignmentService {
     var template = assignmentTemplates.findByIdAndInstructorId(assignmentTemplateId, instructorId)
         .orElseThrow(ResourceNotFoundException::new);
     if (template.getArchivedAt() != null) return;
-    if (template.getLockedAt() != null)
-      throw ApplicationException.resourceConflict("Bộ thử thách đã được giao và không thể xóa.");
-    if (assignments.existsByAssignmentTemplate_Id(assignmentTemplateId))
-      throw ApplicationException.resourceConflict("Bộ thử thách còn liên kết với bài giao trong một lớp và không thể xóa.");
+    if (assignments.existsByAssignmentTemplate_IdAndStatusAndArchivedAtIsNull(assignmentTemplateId, AssignmentStatus.DRAFT))
+      throw ApplicationException.resourceConflict("Hãy xóa bản nháp đang dùng bộ thử thách này trong lớp trước.");
     template.archive(OffsetDateTime.now(ZoneOffset.UTC));
     auditService.log(instructorId, "assignment.template.archive");
   }
@@ -175,7 +172,8 @@ public class AssignmentServiceImpl implements AssignmentService {
   @Override
   public AssignmentResponse deliver(String instructorId, String classroomId, DeliverAssignmentRequest request) {
     var classroom = portal.lockOwnedClassForDelivery(classroomId, instructorId);
-    var template = ownedTemplate(instructorId, request.assignmentTemplateId());
+    var template = assignmentTemplates.findByIdAndInstructorId(request.assignmentTemplateId(), instructorId)
+        .orElseThrow(ResourceNotFoundException::new);
     var recipientUserIds = new HashSet<>(request.recipientUserIds());
     var existing = assignments.findByDeliveryRequestId(request.deliveryRequestId());
     if (existing.isPresent()) {
@@ -187,6 +185,7 @@ public class AssignmentServiceImpl implements AssignmentService {
       }
       return portal.assignment(assignment);
     }
+    if (template.getArchivedAt() != null) throw new ResourceNotFoundException();
     if (classroom.getArchivedAt() != null)
       throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
     var now = Instant.now();
