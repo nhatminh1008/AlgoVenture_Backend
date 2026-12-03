@@ -12,4 +12,7 @@ public interface QuizTemplateRepository extends JpaRepository<QuizTemplate, Stri
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<QuizTemplate> findByIdAndInstructorIdAndArchivedAtIsNull(String id, String instructorId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<QuizTemplate> findByIdAndInstructorId(String id, String instructorId);
 }

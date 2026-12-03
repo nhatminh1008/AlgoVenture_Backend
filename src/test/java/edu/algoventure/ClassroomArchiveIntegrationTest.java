@@ -212,6 +212,12 @@ class ClassroomArchiveIntegrationTest {
     String challenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid, "Graph history")), 201).path("id").asText();
     String quiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "History quiz", uid)), 201).path("id").asText();
     String secondQuiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Open until archive", uid)), 201).path("id").asText();
+    var draftBody = new java.util.HashMap<>(challengeBody(cid, "Draft to delete"));
+    draftBody.put("status", "Draft");
+    String draft = read(write(post("/api/instructor/assignments"), owner, draftBody), 201).path("id").asText();
+    archive("/api/instructor/assignments/" + draft, owner).andExpect(status().isNoContent());
+    mvc.perform(get("/api/instructor/state").session(owner)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.assignments[?(@.id == '%s')]", draft).isEmpty());
     var accepted = graphProof(challenge, learner);
     var pending = new java.util.HashMap<>(accepted);
     pending.put("clientAttemptId", UUID.randomUUID().toString());
@@ -228,11 +234,22 @@ class ClassroomArchiveIntegrationTest {
     assertEquals(100, before.path("score").asInt());
 
     String challengeDelete = "/api/instructor/assignments/" + challenge;
-    archive(challengeDelete, owner).andExpect(status().isConflict());
-    archive("/api/instructor/assignments/" + quiz, owner).andExpect(status().isBadRequest());
-    // Model historical rows archived before deletion was limited to drafts.
-    fixtures.update("UPDATE assignments SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", challenge);
-    fixtures.update("UPDATE quizzes SET archived_at = CURRENT_TIMESTAMP WHERE id = ?", quiz);
+    String quizDelete = "/api/instructor/quizzes/" + quiz;
+    archive(challengeDelete, admin).andExpect(status().isForbidden());
+    archive(quizDelete, admin).andExpect(status().isForbidden());
+    archive(challengeDelete, owner).andExpect(status().isNoContent());
+    archive(quizDelete, owner).andExpect(status().isNoContent());
+    var challengeArchivedAt = archiveTime("assignments", challenge);
+    var quizArchivedAt = archiveTime("quizzes", quiz);
+    assertNotNull(challengeArchivedAt);
+    assertNotNull(quizArchivedAt);
+    archive(challengeDelete, owner).andExpect(status().isNoContent());
+    archive(quizDelete, owner).andExpect(status().isNoContent());
+    assertEquals(challengeArchivedAt, archiveTime("assignments", challenge));
+    assertEquals(quizArchivedAt, archiveTime("quizzes", quiz));
+    mvc.perform(get(report).session(owner)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.assignments[?(@.id == '%s')].archivedAt", challenge).isNotEmpty())
+        .andExpect(jsonPath("$.quizzes[?(@.id == '%s')].archivedAt", quiz).isNotEmpty());
     submitGraph(pending, learner).andExpect(status().isConflict());
     submitGraph(accepted, learner).andExpect(status().isOk());
     mvc.perform(graphIssue(challenge, learner)).andExpect(status().isConflict());
