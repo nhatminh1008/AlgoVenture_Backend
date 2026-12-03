@@ -1,4 +1,4 @@
-# Account, Platform Settings và Maintenance — 03/12/2026
+# Account, Platform Settings và Maintenance — 03–04/12/2026
 
 ## Trạng thái triển khai
 
@@ -11,6 +11,10 @@
 Fetch trước phát hành phát hiện Unity có commit mobile mới `4d13a92`. Đã kết thúc Editor, bảo vệ diff/hash 11 file local và fast-forward `2e86431` → `4d13a92`, không conflict, hash các thay đổi local giữ nguyên. Chạy lại Unity trên baseline mới; giữ nguyên các chỉnh sửa mobile của nhóm.
 
 Pull ngay trước phát hành nhận thêm Unity `c37c53c` (font, profile và World Map). Fast-forward không conflict; tạo backup metadata/font mới theo commit này, chạy lại gate Unity trước commit. Không phục hồi font từ baseline cũ đè lên tài nguyên mới.
+
+Backend `6a7d23d` và ADMIN_UI `58fde4c` đã push main thành công. Lần push Unity đầu bị non-fast-forward do remote nhận `95093c2` (panel gợi ý AI). Đã fetch và merge không conflict thành `9ec53f6`, giữ cả audio/localization/AI mới và Maintenance; không force push hoặc sửa lịch sử. Kiểm thử lại bản merge trước lần push tiếp theo.
+
+Trong lượt kiểm thử đó, remote nhận tiếp `deb2277` (animation Bubble/Merge/World Map). Đã giữ test locale bằng commit `f35e39a`, merge không conflict thành `3b722a1` và kiểm tra lại trước push. Mọi merge giữ nguyên các commit của nhóm; không ghi đè hoặc force push.
 
 ## Audit và thiết kế ảnh hưởng
 
@@ -63,13 +67,15 @@ Phương án đề xuất: chỉ thông báo flag ảnh hưởng trực tiếp p
 | API thật | `/api/health` UP trên JAR verify cuối; Maintenance metadata/audit lưu trong PostgreSQL QA |
 | ADMIN_UI | Build/lint đạt; 68 test: 67 đạt, 1 opt-in Redis contract skip |
 | Portal Browser | Thao tác thật các luồng settings, Reactivate và cấu hình tên bài chỉ đọc đạt |
-| Unity Edit Mode | 411/411 đạt trên main đã cập nhật `c37c53c` |
-| Unity Play Mode toàn bộ | 272 ca: 248 đạt, 0 thất bại/inconclusive, 24 ca explicit/thiếu fixture skip; renderer D3D12 thật |
+| Unity Edit Mode | 411/411 đạt trên bản merge cuối `3b722a1`, gồm cập nhật main tới `deb2277` |
+| Unity Play Mode toàn bộ | 273 ca: 249 đạt, 0 thất bại/inconclusive, 24 ca explicit/thiếu fixture skip; renderer D3D12 thật |
 | Unity Maintenance + Backend thật | Ca explicit `MaintenanceStopsAnActiveGameAndReactivationKeepsVerifiedProgress`: 1/1 đạt, chạy riêng trên DB QA |
 
-Edit Mode, toàn bộ Play Mode và ca Maintenance live đều được chạy lại và đạt trên baseline Unity cuối `c37c53c`. Không chỉ dùng kết quả từ trước khi pull cập nhật font/World Map.
+Edit Mode, toàn bộ Play Mode và ca Maintenance live đã chạy lại trên `c37c53c`; sau khi nhận thêm `95093c2`, tiếp tục chạy lại trên bản hợp nhất. Không chỉ dùng kết quả từ trước khi pull cập nhật font/World Map hoặc panel AI.
 
-XML tổng Play Mode ghi nhãn `Skipped:Ignored` vì các fixture opt-in; đã đối chiếu từng test-case: 248 Passed, 16 Explicit và 8 Ignored, không có Failed hoặc Inconclusive. Ca Maintenance nằm trong nhóm explicit của lượt toàn bộ nhưng đã được chạy riêng và đạt. Không tính các ca chưa chạy là PASS.
+Lượt cuối trên `3b722a1` cũng đạt Edit Mode 411/411, Play Mode 249/273 (24 opt-in skip, không failure/inconclusive) và Maintenance live 1/1. Các file metadata/font do Editor tự đổi đã được phục hồi; source, font mới và lịch sử của nhóm được giữ nguyên.
+
+XML tổng Play Mode ghi nhãn `Skipped:Ignored` vì các fixture opt-in; đã đối chiếu từng test-case: 249 Passed, 16 Explicit và 8 Ignored, không có Failed hoặc Inconclusive. Ca Maintenance nằm trong nhóm explicit của lượt toàn bộ nhưng đã được chạy riêng và đạt. Không tính các ca chưa chạy là PASS.
 
 Đã thao tác Portal thật qua Browser trên API/DB QA: không còn ô đổi tên nền tảng; thiếu lý do không bật được bảo trì; xác nhận/hủy bật/tắt dùng modal riêng; hủy không đổi trạng thái; lưu tên nhóm bài không tắt bảo trì; Reactivate đổi đúng sang Active và chỉ còn nút Deactivate; tên bài chỉ đọc và lưu cấu hình không gửi name thành công. Đã xem giao diện tối, thông báo và lý do đọc được.
 
@@ -78,6 +84,8 @@ SMTP thật được kiểm tra bằng sink localhost nhận duy nhất địa c
 Lượt Play Mode không đồ họa thất bại do `RenderTexture.Create failed` của các test giao diện; đã chạy lại renderer thật, không bỏ assertion hoặc che log lỗi. Lần khởi động Unity trước đó vướng license và cache PID ILPP đã chết; đã giữ log, chuyển cache PID vào runtime và chạy lại Edit Mode thành công.
 
 Các lỗi test đã sửa: hai kỳ vọng cũ về đổi tên nền tảng/tên Bubble; assertion chuyển động thông báo Queue từ trục Y sang trục X theo UI hiện tại, vẫn giữ kiểm tra fade/hide/kết quả/điểm và chuyển động Stack; cleanup HTTP của test Maintenance mới chạy ngoài Unity synchronization context để không deadlock phần finally. Không sửa gameplay để vượt qua các lỗi test này.
+
+Sau bản merge AI, cập nhật riêng test chuông thông báo để mong tên bài đúng ngôn ngữ VN/EN, giữ kiểm tra không trùng card và các action. Backend bổ sung assertion đăng nhập mới của cả 3 role trong bảo trì vẫn nhận 503/MAINTENANCE khi gọi gameplay, và cờ bảo trì cũ thiếu reason/start có thông điệp fallback mà không bịa thời gian. Chạy lại nhóm 24 test trọng tâm đạt; không có thay đổi code Backend sau lượt `clean verify`.
 
 Ca Unity thật đã hoàn thành Bubble, chờ kết quả chính thức, bắt đầu lượt mới chưa hoàn thành rồi bật bảo trì. Xác nhận màn riêng có lý do, timescale 0, phiên còn hợp lệ, không cho mở bài và API trực tiếp trả 503. Sau tắt bảo trì, scene chính được tải mới, PendingLesson trống; lượt dở dang trả 404 ở API completion. Sau đăng xuất → Deactivate → Reactivate → đăng nhập mới, cùng tài khoản còn tiến độ Bubble và điểm/sao chính thức khớp trước bảo trì. Đối chiếu DB QA: Learner Active, số completion record đã xác nhận vẫn 1; challenge đã cấp được giữ lại và tăng theo lượt kiểm thử, không xóa attempt; audit có enable/disable/deactivate/reactivate. QA được để maintenance=false sau test.
 
@@ -123,3 +131,9 @@ DB QA mới nằm ở PostgreSQL riêng `127.0.0.1:55491`: `algoventure_maintena
 - Có gửi email Reactivate không; hiện chưa gửi.
 - Danh sách Feature Flag nào cần notification, chỉ phiên hiện tại hay cần lịch sử khi đăng nhập lại; chưa triển khai notification.
 - Nếu cần bảo đảm email không mất khi crash/hết queue, cần delivery outbox bền vững và chính sách xử lý timeout không rõ đã gửi; bản hiện tại không tuyên bố bảo đảm exactly-once SMTP.
+
+Đánh giá email Reactivate: hữu ích để người dùng biết đã có thể đăng nhập lại. Có thể dùng cùng listener sau commit/executor, chỉ gửi khi Deactive → Active và không gửi lại ở request retry. Chi phí thấp ở template và test; cần chốt nội dung, đối tượng nhận và chính sách khi quản trị viên bật/tắt liên tục trước khi triển khai.
+
+## Phát hành
+
+Đã push code main đúng repo: Backend `6a7d23d`, ADMIN_UI `58fde4c`, Unity `3b722a1` (bao gồm các bản merge không conflict). Backend có thêm commit cập nhật báo cáo và assertion test sau lượt kiểm tra mới đăng nhập/legacy metadata; code runtime giữ nguyên so với bản `clean verify`. Không force push; không commit `.env`, runtime hoặc dữ liệu QA. Cần chạy lại ứng dụng từ source main mới để sử dụng tính năng; DB gốc chưa được khởi động/migrate bởi phiên kiểm thử này.

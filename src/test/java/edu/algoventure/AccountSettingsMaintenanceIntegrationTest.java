@@ -162,6 +162,8 @@ class AccountSettingsMaintenanceIntegrationTest {
         mvc.perform(get("/api/maintenance")).andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
                 .andExpect(jsonPath("$.reason").value("QA database upgrade")).andExpect(jsonPath("$.updatedBy").doesNotExist());
         mvc.perform(get("/api/game/settings")).andExpect(status().isOk()).andExpect(jsonPath("$.maintenanceState.enabled").value(true));
+        mvc.perform(get("/api/game/me/state").header("Authorization",token(user)))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("MAINTENANCE"));
         mvc.perform(get("/api/game/features")).andExpect(status().isOk());
         mvc.perform(get("/api/learner/game-notifications").header("Authorization",token)).andExpect(status().isOk());
         mvc.perform(get("/api/admin/settings").session(admin)).andExpect(status().isOk());
@@ -171,6 +173,11 @@ class AccountSettingsMaintenanceIntegrationTest {
 
     @Test void maintenanceRequiresReasonAndDoesNotInventAnEndTime() throws Exception {
         var admin=login("admin@algoventure.edu","Admin@Test123");
+        jdbc.update("UPDATE system_settings SET maintenance=true,maintenance_reason=NULL,maintenance_started_at=NULL WHERE id=1");
+        mvc.perform(get("/api/maintenance")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true)).andExpect(jsonPath("$.reason").isNotEmpty())
+                .andExpect(jsonPath("$.startedAt").isEmpty());
+        jdbc.update("UPDATE system_settings SET maintenance=false WHERE id=1");
         read(put("/api/admin/settings").session(admin).with(csrf()),Map.of("maintenance",true),400);
         read(put("/api/admin/settings").session(admin).with(csrf()),Map.of("maintenance",true,"maintenanceReason"," "),400);
         read(put("/api/admin/settings").session(admin).with(csrf()),Map.of("maintenance",true,"maintenanceReason","Upgrade","maintenanceEstimatedEndAt",OffsetDateTime.now().minusHours(1).toString()),400);
