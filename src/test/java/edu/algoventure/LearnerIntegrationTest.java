@@ -1076,6 +1076,7 @@ class LearnerIntegrationTest {
         "dueTime", "21:30", "recipientUserIds", List.of(firstId), "publishRequestId", UUID.randomUUID()));
     var original = postJson("/api/instructor/quizzes", teacher, publication);
     String quizId = original.path("id").asText();
+    assertEquals(1, instructorQuizRecipientCount(teacher, quizId).asInt(-1));
     String attemptPath = "/api/learner/assignments/" + quizId + "/attempts";
     var firstClaim = Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 0)));
     var firstScore = postJson(attemptPath, first, firstClaim);
@@ -1114,7 +1115,9 @@ class LearnerIntegrationTest {
     assertEquals(2, added.path("recipientCount").asInt());
     assertEquals(original.path("due"), added.path("due"));
     assertEquals(original.path("dueTime"), added.path("dueTime"));
+    assertEquals(2, instructorQuizRecipientCount(teacher, quizId).asInt(-1));
     assertEquals(added, postJson(recipients, teacher, request));
+    assertEquals(2, instructorQuizRecipientCount(teacher, quizId).asInt(-1));
     assertEquals(added, postJson("/api/instructor/quizzes", teacher, publication));
     publication.put("recipientUserIds", List.of(firstId, newcomerId));
     mvc.perform(post("/api/instructor/quizzes").session(teacher).with(csrf()).contentType("application/json")
@@ -1144,12 +1147,20 @@ class LearnerIntegrationTest {
     String legacyId = store.id();
     fixtures.update("INSERT INTO quizzes(id,class_id,title,description,status,questions) VALUES (?,?,?,?,?,?)",
         legacyId, classId, "Legacy room quiz", "", "Published", original.path("questions").toString());
+    assertTrue(instructorQuizRecipientCount(teacher, legacyId).isNull());
     String legacyRecipients = classPath + "/quizzes/" + legacyId + "/recipients";
     mvc.perform(get(legacyRecipients).session(teacher)).andExpect(status().isConflict());
     mvc.perform(post(legacyRecipients).session(teacher).with(csrf()).contentType("application/json")
         .content(json.writeValueAsString(request))).andExpect(status().isConflict());
     assertTrue(StreamSupport.stream(getJson(rosterPath, excluded).spliterator(), false)
         .anyMatch(item -> legacyId.equals(item.path("id").asText())));
+  }
+
+  private JsonNode instructorQuizRecipientCount(MockHttpSession teacher, String quizId) throws Exception {
+    var quizzes = getJson("/api/instructor/state", teacher).path("quizzes");
+    return StreamSupport.stream(quizzes.spliterator(), false)
+        .filter(quiz -> quizId.equals(quiz.path("id").asText()))
+        .findFirst().orElseThrow().path("recipientCount");
   }
 
   private void assertNoGameProfiles(String studentEmail, String outsiderEmail) {

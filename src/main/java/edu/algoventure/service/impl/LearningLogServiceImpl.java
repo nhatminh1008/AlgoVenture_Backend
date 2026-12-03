@@ -280,6 +280,8 @@ public class LearningLogServiceImpl implements LearningLogService {
         var metadataValues = s.map("schemaVersion", upload.getSchemaVersion(), "engineVersion", upload.getEngineVersion(), "lessonId", upload.getLessonId(), "mode", upload.getMode(), "source", upload.getSource(), "assignmentId", upload.getAssignmentId(), "difficulty", upload.getDifficulty(), "stage", upload.getStage(), "startedAt", upload.getStartedAt());
         if (upload.getActivity() != null) metadataValues.put("activity", upload.getActivity());
         if (upload.getExerciseId() != null) metadataValues.put("exerciseId", upload.getExerciseId());
+        issued.filter(challenge -> uid.equals(challenge.getUserId())).map(GameChallenge::getMapExerciseId)
+                .ifPresent(exercise -> metadataValues.put("mapExerciseId", exercise));
         if (upload.getRecommendationId() != null) metadataValues.put("recommendationId", upload.getRecommendationId());
         var choice = completionRecommendations.attributionId(uid, aid, upload.getDifficultyRecommendationId(), previous.orElse(null),
                 issued.orElse(null), upload.getSource(), upload.getActivity(), upload.getMode());

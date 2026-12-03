@@ -2,6 +2,7 @@ package edu.algoventure.service;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.service.impl.MapExerciseCatalog;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
@@ -12,6 +13,7 @@ import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
+import edu.algoventure.repository.CompletionRecordRepository;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -37,6 +39,8 @@ public class LinkedRouteChallengeService {
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final MapExerciseCatalog mapExercises;
+    private final CompletionRecordRepository completions;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record IssuedLinkedRoute(String clientAttemptId, int timeLimitSeconds, List<Integer> input, Integer target,
@@ -52,7 +56,8 @@ public class LinkedRouteChallengeService {
     }
 
     @Transactional
-    public IssuedLinkedRoute issue(Authentication auth, String lessonId, int stage, String assignmentId, boolean randomInput) {
+    public IssuedLinkedRoute issue(Authentication auth, String lessonId, int stage, String assignmentId, boolean randomInput,
+                                  String exerciseId) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -61,7 +66,13 @@ public class LinkedRouteChallengeService {
         String userId = accounts.idByEmail(auth.getName());
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, stage)
                 .getLessonConfigs().get(lessonId);
-        Route route = randomInput ? randomRoute(lessonId, stage) : switch (lessonId) {
+        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        var selected = exerciseId == null ? null : mapExercises.require(userId, lessonId, stage - 1, assignmentId, exerciseId, lessonConfig);
+        if (selected != null && (!randomInput || (stage > 1 && completions.findAllByUserIdOrderByLessonIdAscStageAsc(userId)
+                .stream().noneMatch(win -> lessonId.equals(win.getLessonId()) && win.getAssignmentId() == null
+                        && win.isAwardRecorded() && win.getStage() == stage - 1))))
+            throw new ResourceNotFoundException();
+        Route route = selected != null ? portal.decode(selected.toString(), Route.class) : randomInput ? randomRoute(lessonId, stage) : switch (lessonId) {
             case "linked-search" -> new Route(stage, LEGACY_SEARCH.get(stage - 1), LEGACY_TARGET, null);
             case "linked-traversal" -> new Route(stage, VALUES.subList(0, stage + 4), null, null);
             default -> new Route(stage, List.of(), null, null);
@@ -72,9 +83,8 @@ public class LinkedRouteChallengeService {
             case 2 -> "medium";
             default -> "hard";
         };
-        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimitFor(difficulty));
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route), limit));
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route), limit, exerciseId));
         return new IssuedLinkedRoute(id, limit, randomInput ? route.values() : null,
                 randomInput ? route.target() : null, randomInput ? route.supply() : null);
     }

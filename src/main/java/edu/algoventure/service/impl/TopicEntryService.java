@@ -40,7 +40,8 @@ public class TopicEntryService {
     }
 
     record Entries(List<String> passedLessons, List<String> unlockedLessons, List<String> unlockedTopics,
-                   Map<String, List<String>> passedDifficulties, String newLesson, String newTopic) {}
+                   Map<String, List<String>> passedDifficulties, String newLesson, String newTopic,
+                   java.util.Set<String> completedLessons) {}
 
     private record Proof(String lesson, String attempt, String challenge, Instant at, String difficulty) {
         private static final Comparator<Proof> ORDER = Comparator.comparing(Proof::at)
@@ -125,7 +126,8 @@ public class TopicEntryService {
             open &= allPassed;
             entry = lastInGroup;
         }
-        return new Entries(passedLessons, unlockedLessons, unlockedTopics, passedDifficulties, nextLesson, nextTopic);
+        return new Entries(passedLessons, unlockedLessons, unlockedTopics, passedDifficulties, nextLesson, nextTopic,
+                java.util.Set.copyOf(completed.keySet()));
     }
 
     private Map<String, List<String>> publishedLessons() {

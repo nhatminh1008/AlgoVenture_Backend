@@ -3,6 +3,7 @@ package edu.algoventure.service;
 import edu.algoventure.service.impl.MapDifficultyAccess;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.service.impl.MapExerciseCatalog;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SearchTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
@@ -35,13 +36,15 @@ public class SearchChallengeService {
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final MapExerciseCatalog mapExercises;
 
     public boolean supports(String lessonId) {
         return "linear".equals(lessonId) || "binary".equals(lessonId);
     }
 
     @Transactional
-    public SearchChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, GameDifficulty requestedDifficulty) {
+    public SearchChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, GameDifficulty requestedDifficulty,
+                                         String exerciseId) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -51,12 +54,15 @@ public class SearchChallengeService {
 
         GameDifficulty difficulty = assignmentId == null ? requestedDifficulty : GameDifficulty.HARD;
         if (assignmentId == null) difficultyAccess.require(userId, algorithm, difficulty);
-        SearchDeck deck = "linear".equals(lessonId) ? linearDeck(difficulty) : binaryDeck(difficulty);
         String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        var selected = exerciseId == null ? null :
+                mapExercises.require(userId, lessonId, difficulty.ordinal(), assignmentId, exerciseId, lessonConfig);
+        SearchDeck deck = selected != null ? portal.decode(selected.toString(), SearchDeck.class)
+                : "linear".equals(lessonId) ? linearDeck(difficulty) : binaryDeck(difficulty);
         int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig)
                 .orElse(lessonConfig.timeLimitFor(difficulty.value()));
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(deck), limit));
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(deck), limit, exerciseId));
         return new SearchChallengeResponse(id, deck.values(), deck.target(), limit, difficulty.value());
     }
 

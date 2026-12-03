@@ -37,6 +37,9 @@ public class GameChallenge {
     @Column(name = "time_limit_seconds")
     private Integer timeLimitSeconds;
 
+    @Column(name = "map_exercise_id", length = 100)
+    private String mapExerciseId;
+
     @Column(name = "result_config", insertable = false, updatable = false, columnDefinition = "text")
     @Generated
     private String resultConfig;
@@ -47,6 +50,12 @@ public class GameChallenge {
 
     public GameChallenge(String id, String userId, String lessonId, String assignmentId, String difficulty, String inputJson,
                          Integer timeLimitSeconds) {
+        this(id, userId, lessonId, assignmentId, difficulty, inputJson, timeLimitSeconds, null);
+    }
+
+    public GameChallenge(String id, String userId, String lessonId, String assignmentId, String difficulty, String inputJson,
+                         Integer timeLimitSeconds, String mapExerciseId) {
+        this.mapExerciseId = mapExerciseId;
         this.id = id;
         this.userId = userId;
         this.lessonId = lessonId;

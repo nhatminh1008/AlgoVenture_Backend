@@ -6,6 +6,7 @@ import edu.algoventure.dto.response.LessonRuleResponse;
 import edu.algoventure.dto.response.BubbleChallengeResponse;
 import edu.algoventure.dto.response.BubbleNextActionResponse;
 import edu.algoventure.service.impl.BubbleNextActionService;
+import edu.algoventure.service.impl.NextPlayService;
 import edu.algoventure.dto.response.CurriculumResponse;
 import edu.algoventure.dto.response.LeaderboardResponse;
 import edu.algoventure.dto.response.SearchChallengeResponse;
@@ -50,6 +51,7 @@ public class GameController {
 
     private final GameService gameService;
     private final BubbleNextActionService bubbleNextActions;
+    private final NextPlayService nextPlay;
     private final GameFeatures gameFeatures;
     private final AdminService adminService;
     private final AchievementService achievements;
@@ -102,9 +104,10 @@ public class GameController {
 
     @PostMapping("/me/map-course-challenges")
     public ResponseEntity<MapCourseService.Issued> issueMapCourse(Authentication authentication, @RequestParam String lessonId,
-                                                                 @RequestParam(required = false) Integer stage) {
+                                                                 @RequestParam(required = false) Integer stage,
+            @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
-                .body(mapCourses.issue(gameService.user(authentication), lessonId, stage));
+                .body(mapCourses.issue(gameService.user(authentication), lessonId, stage, exerciseId));
     }
 
     // Cập nhật hồ sơ trong game của người chơi.
@@ -149,9 +152,17 @@ public class GameController {
     @PostMapping("/me/search-challenges")
     public ResponseEntity<SearchChallengeResponse> issueSearchChallenge(Authentication authentication,
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
-            @RequestParam(defaultValue = "hard") @Pattern(regexp = "easy|medium|hard") String difficulty) {
+            @RequestParam(defaultValue = "hard") @Pattern(regexp = "easy|medium|hard") String difficulty,
+            @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(searchChallenges.issue(authentication, lessonId, assignmentId, GameDifficulty.fromValue(difficulty)));
+                .body(searchChallenges.issue(authentication, lessonId, assignmentId, GameDifficulty.fromValue(difficulty), exerciseId));
+    }
+
+    @GetMapping("/me/next-play")
+    public ResponseEntity<NextPlayService.Suggestion> nextPlay(Authentication authentication) {
+        var suggestion = nextPlay.recommend(authentication);
+        return suggestion == null ? ResponseEntity.noContent().build()
+                : ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(suggestion);
     }
 
     // Cấp đề thử thách về cấu trúc dữ liệu tuyến tính.
@@ -160,9 +171,9 @@ public class GameController {
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
             @RequestParam(required = false) String difficulty, @RequestParam(defaultValue = "false") boolean positioning,
             @RequestParam(defaultValue = "false") boolean ordering,
-            @RequestParam(defaultValue = "1") int collectionRulesVersion) {
+            @RequestParam(defaultValue = "1") int collectionRulesVersion, @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty, positioning, ordering, collectionRulesVersion));
+                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty, positioning, ordering, collectionRulesVersion, exerciseId));
     }
 
     // Cấp đề thử thách đồ thị cho người chơi.
@@ -173,28 +184,31 @@ public class GameController {
                                                                                           @RequestParam(defaultValue = "false") boolean randomInput,
                                                                                           @RequestParam(defaultValue = "false") boolean manualDiscovery,
                                                                                           @RequestParam(defaultValue = "false") boolean dfsStack,
-                                                                                          @RequestParam(defaultValue = "1") int dfsStackVersion) {
+                                                                                          @RequestParam(defaultValue = "1") int dfsStackVersion,
+            @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput,
-                        manualDiscovery, dfsStack, dfsStackVersion));
+                        manualDiscovery, dfsStack, dfsStackVersion, exerciseId));
     }
 
     // Cấp đề thử thách sắp xếp cho người chơi.
     @PostMapping("/me/sort-challenges")
     public ResponseEntity<SortChallengeService.IssuedSortChallenge> issueSortChallenge(Authentication authentication,
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
-            @RequestParam(defaultValue = "hard") @Pattern(regexp = "easy|medium|hard") String difficulty) {
+            @RequestParam(defaultValue = "hard") @Pattern(regexp = "easy|medium|hard") String difficulty,
+            @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(sortChallenges.issue(authentication, lessonId, assignmentId, GameDifficulty.fromValue(difficulty)));
+                .body(sortChallenges.issue(authentication, lessonId, assignmentId, GameDifficulty.fromValue(difficulty), exerciseId));
     }
 
     // Cấp đề thử thách tuyến đường trên danh sách liên kết.
     @PostMapping("/me/linked-route-challenges")
     public ResponseEntity<LinkedRouteChallengeService.IssuedLinkedRoute> issueLinkedRoute(Authentication authentication,
                                                                                           @RequestParam String lessonId, @RequestParam int stage, @RequestParam(required = false) String assignmentId,
-                                                                                          @RequestParam(defaultValue = "false") boolean randomInput) {
+                                                                                          @RequestParam(defaultValue = "false") boolean randomInput,
+            @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(linkedRoutes.issue(authentication, lessonId, stage, assignmentId, randomInput));
+                .body(linkedRoutes.issue(authentication, lessonId, stage, assignmentId, randomInput, exerciseId));
     }
 
     // Cấp đề thử thách duyệt cây cho người chơi.

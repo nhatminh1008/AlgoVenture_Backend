@@ -4,6 +4,7 @@ import edu.algoventure.service.impl.MapDifficultyAccess;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.service.impl.MapExerciseCatalog;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
@@ -29,6 +30,7 @@ public class GraphChallengeService {
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final MapExerciseCatalog mapExercises;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record IssuedGraphChallenge(String clientAttemptId, int timeLimitSeconds, GraphTrace.Board graph) {
@@ -36,7 +38,8 @@ public class GraphChallengeService {
 
     @Transactional
     public IssuedGraphChallenge issue(Authentication auth, String lessonId, String assignmentId, String client, int level,
-                                      boolean randomInput, boolean manualDiscovery, boolean dfsStack, int dfsStackVersion) {
+                                      boolean randomInput, boolean manualDiscovery, boolean dfsStack, int dfsStackVersion,
+                                      String exerciseId) {
         if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -63,12 +66,15 @@ public class GraphChallengeService {
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimitFor(difficulty));
         boolean manual = generated && GraphTrace.supportsManualDiscovery(lessonId) && level > 0 && (stackDfs || manualDiscovery);
-        var board = generated ? GraphTrace.generate(lessonId, level, manual) : GraphTrace.board(lessonId, level);
+        var selected = exerciseId == null ? null : mapExercises.require(userId, lessonId, level, assignmentId, exerciseId, lessonConfig);
+        if (selected != null && (!generated || selected.path("manualDiscovery").asBoolean() != manual))
+            throw new ResourceNotFoundException();
+        var board = selected != null ? portal.decode(selected.toString(), GraphTrace.Board.class) : generated ? GraphTrace.generate(lessonId, level, manual) : GraphTrace.board(lessonId, level);
         if (stackDfs)
             board = new GraphTrace.Board(board.edges(), board.budget(), manual, null, dfsStackVersion);
         else if (!web && "graph-basics".equals(lessonId))
             board = new GraphTrace.Board(board.edges(), board.budget(), board.manualDiscovery(), GraphTrace.ROAD_ACTION_VERSION);
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit));
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit, exerciseId));
         return new IssuedGraphChallenge(id, limit, generated ? board : null);
     }
 
