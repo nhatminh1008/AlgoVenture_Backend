@@ -116,6 +116,22 @@ class AdaptiveGatewayTest {
     return call(result, request, false);
   }
 
+  @Test void onlyFocusedRequestsCanReceiveScoresForASubsetOfCandidates() throws Exception {
+    var input = new AdaptiveGateway.Request(1, "first_swap_opportunity", "bubble-board-v1",
+        request.getHistory(), List.of(request.getCandidates().getFirst(),
+            new AdaptiveGateway.Candidate("unknown-exercise", "unknown", "bubble.next_swap.v1")),
+        "bubble", "minigame");
+    var response = new AdaptiveGateway.Result("ready", "exercise", .72, "fixture",
+        "target-correctness-v1:0.70", "experimental_target_correctness", 1, 0,
+        "first_swap_opportunity", "bubble-board-v1", "bubble", "simplekt", false, "simplekt");
+    response.setCandidatePredictions(List.of(new AdaptiveGateway.CandidatePrediction("exercise", "known", "bubble.next_swap.v1", .72)));
+    assertEquals("invalid_model_response", call(response, input, false).getReasonCode());
+    input.setAllowUnmappedCandidates(true);
+    assertEquals(response, call(response, input, false));
+    response.setCandidatePredictions(null);
+    assertEquals("invalid_model_response", call(response, input, false).getReasonCode());
+  }
+
   AdaptiveGateway.Result call(AdaptiveGateway.Result result, AdaptiveGateway.Request input, boolean allowTest) throws Exception {
     return call(result,input,allowTest,"");
   }

@@ -59,6 +59,13 @@ public class AdaptiveGateway {
         private String lessonId;
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String historyScope;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private Boolean allowUnmappedCandidates;
+
+        public Request(int schemaVersion, String predictionTarget, String encodingVersion,
+                       List<Observation> history, List<Candidate> candidates, String lessonId, String historyScope) {
+            this(schemaVersion, predictionTarget, encodingVersion, history, candidates, lessonId, historyScope, null);
+        }
 
         public Request(int schemaVersion, String predictionTarget, String encodingVersion,
                        List<Observation> history, List<Candidate> candidates, String lessonId) {
@@ -169,7 +176,10 @@ public class AdaptiveGateway {
             try (var output = connection.getOutputStream()) {
                 output.write(json.writeValueAsBytes(input));
             }
-            if (connection.getResponseCode() != 200)
+            int responseCode = connection.getResponseCode();
+            if (responseCode == 422 && Boolean.TRUE.equals(input.getAllowUnmappedCandidates()))
+                return unavailable("model_not_ready", "candidate_filter_not_supported");
+            if (responseCode != 200)
                 return unavailable("temporarily_unavailable", "service_unavailable");
             byte[] body;
             try (var stream = connection.getInputStream()) {
@@ -211,8 +221,10 @@ public class AdaptiveGateway {
     private static boolean validCandidatePredictions(Request input, Result result) {
         var predictions = result.getCandidatePredictions();
         // Older services may omit scores; the knowledge-state endpoint will report them unavailable.
-        if (predictions == null) return true;
-        if (predictions.size() != input.getCandidates().size()) return false;
+        boolean partial = Boolean.TRUE.equals(input.getAllowUnmappedCandidates());
+        if (predictions == null) return !partial;
+        if (predictions.size() > input.getCandidates().size()
+                || !partial && predictions.size() != input.getCandidates().size()) return false;
         var byId = new HashMap<String, Candidate>();
         input.getCandidates().forEach(candidate -> byId.put(candidate.getId(), candidate));
         var seen = new HashSet<String>();

@@ -1,6 +1,7 @@
 package edu.algoventure.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import lombok.Value;
@@ -26,6 +27,8 @@ public class PracticeRecommendationResponse {
     Boolean experimental;
     Boolean qualityValidated;
     String deploymentPurpose;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    String practiceFocus;
 
     public PracticeRecommendationResponse(String id, String status, String exerciseId, Double predictedCorrectness,
                                           String modelVersion, String policyVersion, String reasonCode, String predictionTarget, int observationCount,
@@ -40,7 +43,7 @@ public class PracticeRecommendationResponse {
                                           String encodingVersion, String candidateKind, Boolean testOnly) {
         this(id, status, exerciseId, predictedCorrectness, modelVersion, policyVersion, reasonCode, predictionTarget,
                 observationCount, historyUsed, historySkipped, lessonId, encodingVersion, candidateKind, testOnly,
-                null, null, null, null);
+                null, null, null, null, null);
     }
 
     @JsonCreator
@@ -62,7 +65,8 @@ public class PracticeRecommendationResponse {
                                           @JsonProperty("modelArchitecture") String modelArchitecture,
                                           @JsonProperty("experimental") Boolean experimental,
                                           @JsonProperty("qualityValidated") Boolean qualityValidated,
-                                          @JsonProperty("deploymentPurpose") String deploymentPurpose) {
+                                          @JsonProperty("deploymentPurpose") String deploymentPurpose,
+                                          @JsonProperty("practiceFocus") String practiceFocus) {
         this.id = id;
         this.status = status;
         this.exerciseId = exerciseId;
@@ -82,5 +86,6 @@ public class PracticeRecommendationResponse {
         this.experimental = experimental == null ? "experimental_target_correctness".equals(reasonCode) : experimental;
         this.qualityValidated = Boolean.TRUE.equals(qualityValidated);
         this.deploymentPurpose = deploymentPurpose;
+        this.practiceFocus = practiceFocus;
     }
 }

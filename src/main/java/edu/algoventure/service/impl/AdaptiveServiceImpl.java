@@ -2,6 +2,7 @@ package edu.algoventure.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonPrerequisites;
+import edu.algoventure.domain.game.bubble.BubblePracticeFocus;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.dto.request.RecommendPracticeRequest;
 import edu.algoventure.enums.GameDifficulty;
@@ -216,7 +217,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     var exercise = catalog.get(recommendation.getExerciseId());
     return new BubbleNextActionResponse.Replay(exercise.getId(), exercise.getVersion(), exercise.getDifficulty(),
         exercise.getInput(), recommendation.getId(), recommendation.getModelVersion(), recommendation.getModelArchitecture(),
-        recommendation.getPolicyVersion(), recommendation.getPredictionTarget(), recommendation.getPredictedCorrectness());
+        recommendation.getPolicyVersion(), recommendation.getPredictionTarget(), recommendation.getPredictedCorrectness(),
+        recommendation.getPracticeFocus());
   }
 
   private PracticeRecommendationResponse recommend(String uid, UUID requestId, UUID assignmentId, String lessonId,
@@ -238,6 +240,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     }
 
     // Phase 2: call external AI service — no DB connection held here.
+    BubblePracticeFocus appliedFocus = null;
     AdaptiveGateway.Result result;
     if (ctx.history().isEmpty() && !"bubble".equals(lessonId))
       result = AdaptiveGateway.unavailable("insufficient_history", "no_verified_observations");
@@ -245,7 +248,14 @@ public class AdaptiveServiceImpl implements AdaptiveService {
       result = AdaptiveGateway.unavailable("model_not_ready", "no_eligible_exercises");
     else if (ctx.history().isEmpty())
       result = AdaptiveGateway.unavailable("insufficient_history", "no_observations");
-    else result = infer(lessonId, ctx.history(), ctx.exercises());
+    else if (ctx.focusExercises().isEmpty()) result = infer(lessonId, ctx.history(), ctx.exercises());
+    else {
+      result = infer(lessonId, ctx.history(), ctx.focusExercises(), true);
+      if ("ready".equals(result.getStatus())) appliedFocus = ctx.focus();
+      else if (Set.of("no_supported_focus_exercises", "candidate_filter_not_supported")
+          .contains(Objects.toString(result.getReasonCode(), "")))
+        result = infer(lessonId, ctx.history(), ctx.exercises());
+    }
 
     String id = s.id();
     boolean ready = "ready".equals(result.getStatus());
@@ -254,7 +264,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
         result.getReasonCode(), target(lessonId), ctx.history().size(), result.getHistoryUsed(),
         result.getHistorySkipped(), lessonId, encoding(lessonId),
         "bubble".equals(lessonId) ? "playable_exercise" : "review_state", result.getTestOnly(),
-        result.getModelArchitecture(), result.getExperimental(), result.getQualityValidated(), result.getDeploymentPurpose());
+        result.getModelArchitecture(), result.getExperimental(), result.getQualityValidated(), result.getDeploymentPurpose(),
+        appliedFocus == null ? null : appliedFocus.key());
 
     // A classroom review can be requested again after the learner gains suitable history or AI recovers.
     if (sourceAttemptId != null && !ready) return response;
@@ -265,14 +276,21 @@ public class AdaptiveServiceImpl implements AdaptiveService {
 
   private AdaptiveGateway.Result infer(String lessonId, List<AdaptiveGateway.Observation> history,
       List<PracticeCatalogService.Exercise> exercises) {
+    return infer(lessonId, history, exercises, false);
+  }
+
+  private AdaptiveGateway.Result infer(String lessonId, List<AdaptiveGateway.Observation> history,
+      List<PracticeCatalogService.Exercise> exercises, boolean allowUnmappedCandidates) {
     var input = new AdaptiveGateway.Request(1, target(lessonId), encoding(lessonId), history,
         exercises.stream().map(this::candidate).toList(), lessonId);
     if ("bubble".equals(lessonId)) input.setHistoryScope(bubbleHistoryScope());
+    if (allowUnmappedCandidates) input.setAllowUnmappedCandidates(true);
     return gateway.recommend(input);
   }
 
   private record RecommendContext(PracticeRecommendationResponse cachedResponse,
-      List<PracticeCatalogService.Exercise> exercises, List<AdaptiveGateway.Observation> history) {}
+      List<PracticeCatalogService.Exercise> exercises, List<AdaptiveGateway.Observation> history,
+      BubblePracticeFocus focus, List<PracticeCatalogService.Exercise> focusExercises) {}
 
   /**
    * Acquires the per-user serialization lock, checks idempotency, and loads history.
@@ -288,7 +306,8 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     if (old.isPresent()) {
       if (!old.get().getContextJson().equals(context))
         throw ApplicationException.resourceConflict("Mã yêu cầu đã được dùng trong ngữ cảnh khác.");
-      return new RecommendContext(s.decode(old.get().getResponseJson(), PracticeRecommendationResponse.class), List.of(), List.of());
+      return new RecommendContext(s.decode(old.get().getResponseJson(), PracticeRecommendationResponse.class),
+          List.of(), List.of(), null, List.of());
     }
 
     var lesson = eligibleLesson(uid, assignmentId, lessonId);
@@ -315,9 +334,17 @@ public class AdaptiveServiceImpl implements AdaptiveService {
     }
 
     if (!"bubble".equals(lessonId)) {
-      return new RecommendContext(null, exercises, genericHistory(generic));
+      return new RecommendContext(null, exercises, genericHistory(generic), null, List.of());
     }
-    return new RecommendContext(null, exercises, bubbleHistory(uid, "minigame".equals(bubbleHistoryScope())));
+    boolean minigameOnly = "minigame".equals(bubbleHistoryScope());
+    var history = bubbleHistory(uid, minigameOnly, sourceAttemptId != null && minigameOnly && !bubbleFeatureModelEnabled);
+    var focus = history.focus();
+    var focusExercises = focus == null ? List.<PracticeCatalogService.Exercise>of() :
+        java.util.stream.Stream.concat(exercises.stream(), catalog.bubbleReviewExercises().stream())
+            .filter(exercise -> GameDifficulty.fromValue(exercise.getDifficulty()).compareTo(maximumDifficulty) <= 0)
+            .filter(exercise -> BubblePracticeFocus.forBoard(new BubbleTrace(exercise.getInput()).snapshot()) == focus)
+            .toList();
+    return new RecommendContext(null, exercises, history.observations(), focus, focusExercises);
   }
 
   private List<AdaptiveGateway.Observation> genericHistory(List<JsonNode> rows) {
@@ -326,11 +353,18 @@ public class AdaptiveServiceImpl implements AdaptiveService {
   }
 
   private List<AdaptiveGateway.Observation> bubbleHistory(String uid, boolean minigameOnly) {
+    return bubbleHistory(uid, minigameOnly, false).observations();
+  }
+
+  private record BubbleHistory(List<AdaptiveGateway.Observation> observations, BubblePracticeFocus focus) {}
+
+  private BubbleHistory bubbleHistory(String uid, boolean minigameOnly, boolean findFocus) {
     // Arrival order is deterministic across offline attempts; sequence orders decisions within each upload.
     var activities = minigameOnly ? List.of("minigame") : List.of("minigame", "supplementary");
     var rows = new ArrayList<>(interactions.findRecentBubbleEvaluations(uid, activities, PageRequest.of(0, 2000)));
     Collections.reverse(rows);
     var history = new ArrayList<AdaptiveGateway.Observation>();
+    var evidence = new ArrayList<BubblePracticeFocus.Response>();
     for (var row : rows) {
       var e = (Map<?, ?>) s.decode(row);
       if ("bubble-board-descending-v1".equals(e.get("encodingVersion"))) continue;
@@ -346,13 +380,18 @@ public class AdaptiveServiceImpl implements AdaptiveService {
           ((Number) before.get("pair")).intValue(),
           ((Number) before.get("end")).intValue(),
           ((Number) before.get("pass")).intValue());
+      boolean correct = Boolean.TRUE.equals(e.get("correct"));
       history.add(new AdaptiveGateway.Observation(
           PracticeCatalogService.questionId(snapshot),
           BubbleTrace.KNOWLEDGE_COMPONENT,
-          Boolean.TRUE.equals(e.get("correct")) ? 1 : 0, board(snapshot)));
+          correct ? 1 : 0, board(snapshot)));
+      if (findFocus && Boolean.TRUE.equals(e.get("serverVerified"))) {
+        var side = BubblePracticeFocus.forBoard(snapshot);
+        if (side != null) evidence.add(new BubblePracticeFocus.Response(side, correct));
+      }
     }
 
-    return history;
+    return new BubbleHistory(history, BubblePracticeFocus.fromRecent(evidence));
   }
 
   /**

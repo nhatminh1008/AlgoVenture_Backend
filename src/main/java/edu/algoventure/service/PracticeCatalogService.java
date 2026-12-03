@@ -66,6 +66,8 @@ public interface PracticeCatalogService {
 
     List<Exercise> all();
 
+    List<Exercise> bubbleReviewExercises();
+
     Exercise get(String id);
 
     static String questionId(BubbleTrace.Snapshot board) {

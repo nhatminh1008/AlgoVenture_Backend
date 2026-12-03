@@ -32,8 +32,26 @@ public class PracticeCatalogServiceImpl implements PracticeCatalogService {
         return activeItems;
     }
 
+    private final List<Exercise> reviewItems = List.of(
+            review("bubble-left-5-v1", "easy", List.of(2, 1, 3, 4, 5), "trái"),
+            review("bubble-left-7-v1", "medium", List.of(2, 1, 3, 4, 5, 6, 7), "trái"),
+            review("bubble-left-8-v1", "hard", List.of(2, 1, 3, 4, 5, 6, 7, 8), "trái"),
+            review("bubble-right-5-v1", "easy", List.of(1, 2, 3, 5, 4), "phải"),
+            review("bubble-right-7-v1", "medium", List.of(1, 2, 3, 4, 5, 7, 6), "phải"),
+            review("bubble-right-8-v1", "hard", List.of(1, 2, 3, 4, 5, 6, 8, 7), "phải"));
+
+    private static Exercise review(String id, String difficulty, List<Integer> input, String side) {
+        return new Exercise(id, 1, "bubble", BubbleTrace.KNOWLEDGE_COMPONENT, "Luyện đổi chỗ ở nửa " + side,
+                "Cặp đầu tiên cần đổi nằm ở nửa " + side + " của lượt quét.", difficulty, input);
+    }
+
+    @Override
+    public List<Exercise> bubbleReviewExercises() {
+        return reviewItems;
+    }
+
     public Exercise get(String id) {
-        return java.util.stream.Stream.concat(activeItems.stream(), legacyItems.stream())
+        return java.util.stream.Stream.of(activeItems, legacyItems, reviewItems).flatMap(Collection::stream)
                 .filter(e -> e.getId().equals(id)).findFirst().orElseThrow(ResourceNotFoundException::new);
     }
 

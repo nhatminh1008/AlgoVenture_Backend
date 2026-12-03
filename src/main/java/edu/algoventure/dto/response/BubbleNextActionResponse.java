@@ -1,5 +1,6 @@
 package edu.algoventure.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 public record BubbleNextActionResponse(String attemptId, String playedDifficulty,
@@ -8,5 +9,13 @@ public record BubbleNextActionResponse(String attemptId, String playedDifficulty
 
     public record Replay(String exerciseId, int version, String difficulty, List<Integer> input,
                          String recommendationId, String modelVersion, String modelArchitecture,
-                         String policyVersion, String predictionTarget, double predictedCorrectness) {}
+                         String policyVersion, String predictionTarget, double predictedCorrectness,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) String practiceFocus) {
+        public Replay(String exerciseId, int version, String difficulty, List<Integer> input,
+                      String recommendationId, String modelVersion, String modelArchitecture,
+                      String policyVersion, String predictionTarget, double predictedCorrectness) {
+            this(exerciseId, version, difficulty, input, recommendationId, modelVersion, modelArchitecture,
+                    policyVersion, predictionTarget, predictedCorrectness, null);
+        }
+    }
 }
