@@ -217,8 +217,8 @@ public class QuizServiceImpl implements QuizService {
 
     @Override
     public void archiveTemplate(String owner, String id) {
-        var template = templates.findByIdAndInstructorId(id, owner).orElseThrow(ResourceNotFoundException::new);
-        if (template.getArchivedAt() != null) return;
+        var template = ownedTemplateForWrite(owner, id);
+        requireEditableTemplate(template);
         template.archive(OffsetDateTime.now(ZoneOffset.UTC));
         auditService.log(owner, "quiz_template.archive");
     }
@@ -226,7 +226,7 @@ public class QuizServiceImpl implements QuizService {
     @Override
     public QuizResponse deliverTemplate(String owner, String classId, DeliverQuizTemplateRequest request) {
         var classroom = portal.lockOwnedClassForDelivery(classId, owner);
-        var template = templates.findByIdAndInstructorId(request.quizTemplateId(), owner).orElseThrow(ResourceNotFoundException::new);
+        var template = ownedTemplateForWrite(owner, request.quizTemplateId());
         var recipients = checkedRecipients(request.recipientUserIds());
         var replay = quizzes.findByPublishRequestId(request.deliveryRequestId());
         if (replay.isPresent()) {
@@ -238,7 +238,6 @@ public class QuizServiceImpl implements QuizService {
             }
             return portal.quiz(quiz);
         }
-        if (template.getArchivedAt() != null) throw new ResourceNotFoundException();
         if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
         validateDeadline(request.due(), request.dueTime(), true);
         validateStoredContent(template.getTitle(), template.getDescription(), questionsOf(template));
@@ -352,6 +351,8 @@ public class QuizServiceImpl implements QuizService {
     public void remove(String owner, String quizId) {
         var classroom = portal.ownedQuizClassForWrite(quizId, owner);
         var quiz = quizzes.findByIdAndClassId(quizId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
+        if (quiz.getStatus() != QuizStatus.DRAFT)
+            throw ApplicationException.validationFailed("Chỉ có thể xóa bản nháp.");
         if (quiz.getArchivedAt() != null) return;
         if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
         quiz.archive(OffsetDateTime.now(ZoneOffset.UTC));

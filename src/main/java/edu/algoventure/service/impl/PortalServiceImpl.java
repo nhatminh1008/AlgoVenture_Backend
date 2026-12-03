@@ -261,8 +261,7 @@ public class PortalServiceImpl implements PortalService {
               archivedClasses.contains(row.getClassId()), now);
         }).toList();
     return new InstructorStateResponse(owned.stream().map(this::classroom).toList(),
-        assigned.stream().filter(assignment -> assignment.getStatus() != AssignmentStatus.DRAFT || assignment.getArchivedAt() == null)
-            .map(this::assignment).toList(),
+        assigned.stream().map(this::assignment).toList(),
         quizResponses(quizRows.stream()
             .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT || quiz.getArchivedAt() == null)
             .toList()), students);

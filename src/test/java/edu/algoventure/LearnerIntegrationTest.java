@@ -161,6 +161,10 @@ class LearnerIntegrationTest {
     assertEquals(assignmentId, postJson(deliveryPath, teacher, delivery).path("id").asText());
     mvc.perform(put(templatePath + "/" + assignmentTemplateId).session(teacher).with(csrf())
         .contentType("application/json").content(json.writeValueAsString(contents))).andExpect(status().isConflict());
+    mvc.perform(delete(templatePath + "/" + assignmentTemplateId).session(teacher).with(csrf()))
+        .andExpect(status().isConflict());
+    mvc.perform(delete("/api/instructor/assignments/" + assignmentId).session(teacher).with(csrf()))
+        .andExpect(status().isConflict());
     var duplicate = postJson(templatePath + "/" + assignmentTemplateId + "/duplicate", teacher, Map.of());
     assertFalse(duplicate.path("locked").asBoolean());
     assertEquals("Matrix practice (bản sao)", duplicate.path("title").asText());
@@ -181,9 +185,8 @@ class LearnerIntegrationTest {
         Map.of("name", "Template reuse", "description", "", "level", "basic"));
     postJson("/api/learner/classes/join", selected, Map.of("code", issueJoinCode(mvc, json, teacher, otherClassroom.path("id").asText())));
     String otherDeliveryPath = "/api/instructor/classes/" + otherClassroom.path("id").asText() + "/assignment-deliveries";
-    var otherDelivery = Map.of("assignmentTemplateId", assignmentTemplateId,
-        "recipientUserIds", List.of(selectedUserId), "due", "2099-12-05", "deliveryRequestId", UUID.randomUUID());
-    var otherAssignment = postJson(otherDeliveryPath, teacher, otherDelivery);
+    var otherAssignment = postJson(otherDeliveryPath, teacher, Map.of("assignmentTemplateId", assignmentTemplateId,
+        "recipientUserIds", List.of(selectedUserId), "due", "2099-12-05", "deliveryRequestId", UUID.randomUUID()));
     assertNotEquals(assignmentId, otherAssignment.path("id").asText());
     assertEquals(assignmentTemplateId, otherAssignment.path("assignmentTemplateId").asText());
 
@@ -228,19 +231,6 @@ class LearnerIntegrationTest {
         "recipientUserIds", List.of(excludedUserId), "due", "2099-12-05", "deliveryRequestId", UUID.randomUUID()));
     assertEquals(supplemental.path("id").asText(), getJson(assignmentList, excluded).get(0).path("id").asText());
     assertEquals(2, getJson(recipientsPath, teacher).size());
-
-    String archivedTemplate = templatePath + "/" + assignmentTemplateId;
-    mvc.perform(delete(archivedTemplate).session(teacher).with(csrf())).andExpect(status().isNoContent());
-    mvc.perform(get(templatePath).session(teacher)).andExpect(status().isOk())
-        .andExpect(jsonPath("$[?(@.id == '%s')]", assignmentTemplateId).isEmpty());
-    assertEquals(otherAssignment.path("id"), postJson(otherDeliveryPath, teacher, otherDelivery).path("id"));
-    mvc.perform(post(deliveryPath).session(teacher).with(csrf()).contentType("application/json")
-        .content(json.writeValueAsString(overlapping))).andExpect(status().isNotFound());
-    assertEquals(supplemental.path("id").asText(), getJson(assignmentList, excluded).get(0).path("id").asText());
-    mvc.perform(delete("/api/instructor/assignments/" + assignmentId).session(teacher).with(csrf()))
-        .andExpect(status().isNoContent());
-    assertEquals("matrix-transpose", getJson("/api/learner/assignments/" + assignmentId, selected)
-        .path("completedLessonIds").get(0).asText());
   }
   @Test void matrixAssignmentsFollowTheMapOrderAndUpdateInstructorProgress() throws Exception {
     var ids = List.of("matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs");
@@ -1061,24 +1051,6 @@ class LearnerIntegrationTest {
     mvc.perform(post(copyPath).session(teacher).with(csrf()))
         .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.questions").exists());
     assertEquals(3, getJson(library, teacher).size());
-
-    String archivedTemplate = library + "/" + templateId;
-    mvc.perform(delete(archivedTemplate).session(otherTeacher).with(csrf())).andExpect(status().isNotFound());
-    mvc.perform(delete(archivedTemplate).session(teacher).with(csrf())).andExpect(status().isNoContent());
-    mvc.perform(delete(archivedTemplate).session(teacher).with(csrf())).andExpect(status().isNoContent());
-    mvc.perform(get(library).session(teacher)).andExpect(status().isOk())
-        .andExpect(jsonPath("$[?(@.id == '%s')]", templateId).isEmpty());
-    assertEquals(quizB.path("id"), postJson(deliveriesB, teacher, requestB).path("id"));
-    requestB.put("deliveryRequestId", UUID.randomUUID());
-    mvc.perform(post(deliveriesB).session(teacher).with(csrf()).contentType("application/json")
-        .content(json.writeValueAsString(requestB))).andExpect(status().isNotFound());
-    String archiveQuizB = "/api/instructor/quizzes/" + quizB.path("id").asText();
-    mvc.perform(delete(archiveQuizB).session(otherTeacher).with(csrf())).andExpect(status().isNotFound());
-    mvc.perform(delete(archiveQuizB).session(teacher).with(csrf())).andExpect(status().isNoContent());
-    var archivedResult = getJson(classPath + classB + "/quizzes/" + quizB.path("id").asText() + "/results", teacher)
-        .at("/items/0/quiz");
-    assertEquals("ARCHIVED", archivedResult.path("reception").asText());
-    assertEquals(resultsB.at("/items/0/quiz/statistics"), archivedResult.path("statistics"));
   }
 
   @Test

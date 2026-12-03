@@ -52,7 +52,7 @@ public interface AssignmentRepository extends JpaRepository<Assignment, String> 
   Optional<Assignment> findReportAssignment(String id, String classId);
 
   boolean existsByClassId(String classId);
-  boolean existsByAssignmentTemplate_IdAndStatusAndArchivedAtIsNull(String assignmentTemplateId, AssignmentStatus status);
+  boolean existsByAssignmentTemplate_Id(String assignmentTemplateId);
 
   Optional<Assignment> findByDeliveryRequestId(UUID deliveryRequestId);
 

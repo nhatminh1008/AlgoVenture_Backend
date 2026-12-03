@@ -829,6 +829,10 @@ class PortalIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.quizzes[?(@.id == '%s')]", qid).isNotEmpty()).andReturn());
     state.get("quizzes").forEach(row -> assertEquals(json.createArrayNode(), row.get("materialIds")));
+    mvc.perform(delete("/api/instructor/quizzes/" + qid).session(instructor).with(csrf()))
+        .andExpect(status().isBadRequest());
+    mvc.perform(delete("/api/instructor/assignments/" + qid).session(instructor).with(csrf()))
+        .andExpect(status().isBadRequest());
     mvc.perform(
             put("/api/instructor/quizzes/" + qid)
                 .session(instructor)
@@ -836,12 +840,6 @@ class PortalIntegrationTest {
                 .contentType("application/json")
                 .content(json.writeValueAsString(quiz)))
         .andExpect(status().isBadRequest());
-    mvc.perform(delete("/api/instructor/quizzes/" + qid).session(instructor).with(csrf()))
-        .andExpect(status().isNoContent());
-    mvc.perform(delete("/api/instructor/assignments/" + qid).session(instructor).with(csrf()))
-        .andExpect(status().isNoContent());
-    mvc.perform(get("/api/instructor/state").session(instructor)).andExpect(status().isOk())
-        .andExpect(jsonPath("$.quizzes[?(@.id == '%s')].archivedAt", qid).isNotEmpty());
   }
 
   @Test
