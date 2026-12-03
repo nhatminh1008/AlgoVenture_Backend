@@ -1,0 +1,5 @@
+[
+  {"id": "queue-dequeue-four-v1", "input": [7, 12, 4, 16]},
+  {"id": "queue-dequeue-five-v1", "input": [11, 3, 17, 6, 14]},
+  {"id": "queue-dequeue-six-v1", "input": [9, 18, 2, 13, 5, 16]}
+]

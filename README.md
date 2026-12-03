@@ -242,6 +242,20 @@ Backend tự phát lại quy tắc để chấm thao tác; `clientOutcome` chỉ
 
 `GET /api/game/me/learning-attempts/{attemptId}/observations` trả đầu vào học máy, không chạy mô hình. Các API practice nhận thêm `lessonId` (mặc định `bubble`); 33 bài còn lại dùng contract `game-state-v1` / `next_action`. Candidate `review_state` là trạng thái đã chơi để đánh giá lại, chưa phải bài luyện mới có thể khởi chạy. Dịch vụ AI cần model và vocabulary phù hợp từng contract; thu được log không đồng nghĩa model đã được huấn luyện hoặc kiểm định. Model giả lập chỉ được chấp nhận trong môi trường kiểm thử có `app.ai.allow-test-artifacts=true`; mặc định backend chặn kết quả này.
 
+Thẻ trong chuông gọi `GET /api/game/me/next-play` cho toàn bộ danh mục.
+Backend lọc các bài đã phát hành và mở khóa, rồi xem tối đa tám câu trả lời
+đầu tiên được server chấm mỗi bài trong 12 lượt bản đồ gần nhất. Các bài có
+ít nhất bốn quan sát, hai lỗi và tỷ lệ lỗi từ một phần ba có thể được gợi
+ý ôn tập. Khi hết bài mức Dễ, thẻ dẫn tới chặng còn dở hoặc mức tiếp theo
+đã mở. Thiếu lịch sử thì thẻ dựa vào lộ trình.
+
+simpleKT có thể chọn đề chơi ngay cho cả 36 bài khi các model cục bộ đã
+được nạp. Danh mục `map-next-play.json` có 303 bàn cho 31 bài được bổ sung.
+Backend chọn xác suất gần 0,70 nhất trong nhóm đề phù hợp với bài, mức và chặng
+đã mở. Unity gửi `exerciseId` vào API cấp đề của từng nhóm. Đề dùng cùng luồng
+chấm điểm và ghi tiến độ với lượt chơi trên bản đồ. Khi không có dự đoán,
+Backend dùng lịch sử chấm điểm hoặc lộ trình để chọn bài.
+
 ## Cấu hình máy khác hoặc triển khai
 
 Backend local tự tạo khóa ký phiên game tại `.runtime/game-jwt.pk8` khi chạy lần đầu. Để giữ phiên khi thay container hoặc cân bằng tải, đặt `GAME_JWT_SIGNING_KEY_FILE` trỏ tới cùng một khóa RSA PKCS#8 (PEM hoặc DER, ít nhất 2048 bit) do hệ thống quản lý secret cung cấp cho mọi replica của cùng môi trường. Giữ khóa trên volume bền vững, chỉ cấp quyền đọc cho tài khoản dịch vụ. Khi nâng cấp từ bản sinh khóa trong bộ nhớ hoặc khi thay khóa, người chơi cần đăng nhập lại một lần.

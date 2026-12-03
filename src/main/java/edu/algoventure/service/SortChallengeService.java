@@ -6,6 +6,7 @@ import edu.algoventure.domain.game.SortOrder;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.service.impl.MapExerciseCatalog;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
@@ -39,6 +40,7 @@ public class SortChallengeService {
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final MapExerciseCatalog mapExercises;
     private final InsertionScoringConfigurations scoring;
 
     public record IssuedSortChallenge(String clientAttemptId, List<Integer> input, String difficulty,
@@ -52,6 +54,12 @@ public class SortChallengeService {
 
     @Transactional
     public IssuedSortChallenge issue(Authentication auth, String lessonId, String assignmentId, GameDifficulty requestedDifficulty) {
+        return issue(auth, lessonId, assignmentId, requestedDifficulty, null);
+    }
+
+    @Transactional
+    public IssuedSortChallenge issue(Authentication auth, String lessonId, String assignmentId, GameDifficulty requestedDifficulty,
+                                     String exerciseId) {
         if (!SortTrace.supports(lessonId)) throw new ResourceNotFoundException();
         boolean insertion = InsertionScoringConfigurations.LESSON.equals(lessonId);
         // Share the algorithm lock with admin updates so time and scoring represent one committed configuration.
@@ -67,13 +75,15 @@ public class SortChallengeService {
         if (assignmentId == null) difficultyAccess.require(userId, algorithm, difficulty);
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         int limit = LessonConfiguration.assignmentTimeLimit(config).orElse(lessonConfig.timeLimitFor(difficulty.value()));
-        List<Integer> input = config != null && config.get("input") instanceof List<?> values
+        var selected = exerciseId == null ? null :
+                mapExercises.require(userId, lessonId, difficulty.ordinal(), assignmentId, exerciseId, lessonConfig);
+        List<Integer> input = selected != null ? SortOrder.values(selected) : config != null && config.get("input") instanceof List<?> values
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
-        String sortOrder = SortOrder.resolve(lessonConfig.sortOrder(), config);
+        String sortOrder = selected != null ? SortOrder.issued(selected) : SortOrder.resolve(lessonConfig.sortOrder(), config);
         String id = portal.id();
         var version = insertion ? scoring.forIssue(List.of(100, 200, 300)) : null;
         challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
-                portal.encode(new SortDeck(input, version, sortOrder)), limit));
+                portal.encode(new SortDeck(input, version, sortOrder)), limit, exerciseId));
         return new IssuedSortChallenge(id, input, difficulty.value(), limit, version, sortOrder);
     }
 

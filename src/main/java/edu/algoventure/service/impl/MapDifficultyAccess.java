@@ -14,10 +14,14 @@ public class MapDifficultyAccess {
     private final TopicEntryService entries;
 
     public void require(String userId, Algorithm lesson, GameDifficulty requested) {
-        if (!LessonConfiguration.DIFFICULTY_PRESETS.contains(lesson.getId())) return;
-        if (requested == null || !entries.canSelectDifficulty(userId, lesson.getId(), requested,
-                GameDifficulty.valueOf(lesson.getDifficulty().name()))) {
+        if (!allows(userId, lesson, requested)) {
             throw ApplicationException.validationFailed("Độ khó này chưa được mở. Vui lòng đồng bộ và chọn mức đã mở.");
         }
+    }
+
+    boolean allows(String userId, Algorithm lesson, GameDifficulty requested) {
+        return !LessonConfiguration.DIFFICULTY_PRESETS.contains(lesson.getId())
+                || requested != null && entries.canSelectDifficulty(userId, lesson.getId(), requested,
+                    GameDifficulty.valueOf(lesson.getDifficulty().name()));
     }
 }

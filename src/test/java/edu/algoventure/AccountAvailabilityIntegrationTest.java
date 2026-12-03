@@ -130,9 +130,11 @@ class AccountAvailabilityIntegrationTest {
         var room = read(post("/api/instructor/classes").session(owner).with(csrf()),
                 Map.of("name", "Availability QA", "description", "", "level", "basic"), 201);
         String cid = room.path("id").asText();
+        String invite = read(post("/api/instructor/classes/" + cid + "/join-code").session(owner).with(csrf()),
+                null, 200).path("code").asText();
         String learner = token(create(UserRole.LEARNER), PASSWORD);
         read(post("/api/learner/classes/join").header("Authorization", learner),
-                Map.of("code", room.path("inviteCode").asText()), 201);
+                Map.of("code", invite), 201);
         String outsider = token(create(UserRole.LEARNER), PASSWORD);
         String teacher = token("instructor@algoventure.edu", "Instructor@Test123");
         read(put("/api/admin/classes/" + cid + "/lock").session(admin).with(csrf()), Map.of("locked", true), 200);
@@ -146,12 +148,14 @@ class AccountAvailabilityIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].archivedAt").isNotEmpty());
         read(get("/api/game/instructor-preview/classes/" + cid + "/assignments").header("Authorization", teacher), null, 200);
         read(post("/api/learner/classes/join").header("Authorization", outsider),
-                Map.of("code", room.path("inviteCode").asText()), 409);
+                Map.of("code", invite), 409);
         read(put("/api/admin/classes/" + cid + "/lock").session(admin).with(csrf()), Map.of("locked", false), 200);
         assertFalse(read(get("/api/learner/game-notifications").header("Authorization", learner), null, 200)
                 .findValuesAsText("classroomId").contains(cid));
+        String renewed = read(post("/api/instructor/classes/" + cid + "/join-code").session(owner).with(csrf()),
+                null, 200).path("code").asText();
         read(post("/api/learner/classes/join").header("Authorization", outsider),
-                Map.of("code", room.path("inviteCode").asText()), 201);
+                Map.of("code", renewed), 201);
         assertEquals(2, db.scalar("SELECT count(*) FROM enrollments WHERE class_id=?", Integer.class, cid));
     }
 

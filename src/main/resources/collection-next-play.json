@@ -1,0 +1,7 @@
+[
+  {"id": "queue-enqueue-four-v1", "lessonId": "queue-enqueue", "input": [10, 6, 15, 3]},
+  {"id": "stack-push-four-v1", "lessonId": "stack-push", "input": [9, 4, 12, 17]},
+  {"id": "stack-push-six-v1", "lessonId": "stack-push", "input": [3, 12, 8, 14, 7, 2]},
+  {"id": "stack-pop-four-v1", "lessonId": "stack-pop", "input": [15, 3, 7, 10]},
+  {"id": "stack-pop-six-v1", "lessonId": "stack-pop", "input": [5, 16, 8, 2, 19, 11]}
+]

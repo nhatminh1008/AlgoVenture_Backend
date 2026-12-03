@@ -2,8 +2,10 @@ package edu.algoventure.service;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.service.impl.MapExerciseCatalog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.domain.game.TreeTraversalTrace;
@@ -48,6 +50,7 @@ public class MapCourseService {
     private final AccountRepository accounts;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final MapExerciseCatalog mapExercises;
     private final PortalService portal;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -88,14 +91,24 @@ public class MapCourseService {
         return result;
     }
 
+    public boolean supportsRecommendations(String lessonId) {
+        return TREE.contains(lessonId) ? treeEnabled : MATRIX.contains(lessonId) && matrixEnabled;
+    }
+
     @Transactional
-    public Issued issue(String userId, String lessonId, Integer requestedStage) {
+    public Issued issue(String userId, String lessonId, Integer requestedStage, String exerciseId) {
         if (!LessonConfiguration.hasCourseStageTimeLimits(lessonId)) throw new ResourceNotFoundException();
         if (requestedStage != null && (requestedStage < 1 || requestedStage > 3))
             throw ApplicationException.validationFailed("Mức độ khó không hợp lệ.");
         accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
+        var limits = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        JsonNode selected = null;
+        if (exerciseId != null) {
+            if (requestedStage == null || !supportsRecommendations(lessonId)) throw new ResourceNotFoundException();
+            selected = mapExercises.require(userId, lessonId, requestedStage - 1, null, exerciseId, limits);
+        }
         // A completed learner may replay any stage, including a legacy completion predating courses.
         boolean completedReplay = requestedStage != null && Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM completion_records
@@ -110,7 +123,6 @@ public class MapCourseService {
         Course course;
         if (matching.isEmpty()) {
             if (!(TREE.contains(lessonId) ? treeEnabled : matrixEnabled)) throw new ResourceNotFoundException();
-            var limits = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
             var progress = completedReplay ? new Progress(3, 0, 0) : legacyProgress(userId, lessonId);
             var plan = plan(lessonId, limits);
             course = new Course(portal.id(), progress, portal.encode(plan));
@@ -129,10 +141,15 @@ public class MapCourseService {
         input.put("mapStage", stage);
         boolean matrix = MatrixTrace.supports(lessonId);
         if (!matrix) input.put("roundIndex", stage - 1);
+        if (selected != null) {
+            ((ArrayNode) input.get(matrix ? "boards" : "rounds")).set(stage - 1, selected);
+            if (TreeTraversalTrace.supports(lessonId))
+                ((ArrayNode) input.get("sizes")).set(stage - 1, json.getNodeFactory().numberNode(selected.path("nodes").size()));
+        }
         int limit = input.path("stageTimeLimits").get(stage - 1).intValue();
         String attempt = portal.id();
         challenges.save(new GameChallenge(attempt, userId, lessonId, null, matrix ? "easy" : "hard",
-                portal.encode(input), limit));
+                portal.encode(input), limit, exerciseId));
         return new Issued(attempt, stage, limit, input.get("stageTimeLimits"), input.get("rounds"), input.get("boards"),
                 input.hasNonNull("treeActionVersion") ? input.get("treeActionVersion").intValue() : null,
                 course.progress().moves(), course.progress().errors());

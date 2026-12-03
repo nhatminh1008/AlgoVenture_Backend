@@ -1,8 +1,10 @@
 package edu.algoventure.service;
 
 import edu.algoventure.service.impl.MapDifficultyAccess;
+import edu.algoventure.service.impl.CollectionPracticeService;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.service.impl.MapExerciseCatalog;
 import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.LessonConfiguration;
@@ -42,15 +44,17 @@ public class CollectionChallengeService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private final AccountService accounts;
     private final MapDifficultyAccess difficultyAccess;
+    private final CollectionPracticeService practice;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final MapExerciseCatalog mapExercises;
     private final LearningAttemptRepository attempts;
     private final LearningInteractionRepository interactions;
 
     @Transactional
     public CollectionChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, String requestedDifficulty,
-                                             boolean positioning, boolean ordering, int rulesVersion) {
+                                             boolean positioning, boolean ordering, int rulesVersion, String exerciseId) {
         if (!CollectionTrace.supports(lessonId)) throw new ResourceNotFoundException();
         if (rulesVersion != CollectionTrace.SINGLE_PEEK_VERSION && rulesVersion != CollectionTrace.DRAIN_PEEK_VERSION)
             throw ApplicationException.validationFailed("Phiên bản bài Stack/Queue không được hỗ trợ.");
@@ -68,15 +72,23 @@ public class CollectionChallengeService {
             difficulty = requested;
             difficultyAccess.require(userId, algorithm, difficulty);
         }
-        int timeLimit = LessonConfiguration.assignmentTimeLimit(config)
-                .orElseGet(() -> LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class))
-                        .timeLimitFor(difficulty.value()));
-        List<Integer> input = config != null && CollectionTrace.supportsCustomInput(lessonId) && config.get("input") instanceof List<?> values
-                ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(difficulty);
+        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        int timeLimit = LessonConfiguration.assignmentTimeLimit(config).orElse(lessonConfig.timeLimitFor(difficulty.value()));
         boolean mixed = CollectionMixedTrace.supports(lessonId);
-        String sortOrder = ordering && mixed ? SortOrder.resolve("random") : null;
+        var selected = MapExerciseCatalog.isMapExercise(exerciseId)
+                ? mapExercises.require(userId, lessonId, difficulty.ordinal(), assignmentId, exerciseId, lessonConfig) : null;
+        if (selected != null && (mixed ? !ordering : rulesVersion != CollectionTrace.DRAIN_PEEK_VERSION))
+            throw new ResourceNotFoundException();
+        List<Integer> input = selected != null ? SortOrder.values(selected)
+                : exerciseId != null ? practice.reviewInput(userId, lessonId, assignmentId, exerciseId)
+                : config != null && CollectionTrace.supportsCustomInput(lessonId) && config.get("input") instanceof List<?> values
+                ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(difficulty);
+        String sortOrder = selected != null ? selected.path("sortOrder").textValue()
+                : ordering && mixed ? SortOrder.resolve("random") : null;
         if (sortOrder != null) {
             boolean queue = "queue-mixed".equals(lessonId);
+            if (selected != null && CollectionMixedTrace.inOrder(queue, input, sortOrder))
+                throw new IllegalStateException("Map exercise is already sorted: " + exerciseId);
             while (CollectionMixedTrace.inOrder(queue, input, sortOrder)) input = createInput(difficulty);
         }
         String id = portal.id();
@@ -84,6 +96,7 @@ public class CollectionChallengeService {
                 ? newGoal(lessonId, difficulty) : null;
         var snapshot = new LinkedHashMap<String, Object>();
         snapshot.put("input", input);
+        if (exerciseId != null) snapshot.put("exerciseId", exerciseId);
         Integer collectionVersion = null;
         if (mixed) snapshot.put("difficulty", difficulty.value());
         else {
@@ -92,7 +105,8 @@ public class CollectionChallengeService {
         }
         if (goal != null) snapshot.put("goal", goal);
         if (sortOrder != null) snapshot.put("sortOrder", sortOrder);
-        challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit));
+        challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit,
+                selected == null ? null : exerciseId));
         return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit, goal, sortOrder, collectionVersion);
     }
 
