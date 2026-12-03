@@ -176,23 +176,23 @@ class AccountAvailabilityIntegrationTest {
                 .findValuesAsText("kind").contains("lesson_unpublished"));
     }
 
-    @Test void lessonNameValidationRejectsInvalidNamesWithoutChangingSavedConfiguration() throws Exception {
+    @Test void lessonNameIsImmutableAndOtherConfigurationStillUpdates() throws Exception {
         var admin = login("admin@algoventure.edu", "Admin@Test123");
         String original = db.scalar("SELECT name FROM algorithms WHERE id='bubble'", String.class);
         var payload = json.createObjectNode().put("difficulty", "Easy").put("status", "Publish");
         payload.set("config", json.valueToTree(Map.of("timeLimit", 120, "hintsAllowed", true,
                 "prerequisites", List.of(), "timeLimitsByDifficulty", Map.of(), "sortOrder", "random")));
-        for (String name : new String[]{null, "", " \t\r\n", "A".repeat(101)}) {
+        for (String name : new String[]{"Renamed lesson", "", " \t\r\n", "A".repeat(101)}) {
             payload.put("name", name);
             var error = read(put("/api/admin/algorithms/bubble").session(admin).with(csrf()), payload, 400);
             assertTrue(error.path("errors").has("name"));
             assertEquals(original, db.scalar("SELECT name FROM algorithms WHERE id='bubble'", String.class));
         }
-        for (String name : new String[]{"  Bài học Stack & Queue (2026)  ", "A".repeat(100)}) {
-            payload.put("name", name);
-            read(put("/api/admin/algorithms/bubble").session(admin).with(csrf()), payload, 200);
-            assertEquals(name.trim(), db.scalar("SELECT name FROM algorithms WHERE id='bubble'", String.class));
-        }
+        payload.remove("name");
+        read(put("/api/admin/algorithms/bubble").session(admin).with(csrf()), payload, 200);
+        payload.put("name", original);
+        read(put("/api/admin/algorithms/bubble").session(admin).with(csrf()), payload, 200);
+        assertEquals(original, db.scalar("SELECT name FROM algorithms WHERE id='bubble'", String.class));
     }
 
     private MockHttpServletRequestBuilder issue(String lesson, int level) {

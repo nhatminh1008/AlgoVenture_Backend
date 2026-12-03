@@ -330,14 +330,14 @@ class PortalIntegrationTest {
         .andExpect(jsonPath("$.name").value("API Admin"));
     mvc.perform(put("/api/admin/algorithms/bubble").session(admin).with(csrf()).contentType("application/json")
             .content("""
-                {"name":"Bubble API","difficulty":"Easy","status":"Published",
+                {"difficulty":"Easy","status":"Published",
                  "config":{"timeLimit":300,"starThresholds":[100,200,300],"hintsAllowed":true,"prerequisites":[]}}
                 """))
         .andExpect(status().isOk());
     mvc.perform(get("/api/admin/algorithms").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[?(@.id == 'bubble')].name")
-            .value(Matchers.contains("Bubble API")));
+            .value(Matchers.contains("Bubble Sort")));
     mvc.perform(get("/api/admin/features").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[?(@.id == 'leaderboard')]").isNotEmpty());
@@ -1135,7 +1135,7 @@ class PortalIntegrationTest {
     var learner = learnerPortalSession(credentials);
     String path = "/api/admin/settings";
     var before = body(mvc.perform(get(path).session(admin)).andExpect(status().isOk()).andReturn());
-    String valid = "{\"platformName\":\"  AlgoVenture QA  \",\"maintenance\":true}";
+    String valid = "{\"maintenance\":true,\"maintenanceReason\":\"QA upgrade\"}";
 
     mvc.perform(get(path)).andExpect(status().isUnauthorized());
     mvc.perform(get(path).header("Authorization", bearer)).andExpect(status().isUnauthorized());
@@ -1150,7 +1150,7 @@ class PortalIntegrationTest {
 
     var saved = body(mvc.perform(put(path).session(admin).with(csrf()).contentType("application/json").content(valid))
         .andExpect(status().isOk()).andReturn());
-    assertEquals("AlgoVenture QA", saved.path("platformName").asText());
+    assertEquals("AlgoVenture", saved.path("platformName").asText());
     assertTrue(saved.path("maintenance").asBoolean());
     var invalid = json.writeValueAsString(Map.of("platformName", " ", "maintenance", false));
     mvc.perform(put(path).session(admin).with(csrf()).contentType("application/json").content(invalid))
@@ -1185,7 +1185,7 @@ class PortalIntegrationTest {
     for (String publication : List.of("Unpublished", "Publish")) {
       mvc.perform(put("/api/admin/algorithms/bubble").session(admin).with(csrf())
           .contentType("application/json").content(json.writeValueAsString(Map.of(
-              "name", "Bubble", "difficulty", "Easy", "status", publication, "config", Map.of(
+              "difficulty", "Easy", "status", publication, "config", Map.of(
                   "timeLimit", 300, "starThresholds", List.of(100, 200, 300),
                   "hintsAllowed", true, "prerequisites", List.of())))))
           .andExpect(status().isOk());
@@ -1196,7 +1196,7 @@ class PortalIntegrationTest {
           .filter(rule -> "bubble".equals(rule.path("id").asText())).findFirst().orElseThrow();
       assertTrue(bubble.path("published").isBoolean());
       assertEquals("Publish".equals(publication), bubble.path("published").asBoolean());
-      assertEquals("Bubble", bubble.path("name").asText());
+      assertEquals("Bubble Sort", bubble.path("name").asText());
       assertEquals("Easy", bubble.path("difficulty").asText());
     }
   }
@@ -1238,17 +1238,16 @@ class PortalIntegrationTest {
                 .session(admin)
                 .with(csrf())
                 .contentType("application/json")
-                .content("{\"platformName\":\"My Portal\",\"maintenance\":true}"))
+                .content("{\"maintenance\":true,\"maintenanceReason\":\"QA upgrade\"}"))
         .andExpect(status().isOk());
     mvc.perform(get("/api/admin/settings").session(admin))
-        .andExpect(jsonPath("$.platformName").value("My Portal"));
+        .andExpect(jsonPath("$.platformName").value("AlgoVenture"));
     mvc.perform(put("/api/admin/settings").session(admin).with(csrf()).contentType("application/json")
-        .content(json.writeValueAsString(Map.of("platformName", "My Portal", "maintenance", true,
-            "topicNames", Map.of("queue", "Queue Lab", "linked", "Linked Lab")))))
+        .content(json.writeValueAsString(Map.of("topicNames", Map.of("queue", "Queue Lab", "linked", "Linked Lab")))))
         .andExpect(status().isOk());
     mvc.perform(get("/api/game/settings")).andExpect(status().isOk())
         .andExpect(header().string("Cache-Control", "no-store"))
-        .andExpect(jsonPath("$.platformName").value("My Portal")).andExpect(jsonPath("$.maintenance").value(true))
+        .andExpect(jsonPath("$.platformName").value("AlgoVenture")).andExpect(jsonPath("$.maintenance").value(true))
         .andExpect(jsonPath("$.topicNames.queue").value("Queue Lab"))
         .andExpect(jsonPath("$.topicNames.linked").value("Linked Lab"));
     mvc.perform(
@@ -1257,7 +1256,7 @@ class PortalIntegrationTest {
                 .with(csrf())
                 .contentType("application/json")
                 .content(
-                    "{\"name\":\"Bubble\",\"difficulty\":\"Easy\",\"status\":\"Published\",\"config\":{\"timeLimit\":300,\"starThresholds\":[300,200,100],\"hintsAllowed\":true,\"prerequisites\":[]}}"))
+                    "{\"difficulty\":\"Easy\",\"status\":\"Published\",\"config\":{\"timeLimit\":300,\"starThresholds\":[300,200,100],\"hintsAllowed\":true,\"prerequisites\":[]}}"))
         .andExpect(status().isBadRequest());
     mvc.perform(
             put("/api/admin/algorithms/bubble")
@@ -1265,7 +1264,7 @@ class PortalIntegrationTest {
                 .with(csrf())
                 .contentType("application/json")
                 .content(
-                    "{\"name\":\"Bubble\",\"difficulty\":\"Easy\",\"status\":\"Published\",\"config\":{\"timeLimit\":300,\"starThresholds\":[100,200,300],\"hintsAllowed\":true,\"prerequisites\":[\"selection\"]}}"))
+                    "{\"difficulty\":\"Easy\",\"status\":\"Published\",\"config\":{\"timeLimit\":300,\"starThresholds\":[100,200,300],\"hintsAllowed\":true,\"prerequisites\":[\"selection\"]}}"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.message").value("Cấu hình tạo vòng lặp bài tiên quyết."));
     mvc.perform(

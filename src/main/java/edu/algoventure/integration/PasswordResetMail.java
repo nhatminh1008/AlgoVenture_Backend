@@ -5,6 +5,9 @@ import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 
 import java.net.URI;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Set;
 import java.util.UUID;
 import java.util.Locale;
@@ -126,6 +129,30 @@ public class PasswordResetMail {
         } catch (TaskRejectedException e) {
             log.warn("Account OTP mail queue is full.");
         }
+    }
+
+    @TransactionalEventListener
+    public void afterDeactivationCommit(DeactivationDelivery event) {
+        if (!enabled()) return;
+        try {
+            executor.execute(() -> {
+                var message = new SimpleMailMessage();
+                message.setFrom(properties.from());
+                message.setTo(event.email());
+                message.setSubject("AlgoVenture - Tài khoản đã bị vô hiệu hóa");
+                String time = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss XXX")
+                        .format(event.at().atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")));
+                message.setText("Tài khoản AlgoVenture của bạn đã bị vô hiệu hóa vào " + time
+                        + ".\n\nBạn không thể đăng nhập trong thời gian này. Dữ liệu, điểm, tiến độ và thành tựu đã lưu vẫn được giữ nguyên."
+                        + "\nVui lòng liên hệ giảng viên hoặc quản trị viên để được hỗ trợ.");
+                try { sender.send(message); }
+                catch (MailException exception) { log.warn("Account deactivation email could not be delivered."); }
+            });
+        } catch (TaskRejectedException exception) { log.warn("Account deactivation mail queue is full."); }
+    }
+
+    public record DeactivationDelivery(String email, OffsetDateTime at) {
+        @Override public String toString() { return "Account deactivation delivery"; }
     }
 
     private void send(Delivery event) {

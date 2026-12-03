@@ -150,7 +150,7 @@ class TopicEntryEveryLessonIntegrationTest {
         var config = json.readTree(jdbc.queryForObject("select config from algorithms where id=?", String.class, lesson));
         mvc.perform(put("/api/admin/algorithms/" + lesson).session(admin).with(csrf())
                 .contentType("application/json").content(json.writeValueAsBytes(Map.of(
-                        "name", lesson, "difficulty", "Easy", "status", publication, "config", config))))
+                        "difficulty", "Easy", "status", publication, "config", config))))
                 .andExpect(status().isOk());
         entities.flush();
         entities.clear();

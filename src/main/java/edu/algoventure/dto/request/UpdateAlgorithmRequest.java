@@ -5,7 +5,6 @@ import edu.algoventure.enums.AlgorithmDifficulty;
 import edu.algoventure.enums.AlgorithmStatus;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
@@ -18,7 +17,7 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 public class UpdateAlgorithmRequest {
-    @NotBlank
+    // Optional legacy echo; a different name is rejected by the service.
     @Size(max = 100)
     private String name;
     @NotNull

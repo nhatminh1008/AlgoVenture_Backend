@@ -78,6 +78,12 @@ public class AdminController {
         return ResponseEntity.noContent().build();
     }
 
+    @PutMapping("/users/{userId}/reactivate")
+    public ResponseEntity<Void> reactivateUser(Authentication authentication, @PathVariable String userId) {
+        adminService.reactivateUser(authentication, userId);
+        return ResponseEntity.noContent().build();
+    }
+
     // Đổi vai trò của tài khoản.
     @PutMapping("/users/{userId}/role")
     public AccountResponse changeUserRole(Authentication authentication, @PathVariable String userId,

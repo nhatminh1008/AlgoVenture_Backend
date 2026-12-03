@@ -77,7 +77,7 @@ public class GameController {
         var settings = adminService.settings();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
                 new GameSettingsResponse(settings.getPlatformName(), settings.isMaintenance(), settings.getTopicNames(),
-                        achievements.availability()));
+                        achievements.availability(), settings.getMaintenanceState()));
     }
 
     // Lấy quy tắc áp dụng cho các bài học trong game.

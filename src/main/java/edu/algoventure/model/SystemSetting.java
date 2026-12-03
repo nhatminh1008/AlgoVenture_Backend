@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.OffsetDateTime;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -26,9 +27,28 @@ public class SystemSetting {
     @Column(name = "topic_names", nullable = false, columnDefinition = "text")
     private String topicNames;
 
-    public void update(String platformName, boolean maintenance, String topicNames) {
-        this.platformName = platformName;
-        this.maintenance = maintenance;
-        this.topicNames = topicNames;
+    @Column(name = "maintenance_reason", length = 500)
+    private String maintenanceReason;
+    @Column(name = "maintenance_started_at")
+    private OffsetDateTime maintenanceStartedAt;
+    @Column(name = "maintenance_estimated_end_at")
+    private OffsetDateTime maintenanceEstimatedEndAt;
+    @Column(name = "maintenance_updated_at")
+    private OffsetDateTime maintenanceUpdatedAt;
+    @Column(name = "maintenance_updated_by", length = 36)
+    private String maintenanceUpdatedBy;
+
+    public void updateTopics(String topicNames) { this.topicNames = topicNames; }
+
+    public void updateMaintenance(boolean enabled, String reason, OffsetDateTime estimatedEndAt,
+                                  OffsetDateTime changedAt, String actor) {
+        if (enabled && !maintenance) maintenanceStartedAt = changedAt;
+        maintenance = enabled;
+        if (enabled) {
+            maintenanceReason = reason;
+            maintenanceEstimatedEndAt = estimatedEndAt;
+        }
+        maintenanceUpdatedAt = changedAt;
+        maintenanceUpdatedBy = actor;
     }
 }

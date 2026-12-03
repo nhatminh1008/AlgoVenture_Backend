@@ -77,7 +77,8 @@ public class SecurityConfig {
                             var reset = a.requestMatchers(HttpMethod.POST, PASSWORD_RESET_PATHS);
                             if (passwordResetEnabled) reset.permitAll();
                             else reset.denyAll();
-                            a.requestMatchers(internalError).permitAll()
+                            a.requestMatchers(HttpMethod.GET, "/api/maintenance").permitAll()
+                                        .requestMatchers(internalError).permitAll()
                                         .requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health")
                                         .permitAll()
                                         .requestMatchers(HttpMethod.GET, "/api/auth/google", "/api/auth/google/callback",

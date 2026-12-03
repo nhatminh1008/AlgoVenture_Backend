@@ -45,7 +45,12 @@ import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.SystemSettingRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminService;
-import edu.algoventure.cache.VersionedCache;
+import edu.algoventure.integration.PasswordResetMail;
+import edu.algoventure.service.MaintenanceService;
+import org.springframework.context.ApplicationEventPublisher;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import edu.algoventure.service.InsertionScoringConfigurations;
 import edu.algoventure.security.PasswordPolicy;
 import edu.algoventure.service.AuditService;
@@ -67,6 +72,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 @RequiredArgsConstructor
 public class AdminServiceImpl implements AdminService {
+    private static final String PLATFORM_NAME = "AlgoVenture";
     private final PortalService store;
     private final AuditService auditService;
 
@@ -85,7 +91,7 @@ public class AdminServiceImpl implements AdminService {
     private final FeatureToggleRepository features;
     private final QuizRepository quizzes;
     private final SystemSettingRepository settings;
-    private final VersionedCache cache;
+    private final ApplicationEventPublisher events;
 
     public String actor(Authentication a) {
         return users.idByEmail(a.getName());
@@ -140,6 +146,7 @@ public class AdminServiceImpl implements AdminService {
     }
 
     public void deactivateUser(Authentication a, String id) {
+        requireAdmin(a);
         long activeAdminCount = users.lockAndCountActiveAdmins();
         var user = users.byIdForUpdate(id);
         String auditActor = actor(a);
@@ -153,6 +160,24 @@ public class AdminServiceImpl implements AdminService {
         }
         users.updateStatus(id, UserStatus.DEACTIVATED);
         auditService.logAccountChange(auditActor, "user.deactivate", id, List.of("status"));
+        events.publishEvent(new PasswordResetMail.DeactivationDelivery(user.email(), OffsetDateTime.now(ZoneOffset.UTC)));
+    }
+
+    private String requireAdmin(Authentication authentication) {
+        var account = users.byEmail(authentication.getName());
+        if (!UserRole.ADMIN.value().equals(account.role()) || !UserStatus.ACTIVE.value().equals(account.status()))
+            throw ApplicationException.accessDenied("Chỉ Admin đang hoạt động được thực hiện thao tác này.");
+        return account.id();
+    }
+
+    public void reactivateUser(Authentication authentication, String id) {
+        String actor = requireAdmin(authentication);
+        var user = users.byIdForUpdate(id);
+        if (UserStatus.ACTIVE.value().equals(user.status())) return;
+        if (!UserStatus.DEACTIVATED.value().equals(user.status()))
+            throw ApplicationException.validationFailed("Chỉ có thể kích hoạt lại tài khoản đã vô hiệu hóa.");
+        users.updateStatus(id, UserStatus.ACTIVE);
+        auditService.logAccountChange(actor, "user.reactivate", id, List.of("status"));
     }
 
     @Transactional(noRollbackFor = RoleChangeRejected.class)
@@ -283,6 +308,10 @@ public class AdminServiceImpl implements AdminService {
             rules.put(lesson, required);
         }
         if (!rules.containsKey(id)) throw new ResourceNotFoundException();
+        var configured = locked.stream().filter(algorithm -> id.equals(algorithm.getId())).findFirst().orElseThrow();
+        if (v.getName() != null && !v.getName().equals(configured.getName()))
+            throw ApplicationException.validationFailed("Không thể thay đổi tên bài học.",
+                    Map.of("name", "Tên bài học chỉ để xem và không thể thay đổi."));
         if (!rules.keySet().containsAll(prerequisites))
             throw ApplicationException.validationFailed("Bài tiên quyết không tồn tại.");
         var pending = new ArrayDeque<>(LessonPrerequisites.requiredBefore(id));
@@ -294,7 +323,7 @@ public class AdminServiceImpl implements AdminService {
             if (visited.add(lesson)) pending.addAll(rules.getOrDefault(lesson, Set.of()));
         }
         locked.stream().filter(algorithm -> id.equals(algorithm.getId())).findFirst().orElseThrow(ResourceNotFoundException::new)
-                .configure(v.getName().trim(), CollectionTrace.singleOperation(id) ? AlgorithmDifficulty.EASY : v.getDifficulty(),
+                .configure(CollectionTrace.singleOperation(id) ? AlgorithmDifficulty.EASY : v.getDifficulty(),
                         v.getStatus(), store.encode(v.getConfig()));
         String actorId = actor(a);
         auditService.log(actorId, "algorithm.configure");
@@ -317,29 +346,49 @@ public class AdminServiceImpl implements AdminService {
 
     @Transactional(readOnly = true)
     public SystemSettingsResponse settings() {
-        return cache.value("settings","portal-settings",SystemSettingsResponse.class, () -> {
         var setting = settings.findById(1).orElseThrow(ResourceNotFoundException::new);
-        return new SystemSettingsResponse(setting.getPlatformName(), setting.isMaintenance(), store.decode(setting.getTopicNames(),
-                new TypeReference<Map<String, String>>() {
-                }));
-        });
+        return new SystemSettingsResponse(PLATFORM_NAME, setting.isMaintenance(), store.decode(setting.getTopicNames(),
+                new TypeReference<Map<String, String>>() {}), MaintenanceService.describe(setting), setting.getMaintenanceUpdatedBy());
     }
 
-
-    public SystemSettingsResponse settings(Authentication a, UpdateSettingsRequest v) {
-        var setting = settings.findById(1).orElseThrow(ResourceNotFoundException::new);
-        String topicNames = setting.getTopicNames();
-        if (v.getTopicNames() != null) {
+    public SystemSettingsResponse settings(Authentication authentication, UpdateSettingsRequest request) {
+        String actor = requireAdmin(authentication);
+        var setting = settings.lockById(1).orElseThrow(ResourceNotFoundException::new);
+        if (request.getPlatformName() != null && !request.getPlatformName().equals(setting.getPlatformName())
+                && !request.getPlatformName().equals(PLATFORM_NAME))
+            throw ApplicationException.validationFailed("Không thể thay đổi tên nền tảng.", Map.of("platformName", "Tên nền tảng chỉ để xem."));
+        if (request.getTopicNames() != null) {
             var known = new HashSet<>(Set.of("array", "linked", "stack", "queue", "tree", "graph"));
             store.catalog().topics().forEach(topic -> known.add(topic.path("id").asText()));
-            if (!known.containsAll(v.getTopicNames().keySet()))
+            if (!known.containsAll(request.getTopicNames().keySet()))
                 throw ApplicationException.validationFailed("Chủ đề không hợp lệ.");
             var names = new LinkedHashMap<String, String>();
-            v.getTopicNames().forEach((id, name) -> names.put(id, name.trim()));
-            topicNames = store.encode(names);
+            request.getTopicNames().forEach((id, name) -> names.put(id, name.trim()));
+            String encoded = store.encode(names);
+            if (!Objects.equals(encoded, setting.getTopicNames())) {
+                setting.updateTopics(encoded);
+                auditService.log(actor, "settings.save");
+            }
         }
-        setting.update(v.getPlatformName().trim(), v.isMaintenance(), topicNames);
-        auditService.log(actor(a), "settings.save");
+        if (request.getMaintenance() != null) {
+            boolean enabled = request.getMaintenance();
+            String reason = request.getMaintenanceReason() == null ? setting.getMaintenanceReason() : request.getMaintenanceReason().strip();
+            var endAt = request.getMaintenanceEstimatedEndAt();
+            if (endAt != null) endAt = endAt.withOffsetSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+            var now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+            if (enabled && (reason == null || reason.isBlank()))
+                throw ApplicationException.validationFailed("Vui lòng nhập lý do bảo trì.", Map.of("maintenanceReason", "Lý do bảo trì là thông tin bắt buộc."));
+            if (enabled && endAt != null && !endAt.isAfter(now))
+                throw ApplicationException.validationFailed("Giờ kết thúc dự kiến phải ở tương lai.", Map.of("maintenanceEstimatedEndAt", "Chọn thời điểm trong tương lai hoặc để trống."));
+            boolean wasEnabled = setting.isMaintenance();
+            if (enabled != wasEnabled || enabled && (!Objects.equals(reason, setting.getMaintenanceReason())
+                    || !Objects.equals(endAt, setting.getMaintenanceEstimatedEndAt()))) {
+                setting.updateMaintenance(enabled, reason, endAt, now, actor);
+                auditService.log(actor, enabled ? wasEnabled ? "maintenance.update" : "maintenance.enable" : "maintenance.disable");
+            }
+        } else if (request.getMaintenanceReason() != null || request.getMaintenanceEstimatedEndAt() != null) {
+            throw ApplicationException.validationFailed("Cần gửi trạng thái bảo trì khi cập nhật thông tin bảo trì.");
+        }
         return settings();
     }
 

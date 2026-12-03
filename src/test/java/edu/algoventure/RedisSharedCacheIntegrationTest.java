@@ -1,5 +1,7 @@
 package edu.algoventure;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -78,63 +80,31 @@ class RedisSharedCacheIntegrationTest {
 
     @Test
     void settingsCommittedThroughAdminApiAreImmediatelyVisibleToGame() throws Exception {
-        String previous =
-                jdbc.queryForObject(
-                        "select platform_name from system_settings where id=1", String.class);
-        boolean maintenance =
-                Boolean.TRUE.equals(
-                        jdbc.queryForObject(
-                                "select maintenance from system_settings where id=1",
-                                Boolean.class));
+        String previous = jdbc.queryForObject("select topic_names from system_settings where id=1", String.class);
         try {
             var session = login();
             mvc.perform(get("/api/game/settings")).andExpect(status().isOk());
-            mvc.perform(
-                            put("/api/admin/settings")
-                                    .session(session)
-                                    .with(csrf())
-                                    .contentType("application/json")
-                                    .content(
-                                            json.writeValueAsString(
-                                                    Map.of(
-                                                            "platformName",
-                                                            "Redis kiểm thử",
-                                                            "maintenance",
-                                                            maintenance))))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.platformName").value("Redis kiểm thử"));
-            mvc.perform(get("/api/game/settings"))
-                    .andExpect(status().isOk())
+            mvc.perform(put("/api/admin/settings").session(session).with(csrf()).contentType("application/json")
+                    .content(json.writeValueAsString(Map.of("topicNames", Map.of("queue", "Redis QA Queue")))))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.platformName").value("AlgoVenture"));
+            mvc.perform(get("/api/game/settings")).andExpect(status().isOk())
                     .andExpect(header().string("Cache-Control", "no-store"))
-                    .andExpect(jsonPath("$.platformName").value("Redis kiểm thử"));
-            assertEquals("Redis kiểm thử", admin.settings().getPlatformName());
-        } finally {
-            jdbc.update("update system_settings set platform_name=? where id=1", previous);
-        }
+                    .andExpect(jsonPath("$.topicNames.queue").value("Redis QA Queue"));
+            assertEquals("Redis QA Queue", admin.settings().getTopicNames().get("queue"));
+        } finally { jdbc.update("update system_settings set topic_names=? where id=1", previous); }
     }
 
     @Test
     void rollbackAndReadInsideWriteTransactionNeverPublishDraft() {
-        String previous = admin.settings().getPlatformName();
-        long revision =
-                jdbc.queryForObject(
-                        "select revision from shared_cache_versions where domain='settings'",
-                        Long.class);
-        new TransactionTemplate(transactions)
-                .executeWithoutResult(
-                        tx -> {
-                            jdbc.update(
-                                    "update system_settings set platform_name='Uncommitted' where"
-                                            + " id=1");
-                            assertEquals("Uncommitted", admin.settings().getPlatformName());
-                            tx.setRollbackOnly();
-                        });
-        assertEquals(
-                revision,
-                jdbc.queryForObject(
-                        "select revision from shared_cache_versions where domain='settings'",
-                        Long.class));
-        assertEquals(previous, admin.settings().getPlatformName());
+        var previous = admin.settings().getTopicNames();
+        long revision = jdbc.queryForObject("select revision from shared_cache_versions where domain='settings'", Long.class);
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            jdbc.update("update system_settings set topic_names='{\"queue\":\"Uncommitted\"}' where id=1");
+            assertEquals("Uncommitted", admin.settings().getTopicNames().get("queue"));
+            tx.setRollbackOnly();
+        });
+        assertEquals(revision, jdbc.queryForObject("select revision from shared_cache_versions where domain='settings'", Long.class));
+        assertEquals(previous, admin.settings().getTopicNames());
     }
 
     @Test
@@ -190,15 +160,19 @@ class RedisSharedCacheIntegrationTest {
         for (var lesson : lessons) if ("bubble".equals(lesson.path("id").asText())) bubble = lesson;
         assertNotNull(bubble);
         String previous = bubble.path("name").asText();
+        String previousConfig = bubble.path("config").toString();
+        int nextTime = bubble.path("config").path("timeLimit").asInt() == 86400 ? 86399 : bubble.path("config").path("timeLimit").asInt() + 1;
         try {
             game.lessonRules();
             game.curriculum();
             catalog.algorithmTopics();
             var payload = json.createObjectNode();
-            payload.put("name", "Redis Bubble");
+
             payload.put("difficulty", bubble.path("difficulty").asText());
             payload.put("status", bubble.path("status").asText());
-            payload.set("config", bubble.path("config"));
+            var config = bubble.path("config").deepCopy();
+            ((ObjectNode)config).put("timeLimit", nextTime);
+            payload.set("config", config);
             mvc.perform(
                             put("/api/admin/algorithms/bubble")
                                     .session(session)
@@ -207,24 +181,25 @@ class RedisSharedCacheIntegrationTest {
                                     .content(json.writeValueAsString(payload)))
                     .andExpect(status().isOk());
             assertEquals(
-                    "Redis Bubble",
+                    previous,
                     game.lessonRules().stream()
                             .filter(r -> r.getId().equals("bubble"))
                             .findFirst()
                             .orElseThrow()
                             .getName());
             assertEquals(
-                    "Redis Bubble",
+                    previous,
                     game.curriculum().getLessons().stream()
                             .filter(r -> r.getId().equals("bubble"))
                             .findFirst()
                             .orElseThrow()
                             .getName());
-            assertTrue(catalog.algorithmTopics().toString().contains("Redis Bubble"));
+            assertTrue(catalog.algorithmTopics().toString().contains(previous));
+            assertEquals(nextTime, game.lessonRules().stream().filter(r -> r.getId().equals("bubble")).findFirst().orElseThrow().getTimeLimit());
             assertEquals(game.lessonRules(), game.lessonRules());
             assertEquals(game.curriculum().getLessons(), game.curriculum().getLessons());
         } finally {
-            jdbc.update("update algorithms set name=? where id='bubble'", previous);
+            jdbc.update("update algorithms set config=? where id='bubble'", previousConfig);
         }
     }
 

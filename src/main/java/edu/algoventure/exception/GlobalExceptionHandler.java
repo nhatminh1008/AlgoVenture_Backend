@@ -1,6 +1,8 @@
 package edu.algoventure.exception;
 
 import edu.algoventure.dto.response.ApiErrorResponse;
+import edu.algoventure.dto.response.MaintenanceState;
+import org.springframework.http.CacheControl;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,6 +22,14 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @ExceptionHandler(MaintenanceException.class)
+    public ResponseEntity<MaintenanceFailure> maintenance(MaintenanceException exception) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(CacheControl.noStore())
+                .body(new MaintenanceFailure(exception.getMessage(), "MAINTENANCE", exception.getMaintenance()));
+    }
+
+    public record MaintenanceFailure(String message, String code, MaintenanceState maintenance) {}
+
     @ExceptionHandler(ApplicationException.class)
     public ResponseEntity<ApiErrorResponse> handleApplicationException(ApplicationException exception) {
         HttpStatus status = switch (exception.getError()) {

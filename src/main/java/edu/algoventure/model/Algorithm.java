@@ -23,7 +23,7 @@ public class Algorithm {
     private String id;
     @Column(name = "topic_id", nullable = false, length = 40)
     private String topicId;
-    @Column(nullable = false, length = 100)
+    @Column(nullable = false, length = 100, updatable = false)
     private String name;
     @Column(nullable = false, length = 20)
     private AlgorithmDifficulty difficulty;
@@ -32,8 +32,7 @@ public class Algorithm {
     @Column(nullable = false, columnDefinition = "text")
     private String config;
 
-    public void configure(String name, AlgorithmDifficulty difficulty, AlgorithmStatus status, String config) {
-        this.name = name;
+    public void configure(AlgorithmDifficulty difficulty, AlgorithmStatus status, String config) {
         this.difficulty = difficulty;
         this.status = status;
         this.config = config;

@@ -32,6 +32,7 @@ public interface AdminService {
     void lockUser(Authentication a, String id);
     void unlockUser(Authentication a, String id);
     void deactivateUser(Authentication a, String id);
+    void reactivateUser(Authentication a, String id);
     AccountResponse changeUserRole(Authentication a, String id, UserRole role);
 
     AccountResponse updateMyProfile(Authentication a, UpdateAdminProfileRequest v);

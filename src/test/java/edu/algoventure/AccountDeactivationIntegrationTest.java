@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.enums.UserStatus;
 import edu.algoventure.exception.ApplicationException;
+import edu.algoventure.exception.ApplicationError;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminService;
 import jakarta.persistence.EntityManager;
@@ -153,7 +154,7 @@ class AccountDeactivationIntegrationTest {
         accounts.updateStatus(accounts.byEmail("admin@algoventure.edu").id(), UserStatus.SUSPENDED);
         var caller = new UsernamePasswordAuthenticationToken("admin@algoventure.edu", null, List.of());
         var denied = assertThrows(ApplicationException.class, () -> adminService.deactivateUser(caller, target));
-        assertEquals("Phải giữ ít nhất một Admin đang hoạt động.", denied.getMessage());
+        assertEquals(ApplicationError.ACCESS_DENIED, denied.getError());
         assertEquals("Active", accounts.byId(target).status());
         assertEquals(0, auditCount(target));
     }

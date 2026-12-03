@@ -1009,7 +1009,7 @@ class SharedGameIntegrationTest {
     var config = Map.of("timeLimit", 137, "timeLimitsByDifficulty", Map.of("easy", 154, "hard", 84),
         "hintsAllowed", false, "prerequisites", List.of("linear"), "sortOrder", "descending");
     var saved = mvc.perform(put("/api/admin/algorithms/insertion").session(admin).with(csrf())
-        .contentType("application/json").content(body(Map.of("name", "Insertion Lab", "difficulty", "Medium",
+        .contentType("application/json").content(body(Map.of("difficulty", "Medium",
             "status", "Published", "config", config)))).andExpect(status().isOk()).andReturn();
     var row = rowWith(json.readTree(saved.getResponse().getContentAsString()), "id", "insertion");
     assertEquals(json.valueToTree(config.get("timeLimitsByDifficulty")), row.path("config").path("timeLimitsByDifficulty"));
@@ -1022,7 +1022,7 @@ class SharedGameIntegrationTest {
 
     String token = bearer(register("lesson-config@example.test"));
     var rule = lessonRule(getState(token), "insertion");
-    assertEquals("Insertion Lab", rule.path("name").asText());
+    assertEquals("Insertion Sort", rule.path("name").asText());
     assertEquals("Medium", rule.path("difficulty").asText());
     assertTrue(rule.path("published").asBoolean());
     assertEquals(137, rule.path("timeLimit").asInt());
@@ -1050,7 +1050,7 @@ class SharedGameIntegrationTest {
       var config = Map.of("timeLimit", 60, "timeLimitsByDifficulty", overrides,
           "hintsAllowed", true, "prerequisites", List.of());
       var saved = mvc.perform(put("/api/admin/algorithms/" + lesson).session(admin).with(csrf())
-          .contentType("application/json").content(body(Map.of("name", lesson, "difficulty", "Easy",
+          .contentType("application/json").content(body(Map.of("difficulty", "Easy",
               "status", "Published", "config", config)))).andExpect(status().isOk()).andReturn();
       var row = rowWith(json.readTree(saved.getResponse().getContentAsString()), "id", lesson);
       assertTrue(row.path("hasDifficultyTimeLimits").asBoolean());
@@ -1787,7 +1787,7 @@ class SharedGameIntegrationTest {
     var config = Map.of("timeLimit", 300, "starThresholds", List.of(100, 200, 300),
         "hintsAllowed", true, "prerequisites", prerequisites);
     mvc.perform(put("/api/admin/algorithms/{lesson}", lesson).session(admin).with(csrf())
-        .contentType("application/json").content(body(Map.of("name", lesson, "difficulty", "Hard",
+        .contentType("application/json").content(body(Map.of("difficulty", "Hard",
             "status", publication, "config", config)))).andExpect(status().isOk());
   }
 
