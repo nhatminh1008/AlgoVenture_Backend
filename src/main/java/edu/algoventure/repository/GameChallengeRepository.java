@@ -32,19 +32,20 @@ public interface GameChallengeRepository extends JpaRepository<GameChallenge, St
     }
 
     @Query(value = """
-            select challenge.assignment_id as "assignmentId", challenge.lesson_id as "lessonId",
+            select challenge.user_id as "userId", challenge.assignment_id as "assignmentId", challenge.lesson_id as "lessonId",
                    max(challenge.issued_at) as "latestIssuedAt",
                    max(result.time_score) as score, max(result.earned_at) as "latestGradedAt"
               from game_challenges challenge
               left join game_stage_scores result on result.user_id = challenge.user_id
                    and result.client_attempt_id = challenge.id and result.lesson_id = challenge.lesson_id
                    and result.terminal
-             where challenge.user_id = :userId and challenge.assignment_id in (:assignmentIds)
-             group by challenge.assignment_id, challenge.lesson_id
+             where challenge.user_id in (:userIds) and challenge.assignment_id in (:assignmentIds)
+             group by challenge.user_id, challenge.assignment_id, challenge.lesson_id
             """, nativeQuery = true)
-    List<AssignedPracticeStart> findAssignedPracticeStarts(String userId, List<String> assignmentIds);
+    List<AssignedPracticeStart> findAssignedPracticeStarts(List<String> userIds, List<String> assignmentIds);
 
     interface AssignedPracticeStart {
+        String getUserId();
         String getAssignmentId();
         String getLessonId();
         Instant getLatestIssuedAt();

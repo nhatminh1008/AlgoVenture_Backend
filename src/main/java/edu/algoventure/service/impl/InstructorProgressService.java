@@ -14,16 +14,11 @@ import edu.algoventure.model.Assignment;
 import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.model.Quiz;
-import edu.algoventure.repository.AcceptedAttemptRepository;
-import edu.algoventure.repository.AcceptedAttemptRepository.AssignmentLessonScore;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.repository.EnrollmentRepository.ReportStudent;
-import edu.algoventure.repository.GameChallengeRepository;
-import edu.algoventure.repository.GameChallengeRepository.AssignedPracticeStart;
 import edu.algoventure.repository.LearningAttemptRepository;
-import edu.algoventure.repository.LearningAttemptRepository.AssignedPracticeAttempt;
 import edu.algoventure.repository.LearningAttemptRepository.ClassroomPractice;
 import edu.algoventure.repository.LearningAttemptRepository.PracticeAttemptRow;
 import edu.algoventure.repository.LearningInteractionRepository;
@@ -31,7 +26,6 @@ import edu.algoventure.repository.QuizAttemptRepository;
 import edu.algoventure.repository.QuizAttemptRepository.QuizStatisticsRow;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.AccountService;
-import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.PortalService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -53,10 +47,11 @@ import java.util.Objects;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static edu.algoventure.dto.response.InstructorProgressResponse.*;
 import static edu.algoventure.service.impl.InstructorProgressRules.*;
+import static edu.algoventure.service.impl.InstructorPracticeProgress.practiceCompletion;
+import static edu.algoventure.service.impl.InstructorPracticeProgress.practiceLessonIds;
 
 @Service
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -71,12 +66,11 @@ public class InstructorProgressService {
     private final EnrollmentRepository enrollments;
     private final AssignmentRepository assignments;
     private final CompletionRecordRepository completions;
-    private final AcceptedAttemptRepository acceptedAttempts;
     private final QuizRepository quizzes;
     private final QuizAttemptRepository attempts;
     private final LearningAttemptRepository learningAttempts;
     private final LearningInteractionRepository learningInteractions;
-    private final GameChallengeRepository challenges;
+    private final InstructorPracticeProgress practiceProgress;
 
     public StudentReport student(Authentication auth, String classId, String enrollmentId, String quizId) {
         var classroom = ownedClass(auth, classId);
@@ -88,7 +82,7 @@ public class InstructorProgressService {
         var records = assignmentIds.isEmpty() ? Map.<String, List<CompletionRecord>>of()
                 : completions.findAllByAssignmentIdInAndUserIdIn(assignmentIds, List.of(student.getUserId())).stream()
                         .collect(Collectors.groupingBy(CompletionRecord::getAssignmentId));
-        var practiceMarks = practiceMarks(student.getUserId(), assignmentIds);
+        var practiceMarks = practiceProgress.marks(List.of(student.getUserId()), assignmentIds);
         var practice = new ArrayList<AssignmentProgress>();
         var assignmentItems = new LinkedHashMap<String, List<PracticeCompletion>>();
         for (var assignment : assigned) {
@@ -96,7 +90,7 @@ public class InstructorProgressService {
             var completed = completionTimes(records.getOrDefault(assignment.getId(), List.of()));
             practice.add(assignmentProgress(assignment, lessons, completed, archived, now));
             assignmentItems.put(assignment.getId(), lessons.stream()
-                    .map(id -> practiceCompletion(assignment.getId(), id, completed.get(id), practiceMarks)).toList());
+                    .map(id -> practiceCompletion(student.getUserId(), assignment.getId(), id, completed.get(id), practiceMarks)).toList());
         }
         var classQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream()
                 .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT && quiz.includesRecipient(student.getUserId())).toList();
@@ -123,9 +117,9 @@ public class InstructorProgressService {
         var lessonIds = lessonIds(portal, assignment);
         var configurations = portal.decode(assignment.getLessonConfigs(),
                 new TypeReference<Map<String, Map<String, Object>>>() {});
-        var practiceMarks = practiceMarks(student.getUserId(), List.of(assignmentId));
+        var practiceMarks = practiceProgress.marks(List.of(student.getUserId()), List.of(assignmentId));
         var items = lessonIds.stream().map(id -> {
-            var progress = practiceCompletion(assignmentId, id, completed.get(id), practiceMarks);
+            var progress = practiceCompletion(student.getUserId(), assignmentId, id, completed.get(id), practiceMarks);
             return new PracticeItem(id, progress.completedAt(), configurations.getOrDefault(id, Map.of()), progress.score(),
                     progress.status(), progress.latestAttemptAt(), progress.hasAttemptHistory());
         }).toList();
@@ -198,55 +192,6 @@ public class InstructorProgressService {
         private PracticeContext practiceContext(String lessonId) {
             return new PracticeContext(classroom.getName(), studentIdentity(student), assignment.getTitle(), lessonId);
         }
-    }
-
-    private record PracticeKey(String assignmentId, String lessonId) {}
-
-    private record PracticeMarks(Map<PracticeKey, AssignmentLessonScore> scores, Map<PracticeKey, AssignedPracticeStart> starts,
-            Map<PracticeKey, AssignedPracticeAttempt> attempts) {}
-
-    private PracticeMarks practiceMarks(String userId, List<String> assignmentIds) {
-        if (assignmentIds.isEmpty()) return new PracticeMarks(Map.of(), Map.of(), Map.of());
-        var scores = acceptedAttempts.findBestAssignmentScores(userId, assignmentIds).stream()
-                .collect(Collectors.toMap(row -> new PracticeKey(row.getAssignmentId(), row.getLessonId()), Function.identity()));
-        var starts = challenges.findAssignedPracticeStarts(userId, assignmentIds).stream()
-                .collect(Collectors.toMap(row -> new PracticeKey(row.getAssignmentId(), row.getLessonId()), Function.identity()));
-        var attempts = learningAttempts.findLatestAssignedPracticeAttempts(userId, assignmentIds).stream()
-                .collect(Collectors.toMap(row -> new PracticeKey(row.getAssignmentId(), row.getLessonId()), Function.identity()));
-        return new PracticeMarks(scores, starts, attempts);
-    }
-
-    private PracticeCompletion practiceCompletion(String assignmentId, String lessonId, Instant completedAt, PracticeMarks marks) {
-        var keys = practiceLessonIds(lessonId).stream().map(id -> new PracticeKey(assignmentId, id)).toList();
-        var accepted = keys.stream().map(marks.scores()::get).filter(Objects::nonNull).toList();
-        var starts = keys.stream().map(marks.starts()::get).filter(Objects::nonNull).toList();
-        var recorded = keys.stream().map(marks.attempts()::get).filter(Objects::nonNull).toList();
-        var latest = recorded.stream().max(Comparator.comparing(AssignedPracticeAttempt::getLatestAttemptAt)).orElse(null);
-        Integer score = accepted.stream().map(AssignmentLessonScore::getScore).max(Integer::compareTo).orElse(null);
-        if (score == null) {
-            score = Stream.concat(starts.stream().map(AssignedPracticeStart::getScore),
-                            recorded.stream().map(AssignedPracticeAttempt::getLegacyScore))
-                    .filter(Objects::nonNull).max(Integer::compareTo).orElse(null);
-        }
-        Instant latestAttemptAt = Stream.of(Stream.of(completedAt, latest == null ? null : latest.getLatestAttemptAt()),
-                        accepted.stream().map(AssignmentLessonScore::getLatestGradedAt),
-                        starts.stream().flatMap(row -> Stream.of(row.getLatestIssuedAt(), row.getLatestGradedAt())))
-                .flatMap(Function.identity()).filter(Objects::nonNull).max(Instant::compareTo).orElse(null);
-        PracticeStatus status;
-        if (completedAt != null) status = PracticeStatus.COMPLETED;
-        else if (score != null) status = PracticeStatus.GRADED;
-        else if (latest == null) status = starts.isEmpty() ? PracticeStatus.NOT_STARTED : PracticeStatus.STARTED;
-        else status = switch (AttemptStatus.fromValue(latest.getStatus())) {
-            case COMPLETED -> PracticeStatus.ATTEMPTED;
-            case TIMED_OUT -> PracticeStatus.TIMED_OUT;
-            case ABANDONED -> PracticeStatus.ABANDONED;
-            case IN_PROGRESS -> PracticeStatus.STARTED;
-        };
-        return new PracticeCompletion(lessonId, completedAt, score, status, latestAttemptAt, latest != null);
-    }
-
-    private static List<String> practiceLessonIds(String lessonId) {
-        return Stream.concat(Stream.of(lessonId), CatalogService.currentLessons(lessonId).stream()).distinct().toList();
     }
 
     private static PracticeEvidence practiceEvidence(String lessonId, List<ClassroomPractice> practice) {

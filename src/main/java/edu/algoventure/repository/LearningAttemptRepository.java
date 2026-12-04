@@ -61,25 +61,26 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
     }
 
     @Query(value = """
-            select distinct on (metadata."assignmentId", attempt.lesson_id)
-                   metadata."assignmentId" as "assignmentId", attempt.lesson_id as "lessonId",
+            select distinct on (attempt.user_id, metadata."assignmentId", attempt.lesson_id)
+                   attempt.user_id as "userId", metadata."assignmentId" as "assignmentId", attempt.lesson_id as "lessonId",
                    greatest(attempt.received_at, attempt.updated_at) as "latestAttemptAt", attempt.status,
                    max(coalesce(cast(cast(attempt.finalized_legacy_score as jsonb) ->> 'timeScore' as integer),
                                 cast(cast(attempt.finalized_legacy_score as jsonb) ->> 'score' as integer)))
-                       over (partition by metadata."assignmentId", attempt.lesson_id) as "legacyScore"
+                       over (partition by attempt.user_id, metadata."assignmentId", attempt.lesson_id) as "legacyScore"
               from learning_attempts attempt
               cross join lateral jsonb_to_record(cast(attempt.metadata as jsonb))
                    as metadata(source text, "assignmentId" text, activity text, mode text)
-             where attempt.user_id = :userId
+             where attempt.user_id in (:userIds)
                and metadata.source = 'classroom' and metadata."assignmentId" in (:assignmentIds)
                and metadata.activity is distinct from 'supplementary'
                and metadata.mode is distinct from 'demo'
-             order by metadata."assignmentId", attempt.lesson_id,
+             order by attempt.user_id, metadata."assignmentId", attempt.lesson_id,
                    greatest(attempt.received_at, attempt.updated_at) desc, attempt.client_attempt_id desc
             """, nativeQuery = true)
-    List<AssignedPracticeAttempt> findLatestAssignedPracticeAttempts(String userId, List<String> assignmentIds);
+    List<AssignedPracticeAttempt> findLatestAssignedPracticeAttempts(List<String> userIds, List<String> assignmentIds);
 
     interface AssignedPracticeAttempt {
+        String getUserId();
         String getAssignmentId();
         String getLessonId();
         Instant getLatestAttemptAt();

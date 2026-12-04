@@ -18,4 +18,5 @@ public class StudentProgressResponse {
   int overdueAssignments;
   int overdueQuizzes;
   LocalDate nextDue;
+  int overduePracticeItems;
 }

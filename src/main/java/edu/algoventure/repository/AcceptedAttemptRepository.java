@@ -23,17 +23,18 @@ public interface AcceptedAttemptRepository extends JpaRepository<AcceptedAttempt
   List<AcceptedAttempt> findAssignmentReceipts(String userId, List<String> assignmentIds);
 
   @Query("""
-      select attempt.assignmentId as assignmentId, attempt.lessonId as lessonId,
+      select attempt.userId as userId, attempt.assignmentId as assignmentId, attempt.lessonId as lessonId,
              max(coalesce(attempt.timeScore, attempt.score)) as score, max(attempt.completedAt) as latestGradedAt
       from AcceptedAttempt attempt
-      where attempt.userId = :userId and attempt.assignmentId in :assignmentIds
+      where attempt.userId in :userIds and attempt.assignmentId in :assignmentIds
         and attempt.receiptRecorded = true and attempt.completedAt is not null
         and (attempt.timeScore is not null or attempt.score is not null)
-      group by attempt.assignmentId, attempt.lessonId
+      group by attempt.userId, attempt.assignmentId, attempt.lessonId
       """)
-  List<AssignmentLessonScore> findBestAssignmentScores(String userId, List<String> assignmentIds);
+  List<AssignmentLessonScore> findBestAssignmentScores(List<String> userIds, List<String> assignmentIds);
 
   interface AssignmentLessonScore {
+    String getUserId();
     String getAssignmentId();
     String getLessonId();
     Integer getScore();

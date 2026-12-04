@@ -89,6 +89,37 @@ class InstructorProgressIntegrationTest {
     }
 
     @Test
+    void countsOverduePracticeItemsPerStudentUsingReportedStatuses() throws Exception {
+        session = login(INSTRUCTOR, "Instructor@Test123");
+        String owner = accounts.byEmail(INSTRUCTOR).id();
+        String first = createAccount("overdue-first@algoventure.edu", UserRole.LEARNER);
+        String second = createAccount("overdue-second@algoventure.edu", UserRole.LEARNER);
+        String classId = classroom(owner, "Overdue practice");
+        String firstEnrollment = enroll(classId, first);
+        String secondEnrollment = enroll(classId, second);
+        var set = assignment(classId, owner, "Overdue set", AssignmentStatus.ACTIVE, first, PAST_DUE,
+                "[\"bubble\",\"insertion\",\"selection\",\"merge\"]");
+        set.updateDraft(AssignmentStatus.ACTIVE, PAST_DUE, List.of(first, second));
+        em.persist(CompletionRecord.assignment(id(), set.getId(), first, "bubble", FIRST.toInstant()));
+        var attempt = new LearningAttempt(first, id(), "insertion",
+                json.writeValueAsString(Map.of("assignmentId", set.getId(), "source", "classroom")), FIRST.toInstant());
+        attempt.acknowledge(AttemptStatus.TIMED_OUT, 1, null);
+        em.persist(attempt);
+        quiz(classId, "Overdue quiz", QuizStatus.PUBLISHED, PAST_DUE);
+        em.flush();
+
+        report("/state").andExpect(status().isOk())
+                .andExpect(jsonPath("$.students[?(@.id == '%s')].overduePracticeItems", firstEnrollment).value(contains(2)))
+                .andExpect(jsonPath("$.students[?(@.id == '%s')].overduePracticeItems", secondEnrollment).value(contains(4)))
+                .andExpect(jsonPath("$.students[?(@.id == '%s')].overdueQuizzes", firstEnrollment).value(contains(1)));
+        report(student(classId, firstEnrollment) + "/progress").andExpect(status().isOk())
+                .andExpect(jsonPath("$.assignmentItems['%s'][0].status", set.getId()).value("COMPLETED"))
+                .andExpect(jsonPath("$.assignmentItems['%s'][1].status", set.getId()).value("TIMED_OUT"))
+                .andExpect(jsonPath("$.assignmentItems['%s'][2].status", set.getId()).value("NOT_STARTED"))
+                .andExpect(jsonPath("$.assignmentItems['%s'][3].status", set.getId()).value("NOT_STARTED"));
+    }
+
+    @Test
     void reportsUseRecipientsEnrollmentScopeAndSavedQuizEvidence() throws Exception {
         session = login(INSTRUCTOR, "Instructor@Test123");
         String owner = accounts.byEmail(INSTRUCTOR).id();
