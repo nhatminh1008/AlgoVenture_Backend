@@ -26,6 +26,7 @@ import edu.algoventure.service.ClassroomService;
 import java.time.LocalDate;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -119,7 +120,8 @@ class GameplayLoggingIntegrationTest {
       for (int level = 0; level < 3; level++) {
         var issued = json.readTree(mvc.perform(post("/api/game/me/graph-challenges")
             .header("Authorization", token).param("lessonId", lesson).param("level", Integer.toString(level))
-            .param("client", "unity").param("randomInput", "true"))
+            .param("client", "unity").param("randomInput", "true")
+            .param("dijkstraNumberLine", Boolean.toString("dijkstra".equals(lesson))))
             .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
         var row = challenges.findById(issued.path("clientAttemptId").asText()).orElseThrow();
         assertEquals(List.of("easy", "medium", "hard").get(level), row.getDifficulty());
@@ -128,6 +130,10 @@ class GameplayLoggingIntegrationTest {
         var parsed = json.treeToValue(board, GraphTrace.Board.class);
         assertTrue(GraphTrace.validBoard(lesson, parsed));
         assertEquals(GraphTrace.board(lesson, level).edges().size(), parsed.edges().size());
+        if ("dijkstra".equals(lesson)) {
+          assertEquals(level == 2, parsed.dijkstraTraceBack());
+          assertTrue(parsed.edges().stream().allMatch(edge -> edge.weight() >= 1 && edge.weight() <= 9));
+        }
         if ("graph-basics".equals(lesson)) {
           var reachable = new HashSet<Integer>();
           reachable.add(0);
@@ -145,6 +151,105 @@ class GameplayLoggingIntegrationTest {
         }
       }
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void assignedDijkstraDeductsVerifiedMistakesOnceAcrossRepeatedUploads(boolean traceBack) throws Exception {
+    String email = "assigned.dijkstra.number-line." + traceBack + "@example.test";
+    String token = register(email);
+    String learner = accounts.byEmail(email).id();
+    String teacher = fixtures.scalar("SELECT id FROM app_users WHERE email='instructor@algoventure.edu'", String.class);
+    String classroom = classrooms.save(teacher, null,
+        new SaveClassroomRequest("Dijkstra", "", ClassroomLevel.BASIC)).getId();
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", UUID.randomUUID().toString(), classroom, learner);
+    String assignment = assignments.save(teacher, null, new SaveAssignmentRequest(classroom, "Dijkstra", "",
+        AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("dijkstra"),
+        Map.of("dijkstra", new AssignmentLessonConfigRequest(80, GameDifficulty.HARD, null)))).getId();
+    var request = post("/api/game/me/graph-challenges").header("Authorization", token)
+        .param("lessonId", "dijkstra").param("client", "unity").param("level", "2").param("randomInput", "true")
+        .param("dijkstraNumberLine", "true").param("assignmentId", assignment);
+    if (!traceBack) request.param("dijkstraTraceBack", "false");
+    var issued = json.readTree(mvc.perform(request).andExpect(status().isCreated())
+        .andExpect(jsonPath("$.timeLimitSeconds").value(80)).andReturn().getResponse().getContentAsString());
+    var id = UUID.fromString(issued.path("clientAttemptId").asText());
+    var input = issued.path("graph");
+    var board = json.treeToValue(input, GraphTrace.Board.class);
+    assertEquals(traceBack, board.dijkstraTraceBack());
+    fixtures.update("UPDATE game_challenges SET issued_at=issued_at-interval '10 seconds' WHERE id=?", id.toString());
+
+    var events = new ArrayList<Map<String, Object>>();
+    var proof = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    int[] distance = new int[7], parent = new int[7];
+    boolean[] settled = new boolean[7];
+    Arrays.fill(distance, Integer.MAX_VALUE);
+    distance[0] = 0;
+    boolean triedMistakes = false;
+    while (!settled[6]) {
+      int current = -1;
+      for (int v = 0; v < 7; v++)
+        if (!settled[v] && (current == -1 || distance[v] < distance[current])) current = v;
+      assertNotEquals(Integer.MAX_VALUE, distance[current]);
+      settled[current] = true;
+      proof.add(Map.of("action", "settle", "index", current));
+      events.add(action(events.size() + 1, "settle", current, null, "accepted"));
+      if (current == 6) break;
+      for (var edge : board.edges()) {
+        int next = edge.from() == current ? edge.to() : edge.to() == current ? edge.from() : -1;
+        if (next < 0 || settled[next]) continue;
+        int trial = distance[current] + edge.weight();
+        if (!triedMistakes) events.add(action(events.size() + 1, "drop-distance", next, trial - 1, "rejected"));
+        events.add(action(events.size() + 1, "drop-distance", next, trial, "accepted"));
+        if (!triedMistakes) events.add(action(events.size() + 1, "keep-distance", next, null, "rejected"));
+        triedMistakes = true;
+        boolean improves = trial < distance[next];
+        events.add(action(events.size() + 1, improves ? "update-distance" : "keep-distance", next, null, "accepted"));
+        if (improves) {
+          distance[next] = trial;
+          parent[next] = current;
+        }
+      }
+    }
+    int mistakes = 2;
+    if (traceBack) {
+      events.add(action(events.size() + 1, "trace-parent", 6, null, "rejected"));
+      for (int vertex = 6; vertex != 0; vertex = parent[vertex])
+        events.add(action(events.size() + 1, "trace-parent", parent[vertex], null, "accepted"));
+      mistakes++;
+    }
+    var completed = timedLifecycle(events.size() + 1, "completed", 10_000);
+    completed.put("elapsedMs", 10_000);
+    int expected = LessonTiming.score(10_000, 80, mistakes);
+    completed.put("clientTimeScore", expected);
+    events.add(completed);
+
+    var claim = Map.of("clientAttemptId", id, "assignmentId", assignment, "lessonId", "dijkstra", "stage", 1, "actions", proof);
+    var report = payload("dijkstra", input, events.subList(0, 4));
+    report.put("assignmentId", assignment);
+    report.put("difficulty", "hard");
+    report.put("serverChallengeId", id);
+    report.put("source", "classroom");
+    report.put("timingRulesVersion", 1);
+    upload(token, id, report).andExpect(status().isOk());
+    mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+        .content(json.writeValueAsString(claim))).andExpect(status().isServiceUnavailable());
+    report.put("events", events);
+    upload(token, id, report).andExpect(status().isOk());
+    upload(token, id, report).andExpect(status().isOk());
+
+    var rows = read(token, id, "").path("events");
+    assertEquals(events.size(), rows.size());
+    assertTrue(rows.get(rows.size() - 1).path("evaluation").path("completionVerified").asBoolean());
+    assertEarned(id, 3, expected);
+    assertEquals(mistakes, fixtures.scalar("SELECT verified_errors FROM game_stage_scores WHERE client_attempt_id=?", Integer.class, id.toString()));
+    assertEquals(proof.size(), fixtures.scalar("SELECT valid_moves FROM game_stage_scores WHERE client_attempt_id=?", Integer.class, id.toString()));
+    for (int replay = 0; replay < 2; replay++)
+      mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+          .content(json.writeValueAsString(claim))).andExpect(status().isOk())
+          .andExpect(jsonPath("$.attemptScore.timeScore").value(expected));
+    assertEquals(1, fixtures.scalar("SELECT count(*) FROM completion_records WHERE user_id=? AND assignment_id=? AND award_recorded",
+        Integer.class, learner, assignment));
   }
 
   @ParameterizedTest

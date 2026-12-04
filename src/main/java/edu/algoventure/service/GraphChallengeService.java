@@ -39,7 +39,7 @@ public class GraphChallengeService {
     @Transactional
     public IssuedGraphChallenge issue(Authentication auth, String lessonId, String assignmentId, String client, int level,
                                       boolean randomInput, boolean manualDiscovery, boolean dfsStack, int dfsStackVersion,
-                                      String exerciseId) {
+                                      boolean dijkstraNumberLine, boolean dijkstraTraceBack, String exerciseId) {
         if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -74,6 +74,13 @@ public class GraphChallengeService {
             board = new GraphTrace.Board(board.edges(), board.budget(), manual, null, dfsStackVersion);
         else if (!web && "graph-basics".equals(lessonId))
             board = new GraphTrace.Board(board.edges(), board.budget(), board.manualDiscovery(), GraphTrace.ROAD_ACTION_VERSION);
+        else if ("dijkstra".equals(lessonId)) {
+            var numberLineBoard = new GraphTrace.Board(board.edges(), board.budget(), false, null, null,
+                    level == 2 && dijkstraTraceBack);
+            if (!GraphTrace.validBoard(lessonId, numberLineBoard))
+                throw ApplicationException.validationFailed("Đề Dijkstra phải có trọng số cạnh từ 1 đến 9.");
+            board = dijkstraNumberLine && generated ? numberLineBoard : new GraphTrace.Board(board.edges(), board.budget());
+        }
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit, exerciseId));
         return new IssuedGraphChallenge(id, limit, generated ? board : null);
     }

@@ -69,15 +69,20 @@ final class GameplaySnapshotNormalizer {
             }
             normalized.set("input", json.valueToTree(values));
         } else if (GraphTrace.supports(lesson)) {
+            if (value.hasNonNull("dijkstraTraceBack") && !value.path("dijkstraTraceBack").isBoolean()) return null;
             var board = json.convertValue(value, GraphTrace.Board.class);
             if (!GraphTrace.validBoard(lesson, board)) return null;
             var edges = board.edges().stream().sorted(Comparator.comparingInt(GraphTrace.Edge::from).thenComparingInt(GraphTrace.Edge::to)).toList();
-            if (!serverInput && java.util.stream.IntStream.range(0, 3).noneMatch(level -> {
-                var preset = GraphTrace.board(lesson, level);
-                return board.budget() == preset.budget() && edges.size() == preset.edges().size()
-                        && edges.containsAll(preset.edges());
-            })) return null;
-            return json.valueToTree(new GraphTrace.Board(edges, board.budget(), board.manualDiscovery(), null, board.dfsStackVersion()));
+            if (!serverInput) {
+                boolean presetMatches = java.util.stream.IntStream.range(0, 3).anyMatch(level ->
+                        (!Boolean.TRUE.equals(board.dijkstraTraceBack()) || level == 2)
+                                && matchesGraphPreset(board.budget(), edges, GraphTrace.board(lesson, level)));
+                boolean legacyHard = "dijkstra".equals(lesson) && board.dijkstraTraceBack() == null
+                        && matchesGraphPreset(board.budget(), edges, GraphTrace.legacyDijkstraHardBoard());
+                if (!presetMatches && !legacyHard) return null;
+            }
+            return json.valueToTree(new GraphTrace.Board(edges, board.budget(), board.manualDiscovery(), null,
+                    board.dfsStackVersion(), board.dijkstraTraceBack()));
         } else if (LinkedStructureTrace.supports(lesson)) {
             if (value.has("stage") && value.path("stage").asInt(-1) != stage) return null;
             var preset = LinkedStructureTrace.preset(lesson, stage);
@@ -180,6 +185,10 @@ final class GameplaySnapshotNormalizer {
             if (!MatrixTrace.validatePrefix(lesson, normalized, List.of())) return null;
         } else return null;
         return normalized;
+    }
+
+    private static boolean matchesGraphPreset(int budget, List<GraphTrace.Edge> edges, GraphTrace.Board preset) {
+        return budget == preset.budget() && edges.size() == preset.edges().size() && edges.containsAll(preset.edges());
     }
 
     private static boolean validTraversalNodes(JsonNode nodes, int count, boolean randomRules) {

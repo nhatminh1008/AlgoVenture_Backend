@@ -199,6 +199,12 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId, lesson, request.getAssignmentId())
         .orElse(null);
     if (challenge == null) return;
+    if ("dijkstra".equals(lesson)
+        && portal.decode(challenge.getInputJson(), JsonNode.class).hasNonNull("dijkstraTraceBack")) {
+      if (status == null || status == AttemptStatus.IN_PROGRESS)
+        throw ApplicationException.serviceUnavailable("Nhật ký Dijkstra đang chờ đồng bộ. Vui lòng thử lại.");
+      throw ApplicationException.validationFailed("Máy chủ chưa xác minh các thao tác Dijkstra của lượt chơi.");
+    }
     boolean treeTraversal = TreeTraversalTrace.supports(lesson);
     JsonNode issuedInput = courseOnMap || treeTraversal ? portal.decode(challenge.getInputJson(), JsonNode.class) : null;
     if ((courseOnMap && issuedInput.path("stageTimeLimits").isArray())

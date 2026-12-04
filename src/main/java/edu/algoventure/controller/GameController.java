@@ -185,10 +185,12 @@ public class GameController {
                                                                                           @RequestParam(defaultValue = "false") boolean manualDiscovery,
                                                                                           @RequestParam(defaultValue = "false") boolean dfsStack,
                                                                                           @RequestParam(defaultValue = "1") int dfsStackVersion,
+                                                                                          @RequestParam(defaultValue = "false") boolean dijkstraNumberLine,
+                                                                                          @RequestParam(defaultValue = "true") boolean dijkstraTraceBack,
             @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput,
-                        manualDiscovery, dfsStack, dfsStackVersion, exerciseId));
+                        manualDiscovery, dfsStack, dfsStackVersion, dijkstraNumberLine, dijkstraTraceBack, exerciseId));
     }
 
     // Cấp đề thử thách sắp xếp cho người chơi.

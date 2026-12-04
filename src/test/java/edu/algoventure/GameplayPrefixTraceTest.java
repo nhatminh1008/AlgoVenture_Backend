@@ -312,6 +312,22 @@ class GameplayPrefixTraceTest {
     }
   }
 
+  @Test void freshDijkstraBoardsKeepAllWeightsInRangeAtEveryDifficulty() {
+    for (int level = 0; level < 3; level++) {
+      var preset = GraphTrace.board("dijkstra", level);
+      assertTrue(preset.edges().stream().allMatch(edge -> edge.weight() >= 1 && edge.weight() <= 9));
+      for (int sample = 0; sample < 250; sample++) {
+        var board = GraphTrace.generate("dijkstra", level);
+        var numberLine = new GraphTrace.Board(board.edges(), board.budget(), false, null, null, level == 2);
+        assertTrue(GraphTrace.validBoard("dijkstra", numberLine), board::toString);
+        assertEquals(preset.edges().size(), board.edges().size());
+      }
+    }
+    var legacy = GraphTrace.legacyDijkstraHardBoard();
+    assertTrue(GraphTrace.validBoard("dijkstra", legacy));
+    assertFalse(GraphTrace.validBoard("dijkstra", new GraphTrace.Board(legacy.edges(), 0, false, null, null, true)));
+  }
+
   @Test void linkedPrefixesRetainOrderingAndReachabilityRules() {
     assertTrue(LinkedStructureTrace.validatePrefix("linked-list", 1, List.of(a("discover", 3))));
     assertFalse(LinkedStructureTrace.validatePrefix("linked-list", 1, List.of(a("discover", 3), a("discover", 3))));

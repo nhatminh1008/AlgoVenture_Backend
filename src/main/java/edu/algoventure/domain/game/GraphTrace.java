@@ -18,8 +18,10 @@ public final class GraphTrace {
     public static final int DFS_STACK_VERSION = 1;
     public static final int DFS_UNIQUE_STACK_VERSION = 2;
     public static final int DFS_PATH_STACK_VERSION = 3;
+    public static final int DIJKSTRA_MAX_WEIGHT = 9;
     private static final Set<String> LESSONS = Set.of("graph-basics", "bfs", "dfs", "dijkstra");
     private static final String FULL = "AB AC BD BE CE CF DE EG FG";
+    private static final String DIJKSTRA_HARD_EDGES = "AB4 AC2 BD3 BE1 CE5 CF4 DE2 EG5 FG1";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public record Edge(int from, int to, int weight) {
@@ -36,7 +38,12 @@ public final class GraphTrace {
     public record Board(List<Edge> edges, int budget,
                         @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean manualDiscovery,
                         @JsonInclude(JsonInclude.Include.NON_NULL) Integer roadActionVersion,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer dfsStackVersion) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer dfsStackVersion,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean dijkstraTraceBack) {
+        public Board(List<Edge> edges, int budget, boolean manualDiscovery, Integer roadActionVersion, Integer dfsStackVersion) {
+            this(edges, budget, manualDiscovery, roadActionVersion, dfsStackVersion, null);
+        }
+
         public Board(List<Edge> edges, int budget, boolean manualDiscovery, Integer roadActionVersion) {
             this(edges, budget, manualDiscovery, roadActionVersion, null);
         }
@@ -76,9 +83,13 @@ public final class GraphTrace {
             case "bfs" -> parseBoard(level == 0 ? "AB AC BD" : level == 1 ? "AB AC BE CE EG" : FULL, 0);
             case "dfs" -> parseBoard(level == 0 ? "AB BD DE" : level == 1 ? "AB AC BD CF" : FULL, 0);
             case "dijkstra" -> parseBoard(level == 0 ? "AB6 AC2 BC1 CE2 BE6 BG9 EG2" :
-                    level == 1 ? "AB4 AC2 BE1 CE5 EG3" : "AG12 AB4 AC2 BD3 BE1 CE5 CF4 DE2 EG5 FG1", 0);
+                    level == 1 ? "AB4 AC2 BE1 CE5 EG3" : "AG9 " + DIJKSTRA_HARD_EDGES, 0);
             default -> throw new IllegalArgumentException("Unsupported graph lesson");
         };
+    }
+
+    public static Board legacyDijkstraHardBoard() {
+        return parseBoard("AG12 " + DIJKSTRA_HARD_EDGES, 0);
     }
 
     private static Board parseBoard(String layout, int budget) {
@@ -111,7 +122,7 @@ public final class GraphTrace {
         for (int i = 1; i < labels.size(); i++) {
             int vertex = labels.get(i);
             int parent = labels.get(RANDOM.nextInt(weighted && vertex == 6 ? 1 : 0, i));
-            int weight = roads ? RANDOM.nextInt(1, 3) : weighted ? RANDOM.nextInt(1, 10) : 1;
+            int weight = roads ? RANDOM.nextInt(1, 3) : weighted ? RANDOM.nextInt(1, DIJKSTRA_MAX_WEIGHT + 1) : 1;
             treeDistances[vertex] = treeDistances[parent] + weight;
             var edge = new Edge(Math.min(vertex, parent), Math.max(vertex, parent), weight);
             selected.add(edge);
@@ -123,10 +134,10 @@ public final class GraphTrace {
             for (int to : labels) {
                 if (from >= to) continue;
                 boolean directGoal = weighted && from == 0 && to == 6;
-                if (directGoal && level < 2) continue;
-                int weight = roads ? RANDOM.nextInt(3, 13) : weighted ? RANDOM.nextInt(1, 10) : 1;
-                // The tree already gives a cheaper route to G through another vertex.
-                if (directGoal) weight = treeDistances[6] + RANDOM.nextInt(1, 4);
+                // A direct road to G is useful as a distractor only if the tree offers a cheaper route.
+                if (directGoal && (level < 2 || treeDistances[6] >= DIJKSTRA_MAX_WEIGHT)) continue;
+                int weight = roads ? RANDOM.nextInt(3, 13) :
+                        weighted ? RANDOM.nextInt(directGoal ? treeDistances[6] + 1 : 1, DIJKSTRA_MAX_WEIGHT + 1) : 1;
                 var edge = new Edge(from, to, weight);
                 if (!used.contains(edge.code())) extras.add(edge);
             }
@@ -141,13 +152,15 @@ public final class GraphTrace {
         if (board.edges() == null || board.edges().isEmpty() || board.edges().size() > 21
                 || board.manualDiscovery() && !supportsManualDiscovery(lesson)
                 || board.dfsStackVersion() != null && (!"dfs".equals(lesson)
-                    || !supportsDfsStackVersion(board.dfsStackVersion()))) return false;
+                    || !supportsDfsStackVersion(board.dfsStackVersion()))
+                || board.dijkstraTraceBack() != null && !"dijkstra".equals(lesson)) return false;
         var used = new HashSet<Integer>();
         boolean roads = "graph-basics".equals(lesson);
-        boolean weighted = roads || "dijkstra".equals(lesson);
+        int maxWeight = board.dijkstraTraceBack() != null ? DIJKSTRA_MAX_WEIGHT :
+                roads || "dijkstra".equals(lesson) ? 99 : 1;
         for (var edge : board.edges()) {
             if (edge == null || edge.from() < 0 || edge.from() >= edge.to() || edge.to() > 6
-                    || edge.weight() < 1 || edge.weight() > (weighted ? 99 : 1) || !used.add(edge.code())) return false;
+                    || edge.weight() < 1 || edge.weight() > maxWeight || !used.add(edge.code())) return false;
         }
         var vertices = vertexIds(board);
         if (!vertices.contains(0) || "dijkstra".equals(lesson) && !vertices.contains(6)

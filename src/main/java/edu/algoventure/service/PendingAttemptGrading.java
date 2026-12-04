@@ -247,7 +247,7 @@ public class PendingAttemptGrading {
                         if (!grade.path("correct").asBoolean()) {
                             mistakes++;
                             roundMistakes++;
-                        } else if (!placement || !"check".equals(action)) {
+                        } else if (grade.path("countsAsMove").asBoolean(true) && (!placement || !"check".equals(action))) {
                             proof.add(new GameplayActionRequest(action, index));
                         }
                     } else if (!CONTROLS.contains(reason)) {

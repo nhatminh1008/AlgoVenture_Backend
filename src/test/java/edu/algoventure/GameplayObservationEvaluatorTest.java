@@ -84,6 +84,61 @@ class GameplayObservationEvaluatorTest {
     assertEquals(true, session.evaluate(event("dequeue", 2, null, "accepted")).get("correct"));
   }
 
+  @Test void dijkstraReplaysDropsComparisonsAndTheExactHardPredecessor() throws Exception {
+    var input = json.readTree("""
+        {"budget":0,"dijkstraTraceBack":true,"edges":[{"from":0,"to":1,"weight":8},{"from":0,"to":2,"weight":9},
+        {"from":1,"to":6,"weight":9},{"from":2,"to":6,"weight":8}]}
+        """);
+    var session = evaluator.start("dijkstra", 1, input, true);
+    assertEquals(true, session.evaluate(event("settle", 0, null, "accepted")).get("correct"));
+    assertEquals(false, session.evaluate(event("drop-distance", 1, 7, "accepted")).get("correct"));
+    assertEquals(false, session.evaluate(event("update-distance", 1, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("drop-distance", 1, 8, "accepted")).get("correct"));
+    assertEquals(false, session.evaluate(event("keep-distance", 1, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("update-distance", 1, null, "accepted")).get("correct"));
+    assertEquals(false, session.evaluate(event("settle", 1, null, "accepted")).get("correct"));
+
+    for (var action : List.of(new GameplayActionRequest("drop-distance", 2, 9),
+        new GameplayActionRequest("update-distance", 2), new GameplayActionRequest("settle", 1),
+        new GameplayActionRequest("drop-distance", 6, 17), new GameplayActionRequest("update-distance", 6),
+        new GameplayActionRequest("settle", 2), new GameplayActionRequest("drop-distance", 6, 17))) {
+      var grade = session.evaluate(event(action.action(), action.index(), action.target(), "accepted"));
+      assertEquals(true, grade.get("correct"), action.toString());
+      if (!"settle".equals(action.action())) assertEquals(false, grade.get("countsAsMove"));
+    }
+    assertEquals(false, session.evaluate(event("update-distance", 6, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("keep-distance", 6, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("settle", 6, null, "accepted")).get("correct"));
+    var completed = event(null, null, null, null);
+    completed.setKind("completed");
+    assertEquals(false, session.evaluate(completed).get("completionVerified"));
+    assertEquals(false, session.evaluate(event("trace-parent", 2, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("trace-parent", 1, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("trace-parent", 0, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(completed).get("completionVerified"));
+  }
+
+  @Test void localHardDijkstraAcceptsTheNumberLineWithoutManualTraceBack() {
+    var preset = GraphTrace.board("dijkstra", 2);
+    var input = json.valueToTree(new GraphTrace.Board(preset.edges(), 0, false, null, null, false));
+    var session = evaluator.start("dijkstra", 1, input, false);
+    assertEquals(true, session.evaluate(event("settle", 0, null, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("drop-distance", 6, 9, "accepted")).get("correct"));
+    assertEquals(true, session.evaluate(event("update-distance", 6, null, "accepted")).get("correct"));
+  }
+
+  @Test void legacyDijkstraHardSnapshotStillAcceptsItsOriginalSettleProof() {
+    var input = json.valueToTree(GraphTrace.legacyDijkstraHardBoard());
+    for (boolean issued : List.of(false, true)) {
+      var session = evaluator.start("dijkstra", 1, input, issued);
+      for (int vertex : List.of(0, 2, 1, 4, 5, 6))
+        assertEquals(true, session.evaluate(event("settle", vertex, null, "accepted")).get("correct"));
+      var completed = event(null, null, null, null);
+      completed.setKind("completed");
+      assertEquals(true, session.evaluate(completed).get("completionVerified"));
+    }
+  }
+
   @Test void missingInvalidAndPausedInputsRemainRawButNotTrainingEvidence() throws Exception {
     for (var input : List.of(json.readTree("{}"), json.readTree("{\"values\":[3,1],\"target\":1}"))) {
       var result = evaluator.start("binary", 1, input, false).evaluate(event("choose-middle", 0, null, "accepted"));

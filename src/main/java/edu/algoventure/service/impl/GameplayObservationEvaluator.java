@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.CollectionMixedTrace;
+import edu.algoventure.domain.game.DijkstraNumberLineTrace;
 import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.domain.game.MatrixTrace;
@@ -71,6 +72,7 @@ public class GameplayObservationEvaluator {
         private boolean treeCourseValid = true;
         private boolean matrixCourseValid;
         private CollectionMixedTrace.Placement placement;
+        private DijkstraNumberLineTrace dijkstra;
         private final List<GameplayActionRequest> accepted = new ArrayList<>();
         private final Set<String> answered = new HashSet<>();
         private final Map<String, Integer> opportunities = new LinkedHashMap<>();
@@ -108,6 +110,9 @@ public class GameplayObservationEvaluator {
                 unavailable = "missing_or_invalid_initial_state";
             }
             placement = null;
+            dijkstra = null;
+            if (input != null && input.hasNonNull("dijkstraTraceBack"))
+                dijkstra = new DijkstraNumberLineTrace(json.convertValue(input, GraphTrace.Board.class));
             if (input != null && CollectionMixedTrace.supports(lesson)) {
                 boolean queue = "queue-mixed".equals(lesson);
                 if (input.has("sortOrder"))
@@ -204,7 +209,7 @@ public class GameplayObservationEvaluator {
             Integer index = integer(event.getIndex(), event.getDetails(), "index");
             Integer target = Set.of("selection", "insertion").contains(lesson) ? null
                     : integer(event.getTarget(), event.getDetails(), "target");
-            if (!manualTreeActions && !MatrixTrace.supports(lesson)
+            if (!manualTreeActions && !MatrixTrace.supports(lesson) && dijkstra == null
                     && ("undone".equals(event.getClientOutcome()) || "undo".equals(event.getAction()))) {
                 int removed = -1;
                 for (int i = CollectionMixedTrace.supports(lesson) ? -1 : accepted.size() - 1; i >= 0; i--) {
@@ -251,6 +256,10 @@ public class GameplayObservationEvaluator {
                 state = positionState;
                 prefixLength = placement.moves();
                 correct = placement.apply(action);
+            } else if (dijkstra != null) {
+                correct = dijkstra.apply(action);
+                // Keep valid_moves comparable with attempts that report only settled vertices.
+                if (!"settle".equals(action.action())) result.put("countsAsMove", false);
             } else if (manualTreeActions) {
                 var expected = treeActions.get(treeStage - 1);
                 int decision = accepted.size() - treeStageStart;
@@ -321,6 +330,7 @@ public class GameplayObservationEvaluator {
         }
 
         private boolean completionVerified() {
+            if (dijkstra != null) return unavailable == null && dijkstra.finished();
             if (mapStage > 0) {
                 if (unavailable != null || input == null || !treeCourseValid) return false;
                 if (matrixBoards != null) return matrixCourseValid && MatrixTrace.verifies(lesson, input, accepted);

@@ -115,8 +115,8 @@ public class GameStageScores {
                 case "action" -> {
                     if (stageCleared) valid = false;
                     if (Boolean.TRUE.equals(grade.get("serverVerified")) && Boolean.TRUE.equals(grade.get("inputVerified"))) {
-                        if (Boolean.TRUE.equals(grade.get("correct"))) moves++;
-                        else mistakes++;
+                        if (!Boolean.TRUE.equals(grade.get("correct"))) mistakes++;
+                        else if (!Boolean.FALSE.equals(grade.get("countsAsMove"))) moves++;
                     } else if (!CONTROLS.contains(grade.get("reason"))) valid = false;
                 }
                 case "stage_completed", "stage", "completed" -> {
