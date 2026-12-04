@@ -20,6 +20,7 @@ import edu.algoventure.dto.response.AlgorithmResponse;
 import edu.algoventure.dto.response.AnalyticsCountsResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.AuditLogResponse;
+import edu.algoventure.dto.response.AuditLogPage;
 import edu.algoventure.dto.response.ClassMemberResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.FeatureResponse;
@@ -41,6 +42,7 @@ import edu.algoventure.repository.AuditEventRepository;
 import edu.algoventure.repository.ClassroomRepository;
 import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.repository.FeatureToggleRepository;
+import edu.algoventure.repository.LogSearch;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.SystemSettingRepository;
 import edu.algoventure.service.AccountService;
@@ -58,6 +60,7 @@ import edu.algoventure.service.ClassroomService;
 import edu.algoventure.service.PortalService;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.List;
 
@@ -73,6 +76,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class AdminServiceImpl implements AdminService {
     private static final String PLATFORM_NAME = "AlgoVenture";
+    private static final ZoneOffset VIETNAM_OFFSET = ZoneOffset.ofHours(7);
     private final PortalService store;
     private final AuditService auditService;
 
@@ -398,13 +402,29 @@ public class AdminServiceImpl implements AdminService {
                 enrollments.countLearnerEnrollments(), algorithms.count());
         var roles = accounts.countByRole().stream()
                 .map(role -> new RoleCountResponse(role.getRole().value(), role.getTotal())).toList();
-        var logs = auditEvents.findRecent(PageRequest.of(0, 50)).stream()
+        var logs = auditLog(0, null, null, null, null, List.of()).events();
+        return new AdminAnalyticsResponse(counts, roles, logs, true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AuditLogPage auditLog(int page, LocalDate fromDate, LocalDate toDate, String kind,
+                                 String query, List<String> matchingKinds) {
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw ApplicationException.validationFailed("Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.");
+        }
+        var start = fromDate == null ? null : fromDate.atStartOfDay().atOffset(VIETNAM_OFFSET);
+        var end = toDate == null || toDate.equals(LocalDate.MAX) ? null : toDate.plusDays(1).atStartOfDay().atOffset(VIETNAM_OFFSET);
+        var entries = auditEvents.findEntries(start, end, Objects.toString(kind, ""), LogSearch.fold(query),
+                matchingKinds == null || matchingKinds.isEmpty() ? List.of("") : matchingKinds,
+                LogSearch.TRANSLATE_FROM, LogSearch.ASCII_LETTERS, PageRequest.of(page, 50));
+        var logs = entries.stream()
                 .map(event -> new AuditLogResponse(event.getAction(), event.getCreatedAt().toInstant().toString(),
                         event.getActor(), event.getId(), event.getActorId(), event.getActorEmail(),
                         event.getTargetAccountId(), event.getTargetAccountName(), event.getTargetAccountEmail(),
                         event.getChangedFields() == null ? List.of() : List.of(event.getChangedFields().split(",")),
                         event.getPreviousRole(), event.getRequestedRole(), event.getSource(), event.getOutcome())).toList();
-        return new AdminAnalyticsResponse(counts, roles, logs, true);
+        return new AuditLogPage(logs, entries.hasNext());
     }
 
 

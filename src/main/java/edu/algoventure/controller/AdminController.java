@@ -10,10 +10,12 @@ import edu.algoventure.dto.response.FeatureResponse;
 import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
+import edu.algoventure.dto.response.AuditLogPage;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
 
+import java.time.LocalDate;
 import java.util.List;
 
 import edu.algoventure.dto.request.CreateUserRequest;
@@ -29,7 +31,12 @@ import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.AdminService;
 import edu.algoventure.service.CatalogService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -160,6 +167,18 @@ public class AdminController {
     @GetMapping("/analytics")
     public ResponseEntity<AdminAnalyticsResponse> getAnalytics() {
         return ResponseEntity.ok(adminService.analytics());
+    }
+
+    @GetMapping("/audit-logs")
+    public ResponseEntity<AuditLogPage> auditLog(
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(required = false) @Pattern(regexp = "[a-zA-Z0-9._-]{1,100}") String kind,
+            @RequestParam(required = false) @Size(max = 120) String q,
+            @RequestParam(required = false) @Size(max = 60) List<@Pattern(regexp = "[a-zA-Z0-9._-]{1,100}") String> matchingKinds) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(adminService.auditLog(page, fromDate, toDate, kind, q, matchingKinds));
     }
 
     @GetMapping("/export")

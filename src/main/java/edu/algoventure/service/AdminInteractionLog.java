@@ -1,6 +1,7 @@
 package edu.algoventure.service;
 
 import edu.algoventure.exception.ApplicationException;
+import edu.algoventure.repository.LogSearch;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.LocalDate;
@@ -28,8 +29,9 @@ public class AdminInteractionLog implements ApplicationRunner {
             ON CONFLICT (user_id) DO NOTHING
             """;
     private static final String SELECT_EVENTS = """
-            SELECT player_code, event_day, lesson_id, event_kind, sequence_no, correct
-            FROM admin_interaction_log
+            SELECT player_code, event_day, lesson_id, event_kind, sequence_no, correct, lesson.name AS lesson_name
+            FROM admin_interaction_log log
+            LEFT JOIN algorithms lesson ON lesson.id = log.lesson_id
             """;
     private static final String PAGE_EVENTS = """
             ORDER BY event_day DESC, player_code, lesson_id, sequence_no, event_kind, correct
@@ -38,7 +40,7 @@ public class AdminInteractionLog implements ApplicationRunner {
     private static final RowMapper<Event> EVENT = (row, index) -> new Event(
             row.getString("player_code"), row.getObject("event_day", LocalDate.class),
             row.getString("lesson_id"), row.getString("event_kind"),
-            row.getInt("sequence_no"), row.getObject("correct", Boolean.class));
+            row.getInt("sequence_no"), row.getObject("correct", Boolean.class), row.getString("lesson_name"));
 
     private final JdbcTemplate jdbc;
     private final SecretKeySpec key;
@@ -94,6 +96,11 @@ public class AdminInteractionLog implements ApplicationRunner {
     }
 
     public Page page(int page, String playerCode, LocalDate fromDate, LocalDate toDate) {
+        return page(page, playerCode, fromDate, toDate, null, null, List.of());
+    }
+
+    public Page page(int page, String playerCode, LocalDate fromDate, LocalDate toDate,
+                     String kind, String query, List<String> matchingKinds) {
         if (key == null) {
             throw ApplicationException.serviceUnavailable("Nhật ký tương tác chưa được cấu hình.");
         }
@@ -113,6 +120,21 @@ public class AdminInteractionLog implements ApplicationRunner {
         if (toDate != null) {
             conditions.add("event_day <= ?");
             parameters.add(toDate);
+        }
+        if (kind != null) {
+            conditions.add("event_kind = ?");
+            parameters.add(kind);
+        }
+        String term = LogSearch.fold(query);
+        if (!term.isEmpty()) {
+            conditions.add("""
+                    (strpos(translate(lower(concat_ws(' ', player_code, lesson_id, lesson.name, event_kind)), ?, ?), ?) > 0
+                        OR event_kind = ANY(string_to_array(?, ',')))
+                    """);
+            parameters.add(LogSearch.TRANSLATE_FROM);
+            parameters.add(LogSearch.ASCII_LETTERS);
+            parameters.add(term);
+            parameters.add(matchingKinds == null ? "" : String.join(",", matchingKinds));
         }
         String where = conditions.isEmpty() ? "" : "WHERE " + String.join(" AND ", conditions) + "\n";
         parameters.add(PAGE_SIZE + 1);
@@ -138,7 +160,7 @@ public class AdminInteractionLog implements ApplicationRunner {
     }
 
     public record Event(String playerCode, LocalDate eventDay, String lessonId,
-                        String eventKind, int sequenceNo, Boolean correct) {}
+                        String eventKind, int sequenceNo, Boolean correct, String lessonName) {}
 
     public record Page(List<Event> events, boolean hasNext) {}
 }

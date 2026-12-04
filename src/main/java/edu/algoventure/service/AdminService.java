@@ -8,10 +8,12 @@ import edu.algoventure.dto.response.FeatureResponse;
 import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
+import edu.algoventure.dto.response.AuditLogPage;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.ClassMemberResponse;
 
+import java.time.LocalDate;
 import java.util.List;
 
 import edu.algoventure.dto.request.CreateUserRequest;
@@ -52,6 +54,8 @@ public interface AdminService {
     SystemSettingsResponse settings(Authentication a, UpdateSettingsRequest v);
 
     AdminAnalyticsResponse analytics();
+    AuditLogPage auditLog(int page, LocalDate fromDate, LocalDate toDate, String kind,
+                          String query, List<String> matchingKinds);
 
     AdminExportResponse export();
 

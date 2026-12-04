@@ -28,6 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AdminInteractionLogIntegrationTest {
 
     private static final String PATH = "/api/admin/interaction-logs";
+    private static final String AUDIT_PATH = "/api/admin/audit-logs";
     private static final String ADMIN = "admin@algoventure.edu";
     private static final String INSTRUCTOR = "instructor@algoventure.edu";
 
@@ -116,6 +117,61 @@ class AdminInteractionLogIntegrationTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(get(PATH).session(admin).param("fromDate", "invalid"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void filtersAuditHistoryBeforePaginationAndUsesVietnamDays() throws Exception {
+        String owner = registerLearner();
+        String action = "analytics.fixture." + UUID.randomUUID();
+        db.update("UPDATE app_users SET name = ? WHERE id = ?", "Đỗ Hồng", owner);
+        db.update("""
+                INSERT INTO audit_events (id, actor_id, action, created_at)
+                SELECT md5(CAST(? AS text) || n), ?, ?, TIMESTAMPTZ '2026-11-30 17:00:00Z' + n * INTERVAL '1 second'
+                FROM generate_series(-1, 50) AS n
+                """, action, owner, action);
+        db.update("INSERT INTO audit_events (id, actor_id, action, created_at) VALUES (?, ?, ?, TIMESTAMPTZ '2026-12-01 17:00:00Z')",
+                UUID.randomUUID().toString(), owner, action);
+
+        MockHttpSession admin = login(ADMIN, "Admin@Test123");
+        String day = "2026-12-01";
+        mvc.perform(get(AUDIT_PATH)).andExpect(status().isUnauthorized());
+        mvc.perform(get(AUDIT_PATH).session(login(INSTRUCTOR, "Instructor@Test123"))).andExpect(status().isForbidden());
+        mvc.perform(get(AUDIT_PATH).session(admin).param("kind", action).param("q", "DO HONG")
+                        .param("fromDate", day).param("toDate", day))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.events.length()").value(50)).andExpect(jsonPath("$.hasNext").value(true));
+        mvc.perform(get(AUDIT_PATH).session(admin).param("kind", action).param("q", "DO HONG").param("page", "1")
+                        .param("fromDate", day).param("toDate", day))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(1))
+                .andExpect(jsonPath("$.events[0].createdAt").value("2026-11-30T17:00:00Z"))
+                .andExpect(jsonPath("$.hasNext").value(false));
+        mvc.perform(get(AUDIT_PATH).session(admin).param("kind", action).param("q", "%"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(0));
+        mvc.perform(get(AUDIT_PATH).session(admin).param("q", "tên thao tác").param("matchingKinds", action))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events[0].action").value(action));
+        mvc.perform(get(AUDIT_PATH).session(admin).param("fromDate", "2026-12-02").param("toDate", day))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void searchesLearningEventsByLessonOrCodeAndFiltersByKind() throws Exception {
+        String owner = registerLearner();
+        db.update("UPDATE algorithms SET name = ? WHERE id = 'bubble'", "Sắp xếp nổi bọt");
+        addEvent(owner, "started", "{}");
+        addEvent(owner, "move", "{\"correct\":true}");
+        log.registerPlayer(owner);
+        String code = playerCode(owner);
+        MockHttpSession admin = login(ADMIN, "Admin@Test123");
+
+        mvc.perform(get(PATH).session(admin).param("playerCode", code).param("q", "SAP XEP NOI BOT").param("kind", "move"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(1))
+                .andExpect(jsonPath("$.events[0].lessonName").value("Sắp xếp nổi bọt"))
+                .andExpect(jsonPath("$.events[0].eventKind").value("move"));
+        mvc.perform(get(PATH).session(admin).param("q", code.substring(0, 16)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(2));
+        mvc.perform(get(PATH).session(admin).param("playerCode", code).param("q", "bat dau").param("matchingKinds", "started"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(1))
+                .andExpect(jsonPath("$.events[0].eventKind").value("started"));
     }
 
     private void addEventOn(String owner, String receivedAt) {

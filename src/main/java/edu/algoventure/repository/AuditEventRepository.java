@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.Query;
 
 import edu.algoventure.model.AuditEvent;
@@ -22,9 +23,18 @@ public interface AuditEventRepository extends JpaRepository<AuditEvent, String> 
             from AuditEvent event
             left join Account account on account.id = event.actorId
             left join Account target on target.id = event.targetAccountId
+            where (cast(:from as OffsetDateTime) is null or event.createdAt >= :from)
+              and (cast(:until as OffsetDateTime) is null or event.createdAt < :until)
+              and (:kind = '' or event.action = :kind)
+              and (:term = '' or event.action in :matchingKinds
+                or locate(:term, function('translate' as String, lower(concat(
+                    coalesce(account.name, ''), ' ', coalesce(account.email, ''), ' ',
+                    coalesce(target.name, ''), ' ', coalesce(target.email, ''), ' ', event.action)),
+                    :accents, :ascii)) > 0)
             order by event.createdAt desc, event.id desc
             """)
-    List<LogEntry> findRecent(Pageable page);
+    Slice<LogEntry> findEntries(OffsetDateTime from, OffsetDateTime until, String kind, String term,
+                                List<String> matchingKinds, String accents, String ascii, Pageable page);
 
     interface LogEntry {
         String getAction();

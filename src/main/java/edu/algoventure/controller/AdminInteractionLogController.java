@@ -3,7 +3,9 @@ package edu.algoventure.controller;
 import edu.algoventure.service.AdminInteractionLog;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
@@ -25,8 +27,11 @@ public class AdminInteractionLogController {
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(required = false) @Pattern(regexp = "[0-9a-f]{64}") String playerCode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(required = false) @Pattern(regexp = "[a-z_]{1,32}") String kind,
+            @RequestParam(required = false) @Size(max = 120) String q,
+            @RequestParam(required = false) @Size(max = 10) List<@Pattern(regexp = "[a-z_]{1,32}") String> matchingKinds) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(logs.page(page, playerCode, fromDate, toDate));
+                .body(logs.page(page, playerCode, fromDate, toDate, kind, q, matchingKinds));
     }
 }
