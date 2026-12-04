@@ -175,10 +175,18 @@ class GoogleLoginIntegrationTest {
                 .andExpect(jsonPath("$.email").value(email)).andReturn();
         var session = json.readTree(signedIn.getResponse().getContentAsString());
         String id = session.path("userId").asText();
-        mvc.perform(get("/api/game/me/state").header("Authorization", "Bearer " + session.path("token").asText()))
+        String token = "Bearer " + session.path("token").asText();
+        mvc.perform(get("/api/game/me/state").header("Authorization", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.guestBubbleTrialId").value(guestTrial.toString()))
-                .andExpect(jsonPath("$.bubbleDifficulties", org.hamcrest.Matchers.contains("easy", "medium", "hard")));
+                .andExpect(jsonPath("$.bubbleDifficulties", org.hamcrest.Matchers.contains("easy", "medium", "hard")))
+                .andExpect(jsonPath("$.mapEasyPassedLessonIds", org.hamcrest.Matchers.contains("bubble")))
+                .andExpect(jsonPath("$.mapPassedDifficulties.bubble", org.hamcrest.Matchers.containsInAnyOrder("easy", "medium", "hard")))
+                .andExpect(jsonPath("$.unlockedLessonIds", org.hamcrest.Matchers.contains("bubble", "selection")))
+                .andExpect(jsonPath("$.unlockedTopicIds").isEmpty());
+        mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token)
+                        .param("lessonId", "selection").param("difficulty", "easy"))
+                .andExpect(status().isCreated());
         var account = accounts.findById(id).orElseThrow();
         assertEquals(username, account.getUsername());
         assertEquals("Google Person", account.getName());

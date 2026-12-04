@@ -119,6 +119,8 @@ class EmailRegistrationIntegrationTest {
         mvc.perform(get("/api/game/me/state").header("Authorization", token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.profile.name").value("Edited Guest Name"))
                 .andExpect(jsonPath("$.completed.bubble").value(true))
+                .andExpect(jsonPath("$.mapEasyPassedLessonIds[0]").value("bubble"))
+                .andExpect(jsonPath("$.unlockedLessonIds[1]").value("selection"))
                 .andExpect(jsonPath("$.unlockedTopicIds").isEmpty())
                 .andExpect(jsonPath("$.bubbleDifficulties", org.hamcrest.Matchers.contains("easy", "medium")))
                 .andExpect(jsonPath("$.guestBubbleTrialId").value(trial.toString()));
@@ -133,6 +135,8 @@ class EmailRegistrationIntegrationTest {
         String otherToken = gameLogin(otherEmail);
         mvc.perform(get("/api/game/me/state").header("Authorization", otherToken))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.bubbleDifficulties").isEmpty())
+                .andExpect(jsonPath("$.mapEasyPassedLessonIds").isEmpty())
+                .andExpect(jsonPath("$.unlockedLessonIds", org.hamcrest.Matchers.contains("bubble")))
                 .andExpect(jsonPath("$.guestBubbleTrialId").doesNotExist());
 
         UUID attempt = UUID.randomUUID();

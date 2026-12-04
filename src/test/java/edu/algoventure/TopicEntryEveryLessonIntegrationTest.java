@@ -7,7 +7,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.domain.game.*;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.dto.request.GameplayActionRequest;
+import edu.algoventure.dto.request.GuestBubbleTrialRequest;
 import edu.algoventure.enums.GameDifficulty;
+import edu.algoventure.service.GuestBubbleTransferService;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.*;
@@ -42,6 +44,7 @@ class TopicEntryEveryLessonIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired EntityManager entities;
+    @Autowired GuestBubbleTransferService guestBubble;
     private String token;
     private String lesson;
     private GameDifficulty difficulty = GameDifficulty.EASY;
@@ -181,6 +184,22 @@ class TopicEntryEveryLessonIntegrationTest {
                 assertEquals(passed,state().path("mapEasyPassedLessonIds"),lesson);
             }
         }
+    }
+
+    @Test void transferredBubbleEasyOpensSelectionBeforeAnOfficialReplay() throws Exception {
+        String user = registerFor("bubble");
+        guestBubble.registerTrial(user, new GuestBubbleTrialRequest(UUID.randomUUID(), 1));
+        entities.flush();
+        assertEquals(json.createArrayNode().add("bubble").add("selection"), state().path("unlockedLessonIds"));
+
+        var bubble = issue();
+        assertFalse(upload(bubble, true).has("newlyUnlockedLessonId"));
+        assertFalse(complete(bubble).has("newlyUnlockedLessonId"));
+
+        lesson = "selection";
+        var selection = issue();
+        assertEquals("insertion", upload(selection, true).path("newlyUnlockedLessonId").asText());
+        assertEquals("insertion", complete(selection).path("newlyUnlockedLessonId").asText());
     }
 
     @Test void theActualLastMissingEasyOwnsTheTopicEntryEvenWhenPlayedOutOfOrder() throws Exception {

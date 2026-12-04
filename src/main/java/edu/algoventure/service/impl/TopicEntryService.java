@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,10 +60,8 @@ public class TopicEntryService {
     public boolean canSelectDifficulty(String userId, String lessonId, GameDifficulty requested, GameDifficulty initiallyOpen) {
         if (requested.ordinal() <= initiallyOpen.ordinal()) return true;
         var wins = new ArrayList<>(entries(userId, null).passedDifficulties().getOrDefault(lessonId, List.of()));
-        if ("bubble".equals(lessonId)) {
+        if ("bubble".equals(lessonId))
             wins.addAll(accepted.findCompletedBubbleDifficulties(userId));
-            guestBubble.find(userId).ifPresent(trial -> wins.addAll(trial.difficulties()));
-        }
         if (wins.stream().map(GameDifficulty::fromValue)
                 .anyMatch(passed -> passed.ordinal() >= requested.ordinal() - 1)) return true;
         // Bubble Easy also records a lesson completion. Match the state API's legacy-Hard rule,
@@ -85,6 +84,17 @@ public class TopicEntryService {
                     if (LessonConfiguration.DIFFICULTY_PRESETS.contains(proof.lesson()))
                         passedDifficulties.computeIfAbsent(proof.lesson(), ignored -> new ArrayList<>()).add(proof.difficulty());
                 });
+        var guestDifficulties = guestBubble.find(userId).map(GuestBubbleTransferService.Transfer::difficulties).orElse(List.of());
+        for (String difficulty : guestDifficulties) {
+            var bubbleDifficulties = passedDifficulties.computeIfAbsent("bubble", ignored -> new ArrayList<>());
+            if (!bubbleDifficulties.contains(difficulty)) bubbleDifficulties.add(difficulty);
+        }
+        var easyPassed = new HashSet<>(passed.keySet());
+        if (guestDifficulties.contains("easy")) {
+            easyPassed.add("bubble");
+            // The transfer already opened the next lesson, so a later Bubble win cannot claim that unlock.
+            passed.remove("bubble");
+        }
         var requirements = publishedLessons();
         var completed = completedAt(userId);
         var passedLessons = new ArrayList<String>();
@@ -92,20 +102,22 @@ public class TopicEntryService {
         var unlockedTopics = new ArrayList<String>();
         String nextLesson = null, nextTopic = null;
         boolean open = true;
+        boolean firstGroup = true;
         Proof entry = null;
 
         for (var group : curriculum.entrySet()) {
-            group.getValue().stream().filter(passed::containsKey).forEach(passedLessons::add);
+            group.getValue().stream().filter(easyPassed::contains).forEach(passedLessons::add);
             var playable = group.getValue().stream().filter(requirements::containsKey).toList();
             if (playable.isEmpty()) continue;
-            if (open && entry != null) unlockedTopics.add(group.getKey());
+            if (open && !firstGroup) unlockedTopics.add(group.getKey());
+            firstGroup = false;
             Proof lastInGroup = entry;
             boolean allPassed = true;
             for (int i = 0; i < playable.size(); i++) {
                 String id = playable.get(i);
                 Proof win = passed.get(id);
                 Proof previous = i == 0 ? null : passed.get(playable.get(i - 1));
-                boolean access = open && (i == 0 || previous != null);
+                boolean access = open && (i == 0 || easyPassed.contains(playable.get(i - 1)));
                 boolean prerequisitesMet = requirements.get(id).stream().allMatch(completed::containsKey);
                 if (prerequisitesMet && (access || win != null || completed.containsKey(id))) unlockedLessons.add(id);
 
@@ -119,7 +131,7 @@ public class TopicEntryService {
                         nextLesson = id;
                     }
                 }
-                allPassed &= win != null;
+                allPassed &= easyPassed.contains(id);
                 lastInGroup = Proof.latest(lastInGroup, win);
             }
             // Later topics cannot be entered through an out-of-order win. Keep historical proofs for replay.
