@@ -96,10 +96,10 @@ public class AdminInteractionLog implements ApplicationRunner {
     }
 
     public Page page(int page, String playerCode, LocalDate fromDate, LocalDate toDate) {
-        return page(page, playerCode, fromDate, toDate, null, null, List.of());
+        return page(page, PAGE_SIZE, playerCode, fromDate, toDate, null, null, List.of());
     }
 
-    public Page page(int page, String playerCode, LocalDate fromDate, LocalDate toDate,
+    public Page page(int page, int size, String playerCode, LocalDate fromDate, LocalDate toDate,
                      String kind, String query, List<String> matchingKinds) {
         if (key == null) {
             throw ApplicationException.serviceUnavailable("Nhật ký tương tác chưa được cấu hình.");
@@ -137,11 +137,11 @@ public class AdminInteractionLog implements ApplicationRunner {
             parameters.add(matchingKinds == null ? "" : String.join(",", matchingKinds));
         }
         String where = conditions.isEmpty() ? "" : "WHERE " + String.join(" AND ", conditions) + "\n";
-        parameters.add(PAGE_SIZE + 1);
-        parameters.add((long) page * PAGE_SIZE);
+        parameters.add(size + 1);
+        parameters.add((long) page * size);
         var rows = jdbc.query(SELECT_EVENTS + where + PAGE_EVENTS, EVENT, parameters.toArray());
-        boolean hasNext = rows.size() > PAGE_SIZE;
-        return new Page(hasNext ? rows.subList(0, PAGE_SIZE) : rows, hasNext);
+        boolean hasNext = rows.size() > size;
+        return new Page(hasNext ? rows.subList(0, size) : rows, hasNext);
     }
 
     private String playerCode(String userId) {

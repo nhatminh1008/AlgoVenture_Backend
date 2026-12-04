@@ -37,6 +37,7 @@ public class GameStateResponse {
     Map<String, Integer> mapCourseStages;
     List<String> mapEasyPassedLessonIds;
     Map<String, List<String>> mapPassedDifficulties;
+    Map<String, Map<Integer, Integer>> mapBestStars;
     List<String> unlockedLessonIds;
     List<String> unlockedTopicIds;
     @JsonInclude(JsonInclude.Include.NON_NULL)

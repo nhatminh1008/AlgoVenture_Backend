@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -62,6 +64,7 @@ class EmailRegistrationIntegrationTest {
     @Autowired AuthRateLimiter rateLimiter;
     @MockitoBean JavaMailSender mail;
     private final BlockingQueue<SimpleMailMessage> inbox = new LinkedBlockingQueue<>();
+    private final String remoteAddress = testAddress();
 
     @BeforeEach
     void captureMail() {
@@ -105,24 +108,28 @@ class EmailRegistrationIntegrationTest {
                 .andExpect(jsonPath("$.role").value("LEARNER"));
     }
 
-    @Test
-    void newLearnerKeepsGuestBubbleProgressAndOnlyThatLearnerCanUploadTheTrial() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 3, 5, 7})
+    void newLearnerKeepsGuestBubbleProgressAndOnlyThatLearnerCanUploadTheTrial(int completedLevels) throws Exception {
         UUID trial = UUID.randomUUID();
         String email = freshEmail();
         var challenge = start(email);
         var proof = receive(email, challenge.id());
         var verified = body(postJson(PATH + "/verify", Map.of("registrationId", challenge.id(), "otp", proof.otp(),
                 "fullName", "Edited Guest Name", "password", PASSWORD,
-                "guestTrial", Map.of("id", trial, "completedLevels", 3)))
+                "guestTrial", Map.of("id", trial, "completedLevels", completedLevels)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.guestBubbleTrialId").value(trial.toString())));
         String token = gameLogin(email);
+        List<String> levels = new ArrayList<>(List.of("easy"));
+        if ((completedLevels & 2) != 0) levels.add("medium");
+        if ((completedLevels & 4) != 0) levels.add("hard");
         mvc.perform(get("/api/game/me/state").header("Authorization", token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.profile.name").value("Edited Guest Name"))
                 .andExpect(jsonPath("$.completed.bubble").value(true))
                 .andExpect(jsonPath("$.mapEasyPassedLessonIds[0]").value("bubble"))
                 .andExpect(jsonPath("$.unlockedLessonIds[1]").value("selection"))
                 .andExpect(jsonPath("$.unlockedTopicIds").isEmpty())
-                .andExpect(jsonPath("$.bubbleDifficulties", org.hamcrest.Matchers.contains("easy", "medium")))
+                .andExpect(jsonPath("$.bubbleDifficulties", org.hamcrest.Matchers.contains(levels.toArray(String[]::new))))
                 .andExpect(jsonPath("$.guestBubbleTrialId").value(trial.toString()));
 
         String otherEmail = freshEmail();
@@ -305,7 +312,7 @@ class EmailRegistrationIntegrationTest {
 
     private ResultActions postJson(String path, Object body) throws Exception {
         var request = post(path).with(csrf()).with(req -> {
-            req.setRemoteAddr("192.0.2." + ((Thread.currentThread().threadId() % 200) + 1));
+            req.setRemoteAddr(remoteAddress);
             return req;
         });
         if (body != null) request.contentType("application/json").content(json.writeValueAsString(body));
@@ -322,6 +329,12 @@ class EmailRegistrationIntegrationTest {
 
     private String freshEmail() {
         return "registration-" + UUID.randomUUID() + "@example.test";
+    }
+
+    private static String testAddress() {
+        long suffix = UUID.randomUUID().getLeastSignificantBits();
+        return String.format("2001:db8:%04x:%04x:%04x::1", (suffix >>> 32) & 0xffff,
+                (suffix >>> 16) & 0xffff, suffix & 0xffff);
     }
 
     private record Challenge(UUID id) {}

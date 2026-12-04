@@ -145,12 +145,37 @@ class AdminInteractionLogIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(1))
                 .andExpect(jsonPath("$.events[0].createdAt").value("2026-11-30T17:00:00Z"))
                 .andExpect(jsonPath("$.hasNext").value(false));
+        mvc.perform(get(AUDIT_PATH).session(admin).param("kind", action).param("size", "12").param("page", "1")
+                        .param("fromDate", day).param("toDate", day))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(12))
+                .andExpect(jsonPath("$.events[0].createdAt").value("2026-11-30T17:00:38Z"))
+                .andExpect(jsonPath("$.hasNext").value(true));
+        mvc.perform(get(AUDIT_PATH).session(admin).param("size", "0")).andExpect(status().isBadRequest());
         mvc.perform(get(AUDIT_PATH).session(admin).param("kind", action).param("q", "%"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(0));
         mvc.perform(get(AUDIT_PATH).session(admin).param("q", "tên thao tác").param("matchingKinds", action))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.events[0].action").value(action));
         mvc.perform(get(AUDIT_PATH).session(admin).param("fromDate", "2026-12-02").param("toDate", day))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void pagesLearningEventsWithTheRequestedSize() throws Exception {
+        String owner = registerLearner();
+        for (int day = 1; day <= 13; day++) addEventOn(owner, String.format("2026-11-%02dT10:00:00Z", day));
+        log.registerPlayer(owner);
+        String code = playerCode(owner);
+        MockHttpSession admin = login(ADMIN, "Admin@Test123");
+
+        mvc.perform(get(PATH).session(admin).param("playerCode", code).param("size", "12"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(12))
+                .andExpect(jsonPath("$.events[0].eventDay").value("2026-11-13"))
+                .andExpect(jsonPath("$.hasNext").value(true));
+        mvc.perform(get(PATH).session(admin).param("playerCode", code).param("size", "12").param("page", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.events.length()").value(1))
+                .andExpect(jsonPath("$.events[0].eventDay").value("2026-11-01"))
+                .andExpect(jsonPath("$.hasNext").value(false));
+        mvc.perform(get(PATH).session(admin).param("size", "51")).andExpect(status().isBadRequest());
     }
 
     @Test

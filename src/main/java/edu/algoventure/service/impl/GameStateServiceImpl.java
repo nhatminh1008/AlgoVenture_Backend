@@ -16,6 +16,7 @@ import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.GameStateService;
+import edu.algoventure.service.GameStageScores;
 import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.MapCourseService;
@@ -47,9 +48,10 @@ public class GameStateServiceImpl implements GameStateService {
   private final LearningAttemptRepository learningAttempts;
   private final GuestBubbleTransferService guestBubble;
   private final TopicEntryService topicEntries;
+  private final GameStageScores stageScores;
 
   @Override
-  public GameStateResponse state(String uid, String completedAttempt) {
+  public GameStateResponse state(String uid, String completedAttempt, String ratingLessonId) {
     var learner = accounts.findGameProfile(uid).orElseThrow(ResourceNotFoundException::new);
     var history = acceptedAttempts.findTop50ByUserIdAndAssignmentIdIsNullAndPracticeEventIdIsNotNullOrderByCompletedAtDescPracticeEventIdDesc(uid).stream()
         .map(event -> new PracticeHistoryEntryResponse(event.getLessonId(), event.getCompletedAt().toString())).toList();
@@ -60,6 +62,8 @@ public class GameStateServiceImpl implements GameStateService {
     var completion = new LessonCompletionSnapshot(portal.catalog()::isCurrent);
     lessonCompletions.findAllByUserIdOrderByLessonIdAscStageAsc(uid)
         .forEach(row -> completion.add(row.getLessonId(), row.getStage(), row.getCompletedAt()));
+    var guestTrial = guestBubble.find(uid).orElse(null);
+    if (guestTrial != null && guestTrial.passedEasy()) completion.add("bubble", 1, null);
     var otherProgress = lessonProgress.findAllByUserIdOrderByLessonId(uid).stream()
         .filter(row -> !row.getLessonId().startsWith("linked-"))
         .map(row -> new LessonProgressResponse(row.getLessonId(), row.getHighestStage(), row.getStatus(),
@@ -73,7 +77,6 @@ public class GameStateServiceImpl implements GameStateService {
     var progressRows = Stream.concat(otherProgress, linkedProgress)
         .sorted(Comparator.comparing(LessonProgressResponse::getLessonId)).toList();
     var bubbleDifficulties = acceptedAttempts.findCompletedBubbleDifficulties(uid);
-    var guestTrial = guestBubble.find(uid).orElse(null);
     if (guestTrial != null)
       bubbleDifficulties = Stream.concat(bubbleDifficulties.stream(), guestTrial.difficulties().stream()).distinct().toList();
     if (completion.isComplete("bubble") && bubbleDifficulties.stream().noneMatch(level -> level.equals("easy") || level.equals("hard")))
@@ -86,7 +89,8 @@ public class GameStateServiceImpl implements GameStateService {
         bubbleDifficulties, bubbleNextActions.latest(uid),
         completion.isComplete("selection") || challenges.existsByUserIdAndLessonIdAndAssignmentIdIsNull(uid, "selection")
             || learningAttempts.hasStartedSelectionOnMap(uid), guestTrial == null ? null : guestTrial.trialId(), null, null, null,
-        mixedDifficulties, mapCourses.stages(uid), entries.passedLessons(), entries.passedDifficulties(), entries.unlockedLessons(),
+        mixedDifficulties, mapCourses.stages(uid), entries.passedLessons(), entries.passedDifficulties(),
+        stageScores.mapBestStars(uid, ratingLessonId), entries.unlockedLessons(),
         entries.unlockedTopics(), entries.newLesson(), entries.newTopic());
   }
 }

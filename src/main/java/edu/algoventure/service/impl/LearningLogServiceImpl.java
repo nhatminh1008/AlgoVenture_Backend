@@ -435,11 +435,12 @@ public class LearningLogServiceImpl implements LearningLogService {
             attempts.flush();
             var entry = topicEntries.entries(uid, id.toString());
             return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore(),
-                    entry.passedLessons(), entry.passedDifficulties(), entry.unlockedLessons(), entry.unlockedTopics(),
+                    entry.passedLessons(), entry.passedDifficulties(), stageScores.mapBestStars(uid, attempt.getLessonId()),
+                    entry.unlockedLessons(), entry.unlockedTopics(),
                     entry.newLesson(), entry.newTopic());
         }
         return new LearningUploadResponse(id, attempt.getEventCount(), attempt.getStatus(), attempt.getClientTimeScore(),
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     private void finalizePendingScore(LearningAttempt attempt, GameChallenge challenge, List<String> events,

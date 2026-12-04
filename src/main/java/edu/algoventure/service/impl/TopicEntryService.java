@@ -59,15 +59,13 @@ public class TopicEntryService {
 
     public boolean canSelectDifficulty(String userId, String lessonId, GameDifficulty requested, GameDifficulty initiallyOpen) {
         if (requested.ordinal() <= initiallyOpen.ordinal()) return true;
-        var wins = new ArrayList<>(entries(userId, null).passedDifficulties().getOrDefault(lessonId, List.of()));
+        var wins = new HashSet<>(entries(userId, null).passedDifficulties().getOrDefault(lessonId, List.of()));
         if ("bubble".equals(lessonId))
             wins.addAll(accepted.findCompletedBubbleDifficulties(userId));
-        if (wins.stream().map(GameDifficulty::fromValue)
-                .anyMatch(passed -> passed.ordinal() >= requested.ordinal() - 1)) return true;
-        // Bubble Easy also records a lesson completion. Match the state API's legacy-Hard rule,
-        // so that an Easy win (including a transferred guest trial) only opens Medium.
-        return completedAt(userId).containsKey(lessonId) && (!"bubble".equals(lessonId)
-                || wins.stream().noneMatch(level -> level.equals("easy") || level.equals("hard")));
+        var levels = GameDifficulty.values();
+        for (int level = initiallyOpen.ordinal(); level < requested.ordinal(); level++)
+            if (!wins.contains(levels[level].value())) return false;
+        return true;
     }
 
     boolean canAccess(String userId, String lessonId) {
@@ -84,19 +82,23 @@ public class TopicEntryService {
                     if (LessonConfiguration.DIFFICULTY_PRESETS.contains(proof.lesson()))
                         passedDifficulties.computeIfAbsent(proof.lesson(), ignored -> new ArrayList<>()).add(proof.difficulty());
                 });
-        var guestDifficulties = guestBubble.find(userId).map(GuestBubbleTransferService.Transfer::difficulties).orElse(List.of());
+        var transfer = guestBubble.find(userId).orElse(null);
+        var guestDifficulties = transfer == null ? List.<String>of() : transfer.difficulties();
         for (String difficulty : guestDifficulties) {
             var bubbleDifficulties = passedDifficulties.computeIfAbsent("bubble", ignored -> new ArrayList<>());
             if (!bubbleDifficulties.contains(difficulty)) bubbleDifficulties.add(difficulty);
         }
         var easyPassed = new HashSet<>(passed.keySet());
-        if (guestDifficulties.contains("easy")) {
+        boolean transferredEasy = transfer != null && transfer.passedEasy();
+        if (transferredEasy) {
             easyPassed.add("bubble");
             // The transfer already opened the next lesson, so a later Bubble win cannot claim that unlock.
             passed.remove("bubble");
         }
         var requirements = publishedLessons();
         var completed = completedAt(userId);
+        var satisfiedPrerequisites = new HashSet<>(completed.keySet());
+        if (transferredEasy) satisfiedPrerequisites.add("bubble");
         var passedLessons = new ArrayList<String>();
         var unlockedLessons = new ArrayList<String>();
         var unlockedTopics = new ArrayList<String>();
@@ -118,7 +120,7 @@ public class TopicEntryService {
                 Proof win = passed.get(id);
                 Proof previous = i == 0 ? null : passed.get(playable.get(i - 1));
                 boolean access = open && (i == 0 || easyPassed.contains(playable.get(i - 1)));
-                boolean prerequisitesMet = requirements.get(id).stream().allMatch(completed::containsKey);
+                boolean prerequisitesMet = requirements.get(id).stream().allMatch(satisfiedPrerequisites::contains);
                 if (prerequisitesMet && (access || win != null || completed.containsKey(id))) unlockedLessons.add(id);
 
                 Proof owner = Proof.latest(entry, previous);
@@ -139,7 +141,7 @@ public class TopicEntryService {
             entry = lastInGroup;
         }
         return new Entries(passedLessons, unlockedLessons, unlockedTopics, passedDifficulties, nextLesson, nextTopic,
-                java.util.Set.copyOf(completed.keySet()));
+                java.util.Set.copyOf(satisfiedPrerequisites));
     }
 
     private Map<String, List<String>> publishedLessons() {

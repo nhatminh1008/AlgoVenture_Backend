@@ -15,6 +15,7 @@ import edu.algoventure.domain.game.MatrixTrace;
 import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.domain.game.LessonPrerequisites;
+import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.LessonAttemptScore;
@@ -92,6 +93,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final MatrixChallengeService matrixChallenges;
   private final MapCourseService mapCourses;
   private final TopicEntryService topicEntries;
+  private final GuestBubbleTransferService guestBubble;
 
   @Override
   public Result complete(String userId, CompleteLessonRequest request) {
@@ -311,6 +313,8 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var snapshot = new LessonCompletionSnapshot(portal.catalog()::isCurrent);
     completions.findAllByUserIdOrderByLessonIdAscStageAsc(userId)
         .forEach(row -> snapshot.add(row.getLessonId(), row.getStage(), row.getCompletedAt()));
+    if (!snapshot.isComplete("bubble") && guestBubble.find(userId).map(GuestBubbleTransferService.Transfer::passedEasy).orElse(false))
+      snapshot.add("bubble", 1, null);
     return snapshot;
   }
 

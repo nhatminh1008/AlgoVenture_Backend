@@ -63,7 +63,7 @@ class AccountAvailabilityIntegrationTest {
         String uid = accounts.idByEmail(email);
         db.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) "
                 + "VALUES (?,?,?,1,CURRENT_TIMESTAMP,true,false)", UUID.randomUUID().toString(), uid, lesson);
-        mvc.perform(issue(lesson, 2).header("Authorization", refreshed)).andExpect(status().isCreated());
+        mvc.perform(issue(lesson, 2).header("Authorization", refreshed)).andExpect(status().isBadRequest());
     }
 
     @Test void transferredBubbleEasyOnlyOpensMediumAndKeepsHardLocked() throws Exception {
@@ -76,6 +76,21 @@ class AccountAvailabilityIntegrationTest {
         mvc.perform(issue("bubble", 1).header("Authorization", token)).andExpect(status().isCreated());
         mvc.perform(issue("bubble", 2).header("Authorization", token)).andExpect(status().isBadRequest());
         mvc.perform(issue("bubble", 2).header("Authorization", token(email, PASSWORD))).andExpect(status().isBadRequest());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7})
+    void transferredBubbleDifficultiesRequireEveryEarlierResult(int completedLevels) throws Exception {
+        String email = create(UserRole.LEARNER), uid = accounts.idByEmail(email);
+        db.update("UPDATE algorithms SET difficulty='Easy',status='Published' WHERE id='bubble'");
+        db.update("INSERT INTO guest_bubble_transfers(trial_id,user_id,completed_levels) VALUES (?,?,?)",
+                UUID.randomUUID(), uid, completedLevels);
+        String token = token(email, PASSWORD);
+        for (int level = 0; level < 3; level++) {
+            int prerequisites = (1 << level) - 1;
+            mvc.perform(issue("bubble", level).header("Authorization", token))
+                    .andExpect(status().is((completedLevels & prerequisites) == prerequisites ? 201 : 400));
+        }
     }
 
     @Test void omittedDifficultyCannotBypassMapGate() throws Exception {

@@ -31,6 +31,7 @@ import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.AdminService;
 import edu.algoventure.service.CatalogService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -172,13 +173,14 @@ public class AdminController {
     @GetMapping("/audit-logs")
     public ResponseEntity<AuditLogPage> auditLog(
             @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(50) int size,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
             @RequestParam(required = false) @Pattern(regexp = "[a-zA-Z0-9._-]{1,100}") String kind,
             @RequestParam(required = false) @Size(max = 120) String q,
             @RequestParam(required = false) @Size(max = 60) List<@Pattern(regexp = "[a-zA-Z0-9._-]{1,100}") String> matchingKinds) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(adminService.auditLog(page, fromDate, toDate, kind, q, matchingKinds));
+                .body(adminService.auditLog(page, size, fromDate, toDate, kind, q, matchingKinds));
     }
 
     @GetMapping("/export")

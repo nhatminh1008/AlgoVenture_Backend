@@ -862,6 +862,10 @@ class SharedGameIntegrationTest {
     insertionEvent(events, now, "abandoned");
     uploadMatrixEvents(token, legacy, 1, boards.get(0), events, now).andExpect(status().isOk());
 
+    var state = getState(token);
+    assertEquals(2, state.at("/mapCourseStages/matrix").asInt());
+    assertEquals(3, state.at("/mapBestStars/matrix/1").asInt());
+    assertEquals(3, state.at("/mapBestStars/matrix/2").asInt());
     var resumed = matrixMapStage(token, 3);
     assertEquals(6, resumed.path("previousValidMoves").asInt());
     assertFalse(getState(token).path("completed").path("matrix").asBoolean());

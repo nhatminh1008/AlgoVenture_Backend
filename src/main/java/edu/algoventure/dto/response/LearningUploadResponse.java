@@ -21,6 +21,8 @@ public class LearningUploadResponse {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     Map<String, List<String>> mapPassedDifficulties;
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    Map<String, Map<Integer, Integer>> mapBestStars;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     List<String> unlockedLessonIds;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     List<String> unlockedTopicIds;

@@ -54,7 +54,7 @@ public interface AdminService {
     SystemSettingsResponse settings(Authentication a, UpdateSettingsRequest v);
 
     AdminAnalyticsResponse analytics();
-    AuditLogPage auditLog(int page, LocalDate fromDate, LocalDate toDate, String kind,
+    AuditLogPage auditLog(int page, int size, LocalDate fromDate, LocalDate toDate, String kind,
                           String query, List<String> matchingKinds);
 
     AdminExportResponse export();

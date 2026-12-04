@@ -84,10 +84,10 @@ public class MapCourseService {
                 SELECT lesson_id, cleared_stage FROM game_map_courses WHERE user_id = ? AND cleared_stage < 3
                 """, (row, index) -> Map.entry(row.getString(1), row.getInt(2)), userId)
                 .forEach(row -> result.put(row.getKey(), row.getValue()));
-        if (treeEnabled)
+        if (treeEnabled || matrixEnabled)
             jdbc.query("SELECT lesson_id, MAX(stage) FROM (" + LEGACY_PREFIX + ") AS prefix GROUP BY lesson_id",
                     (row, index) -> Map.entry(row.getString(1), row.getInt(2)), userId)
-                    .forEach(row -> { if (TREE.contains(row.getKey())) result.put(row.getKey(), row.getValue()); });
+                    .forEach(row -> result.replace(row.getKey(), row.getValue()));
         return result;
     }
 

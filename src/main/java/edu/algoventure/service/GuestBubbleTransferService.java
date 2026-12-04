@@ -43,6 +43,8 @@ public class GuestBubbleTransferService {
     }
 
     public record Transfer(UUID trialId, int completedLevels) {
+        public boolean passedEasy() { return (completedLevels & 1) != 0; }
+
         public List<String> difficulties() {
             var names = List.of("easy", "medium", "hard");
             return IntStream.range(0, names.size()).filter(level -> (completedLevels & (1 << level)) != 0)

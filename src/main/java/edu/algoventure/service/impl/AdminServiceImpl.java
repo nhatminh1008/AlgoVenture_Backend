@@ -402,13 +402,13 @@ public class AdminServiceImpl implements AdminService {
                 enrollments.countLearnerEnrollments(), algorithms.count());
         var roles = accounts.countByRole().stream()
                 .map(role -> new RoleCountResponse(role.getRole().value(), role.getTotal())).toList();
-        var logs = auditLog(0, null, null, null, null, List.of()).events();
+        var logs = auditLog(0, 50, null, null, null, null, List.of()).events();
         return new AdminAnalyticsResponse(counts, roles, logs, true);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public AuditLogPage auditLog(int page, LocalDate fromDate, LocalDate toDate, String kind,
+    public AuditLogPage auditLog(int page, int size, LocalDate fromDate, LocalDate toDate, String kind,
                                  String query, List<String> matchingKinds) {
         if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
             throw ApplicationException.validationFailed("Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.");
@@ -417,7 +417,7 @@ public class AdminServiceImpl implements AdminService {
         var end = toDate == null || toDate.equals(LocalDate.MAX) ? null : toDate.plusDays(1).atStartOfDay().atOffset(VIETNAM_OFFSET);
         var entries = auditEvents.findEntries(start, end, Objects.toString(kind, ""), LogSearch.fold(query),
                 matchingKinds == null || matchingKinds.isEmpty() ? List.of("") : matchingKinds,
-                LogSearch.TRANSLATE_FROM, LogSearch.ASCII_LETTERS, PageRequest.of(page, 50));
+                LogSearch.TRANSLATE_FROM, LogSearch.ASCII_LETTERS, PageRequest.of(page, size));
         var logs = entries.stream()
                 .map(event -> new AuditLogResponse(event.getAction(), event.getCreatedAt().toInstant().toString(),
                         event.getActor(), event.getId(), event.getActorId(), event.getActorEmail(),

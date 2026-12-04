@@ -1,6 +1,8 @@
 package edu.algoventure.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.algoventure.domain.game.CollectionTrace;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.dto.response.LessonAttemptScore;
 import edu.algoventure.enums.AttemptStatus;
@@ -65,6 +67,42 @@ public class GameStageScores {
                 """, (row, index) -> new LessonAttemptScore(attempt, null, Math.min(128, row.getInt("valid_moves")),
                 row.getInt("verified_errors"), row.getInt("time_score"), row.getInt("stars"), row.getInt("time_score")),
                 user, attempt).stream().findFirst();
+    }
+
+    public Map<String, Map<Integer, Integer>> mapBestStars(String userId, String lessonId) {
+        return jdbc.query("""
+                SELECT lesson_id, stage, difficulty, MAX(stars) AS best FROM (
+                    SELECT s.lesson_id, s.stage, NULL::text AS difficulty, s.stars
+                    FROM game_stage_scores s
+                    JOIN learning_attempts a USING (user_id, client_attempt_id)
+                    WHERE s.user_id = ? AND s.lesson_id = COALESCE(?, s.lesson_id) AND s.ranked
+                        AND a.metadata::jsonb @> '{"source":"map","mode":"play"}'
+                        AND a.metadata::jsonb->>'assignmentId' IS NULL AND a.metadata::jsonb->>'activity' IS NULL
+                        AND NOT (a.metadata::jsonb @> '{"guestImported":true}')
+                    UNION ALL
+                    SELECT r.lesson_id, r.stage, g.difficulty, r.stars
+                    FROM accepted_attempts r
+                    JOIN game_challenges g ON g.id = r.client_attempt_id AND g.user_id = r.user_id AND g.lesson_id = r.lesson_id
+                    LEFT JOIN learning_attempts a ON a.user_id = r.user_id AND a.client_attempt_id = r.client_attempt_id
+                    WHERE r.user_id = ? AND r.lesson_id = COALESCE(?, r.lesson_id) AND r.receipt_recorded
+                        AND r.assignment_id IS NULL AND g.assignment_id IS NULL AND r.stars > 0
+                        AND (a.client_attempt_id IS NULL OR (a.metadata::jsonb @> '{"source":"map","mode":"play"}'
+                            AND a.metadata::jsonb->>'assignmentId' IS NULL AND a.metadata::jsonb->>'activity' IS NULL
+                            AND NOT (a.metadata::jsonb @> '{"guestImported":true}')))
+                ) scores GROUP BY lesson_id, stage, difficulty
+                """, rows -> {
+            var best = new HashMap<String, Map<Integer, Integer>>();
+            while (rows.next()) {
+                String lesson = rows.getString("lesson_id");
+                String difficulty = rows.getString("difficulty");
+                int stage = rows.getInt("stage");
+                if (CollectionTrace.singleOperation(lesson)) stage = 1;
+                else if (difficulty != null && LessonConfiguration.hasDifficultyPresets(lesson))
+                    stage = GameDifficulty.fromValue(difficulty).ordinal() + 1;
+                best.computeIfAbsent(lesson, ignored -> new HashMap<>()).merge(stage, rows.getInt("best"), Math::max);
+            }
+            return best;
+        }, userId, lessonId, userId, lessonId);
     }
 
     public Map<String, Long> leaderboard(Instant since) {

@@ -202,6 +202,39 @@ class TopicEntryEveryLessonIntegrationTest {
         assertEquals("insertion", complete(selection).path("newlyUnlockedLessonId").asText());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void verifiedMediumFillsTheGapInTransferredBubbleProgress(boolean hasCompletionRow) throws Exception {
+        String user = registerFor("bubble");
+        guestBubble.registerTrial(user, new GuestBubbleTrialRequest(UUID.randomUUID(), 5));
+        entities.flush();
+        if (!hasCompletionRow) {
+            jdbc.update("delete from completion_records where user_id=? and lesson_id='bubble' and assignment_id is null", user);
+        }
+        jdbc.update("update algorithms set config=jsonb_set(config::jsonb,'{prerequisites}','[\"bubble\"]')::text where id='selection'");
+        entities.clear();
+
+        assertTrue(state().path("completed").path("bubble").asBoolean());
+        var openLessons = json.createArrayNode().add("bubble").add("selection");
+        assertEquals(openLessons, state().path("unlockedLessonIds"));
+        difficulty = GameDifficulty.MEDIUM;
+        var medium = issue();
+        assertEquals(openLessons, upload(medium, true).path("unlockedLessonIds"));
+        var receipt = complete(medium);
+        assertEquals(openLessons, receipt.path("unlockedLessonIds"));
+        var levels = new HashSet<String>();
+        receipt.path("bubbleDifficulties").forEach(level -> levels.add(level.asText()));
+        assertEquals(Set.of("easy", "medium", "hard"), levels);
+        assertEquals(openLessons, state().path("unlockedLessonIds"));
+        difficulty = GameDifficulty.HARD;
+        issue();
+        lesson = "selection";
+        difficulty = GameDifficulty.EASY;
+        var selection = issue();
+        assertEquals("insertion", upload(selection, true).path("newlyUnlockedLessonId").asText());
+        assertEquals("insertion", complete(selection).path("newlyUnlockedLessonId").asText());
+    }
+
     @Test void theActualLastMissingEasyOwnsTheTopicEntryEvenWhenPlayedOutOfOrder() throws Exception {
         registerFor("bubble");
         for (var id:TOPICS.getFirst()) {
@@ -221,6 +254,56 @@ class TopicEntryEveryLessonIntegrationTest {
             assertEquals("linked",result.path("newlyUnlockedTopicId").asText());
             assertEquals("linked-list",result.path("newlyUnlockedLessonId").asText());
         }
+    }
+
+    @Test void mapStarsKeepTheBestVerifiedResultForEachDifficulty() throws Exception {
+        String user = registerFor("bubble");
+        guestBubble.registerTrial(user, new GuestBubbleTrialRequest(UUID.randomUUID(), 1));
+        entities.flush();
+        assertTrue(state().path("mapBestStars").path("bubble").isMissingNode());
+
+        var easy = issue();
+        assertEquals(3, upload(easy, true).at("/mapBestStars/bubble/1").asInt());
+        complete(easy);
+
+        var slow = issue();
+        var limit = jdbc.queryForObject("select time_limit_seconds from game_challenges where id=?", Integer.class, slow.id());
+        int elapsed = 750 * limit;
+        jdbc.update("update game_challenges set issued_at=clock_timestamp()-?*interval '1 millisecond' where id=?", elapsed + 1000, slow.id());
+        entities.clear();
+        assertEquals(3, upload(slow, "completed", elapsed).at("/mapBestStars/bubble/1").asInt());
+        assertEquals(1, complete(slow).at("/attemptScore/stars").asInt());
+
+        difficulty = GameDifficulty.MEDIUM;
+        var medium = issue();
+        var projected = upload(medium, true).at("/mapBestStars/bubble");
+        assertEquals(3, projected.path("1").asInt());
+        assertEquals(3, projected.path("2").asInt());
+        assertTrue(projected.path("3").isMissingNode());
+        assertEquals(projected, state().at("/mapBestStars/bubble"));
+
+        lesson = "selection";
+        difficulty = GameDifficulty.EASY;
+        var selection = issue();
+        var upload = upload(selection, true).path("mapBestStars");
+        assertEquals(3, upload.at("/selection/1").asInt());
+        assertFalse(upload.has("bubble"));
+        assertEquals(upload, complete(selection).path("mapBestStars"));
+
+        var signedInRatings = state().path("mapBestStars");
+        assertEquals(projected, signedInRatings.path("bubble"));
+        assertEquals(upload.path("selection"), signedInRatings.path("selection"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"stack-peek", "queue-peek", "linked-list"})
+    void savedMapStarsAreAvailableForStageOne(String id) throws Exception {
+        registerFor(id);
+        var board = issue();
+        String path = "/mapBestStars/" + id + "/1";
+        assertEquals(3, upload(board, true).at(path).asInt());
+        assertEquals(3, complete(board).at(path).asInt());
+        assertEquals(3, state().at(path).asInt());
     }
 
     @Test void unpublishedLessonsAreSkippedAndAdminPrerequisitesStillApply() throws Exception {
@@ -252,6 +335,8 @@ class TopicEntryEveryLessonIntegrationTest {
             "queue-mixed","graph-basics","bfs","dfs","dijkstra"})
     void verifiedNonEasyWinsDoNotGrantAnEasyTopicEntry(String id) throws Exception {
         registerFor(id);
+        jdbc.update("update algorithms set difficulty='Hard' where id=?", id);
+        entities.clear();
         for (var nonEasy : List.of(GameDifficulty.MEDIUM,GameDifficulty.HARD)) {
             difficulty=nonEasy;
             var board=issue();
@@ -359,6 +444,10 @@ class TopicEntryEveryLessonIntegrationTest {
     }
 
     private JsonNode upload(Board board, String outcome) throws Exception {
+        return upload(board, outcome, null);
+    }
+
+    private JsonNode upload(Board board, String outcome, Integer bubbleWinElapsed) throws Exception {
         boolean won=outcome.equals("completed");
         String now = Instant.now().toString();
         var events = json.createArrayNode();
@@ -399,6 +488,7 @@ class TopicEntryEveryLessonIntegrationTest {
             if (!bubble) end.putObject("details").put("activePlayMs",duration);
         } else if (!won) end.put("reason","leave");
         else if (!bubble) end.putObject("details").put("activePlayMs",events.size()*2);
+        else if (bubbleWinElapsed != null) end.put("elapsedMs", bubbleWinElapsed);
         log.set("events",events);
         return response(put(url).contentType("application/json").content(json.writeValueAsBytes(log)),200);
     }
