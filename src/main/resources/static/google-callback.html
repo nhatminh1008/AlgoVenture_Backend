@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Đăng nhập Google · AlgoVenture</title>
+</head>
+<body>
+  <p id="status">Hãy mở đăng nhập Google từ ứng dụng AlgoVenture.</p>
+  <a id="open-game" hidden>Quay lại ứng dụng AlgoVenture</a>
+  <script>
+    const query = new URLSearchParams(location.search);
+    history.replaceState(null, "", location.pathname);
+    const states = query.getAll("state");
+    if (states.length === 1 && /^android\.[-_A-Za-z0-9]{43}$/.test(states[0])) {
+      const reply = new URLSearchParams({ state: states[0] });
+      const codes = query.getAll("code");
+      if (!query.has("error") && codes.length === 1 && codes[0] && codes[0].length <= 2048) {
+        reply.set("code", codes[0]);
+      } else {
+        reply.set("error", query.get("error") === "access_denied" ? "access_denied" : "invalid_response");
+      }
+      const openGame = document.getElementById("open-game");
+      openGame.href = "intent://google/callback?" + reply +
+        "#Intent;scheme=algoventure;package=com.DefaultCompany.AlgoVenture_Unity;end";
+      openGame.hidden = false;
+      document.getElementById("status").textContent = "Bấm bên dưới để quay lại game.";
+    }
+  </script>
+</body>
+</html>

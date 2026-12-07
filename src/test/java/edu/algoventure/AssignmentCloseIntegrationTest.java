@@ -174,6 +174,12 @@ class AssignmentCloseIntegrationTest {
       var access = get("/api/game/me/assignment-lesson-access").header("Authorization", data.token)
           .param("assignmentId", id).param("lessonId", "graph-basics");
       mvc.perform(access).andExpect(status().isNoContent());
+      var report = get("/api/instructor/classes/{classId}/assignments/{assignmentId}/results", data.cid, id)
+          .session(data.teacher);
+      mvc.perform(report).andExpect(status().isOk())
+          .andExpect(jsonPath("$.total").value(1))
+          .andExpect(jsonPath("$.items[0].assignment.assignedItems").value(1))
+          .andExpect(jsonPath("$.items[0].assignment.completedItems").value(0));
       var accepted = challenge(data, id);
       mvc.perform(graphIssue(data, id)).andExpect(status().isConflict());
       var pending = new HashMap<>(accepted);
@@ -182,6 +188,9 @@ class AssignmentCloseIntegrationTest {
       var start = gameplay(id, List.of(gameplayEvent(1, "action")));
       upload(data, logId, start).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
       submit(data, accepted).andExpect(status().isOk()).andExpect(jsonPath("$.completed['graph-basics']").doesNotExist());
+      mvc.perform(report).andExpect(status().isOk())
+          .andExpect(jsonPath("$.items[0].assignment.reception").value("OPEN"))
+          .andExpect(jsonPath("$.items[0].assignment.completedItems").value(1));
       var before = read(get("/api/learner/assignments/" + id).header("Authorization", data.token), 200);
       var instructorBefore = classProgress(data);
       String timestamp = completionTime(data, id);
@@ -189,6 +198,10 @@ class AssignmentCloseIntegrationTest {
       mvc.perform(access).andExpect(status().isConflict());
       submit(data, pending).andExpect(status().isConflict());
       submit(data, accepted).andExpect(status().isOk());
+      mvc.perform(report).andExpect(status().isOk())
+          .andExpect(jsonPath("$.total").value(1))
+          .andExpect(jsonPath("$.items[0].assignment.reception").value("CLOSED"))
+          .andExpect(jsonPath("$.items[0].assignment.completedItems").value(1));
       assertEquals(before, read(get("/api/learner/assignments/" + id).header("Authorization", data.token), 200));
       assertEquals(instructorBefore, classProgress(data));
       assertEquals(1, instructorBefore.path("completedLessons").asInt());
