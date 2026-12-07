@@ -57,14 +57,18 @@ class CompletionRecommendationIntegrationTest {
     }
 
     private String easy(String lesson, int seconds) throws Exception {
+        return completed(lesson, "easy", seconds);
+    }
+
+    private String completed(String lesson, String difficulty, int seconds) throws Exception {
         String id = UUID.randomUUID().toString();
         Timestamp time = Timestamp.from(START.plusSeconds(seconds));
         jdbc.update("""
                 insert into game_challenges(id,user_id,lesson_id,difficulty,input_json,time_limit_seconds,issued_at)
-                values(?,?,?,'easy','[2,1]',60,?)
-                """, id,user,lesson,time);
+                values(?,?,?,?,'[2,1]',60,?)
+                """, id,user,lesson,difficulty,time);
         String engine = lesson.equals("bubble") ? "bubble-v1" : "gameplay-v1";
-        var meta=Map.of("mode","play","source","map","difficulty","easy","engineVersion",engine);
+        var meta=Map.of("mode","play","source","map","difficulty",difficulty,"engineVersion",engine);
         jdbc.update("""
                 insert into learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,status,event_count)
                 values(?,?,?, ?,?,'completed',3)
@@ -154,6 +158,7 @@ class CompletionRecommendationIntegrationTest {
         assertNull(jdbc.queryForObject("select metadata::jsonb->>'difficultyRecommendationId' from learning_attempts where user_id=? and client_attempt_id=?",
                 String.class,user,stale));
 
+        completed("selection", "medium", 7);
         String manualId=ok(post(BASE+"/"+easy("selection",8))).get("id").asText();
         var hard=json.readTree(mvc.perform(post("/api/game/me/sort-challenges").param("lessonId","selection")
                 .param("difficulty","hard").header("Authorization",token)).andExpect(status().isCreated())
