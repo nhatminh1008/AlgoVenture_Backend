@@ -58,7 +58,7 @@ import org.springframework.test.web.servlet.ResultActions;
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-class PasswordResetIntegrationTest {
+public class PasswordResetIntegrationTest {
   private static final String OLD_PASSWORD = "Learner@Test123";
   private static final String NEW_PASSWORD = "ĐổiMậtKhẩu@Test123";
   private static final String REQUEST = "/api/auth/password-reset-requests";
@@ -480,14 +480,14 @@ class PasswordResetIntegrationTest {
 
   private record Learner(String email, String id, String token) {}
 
-  private static final class SmtpInbox implements AutoCloseable {
+  public static final class SmtpInbox implements AutoCloseable {
     final BlockingQueue<byte[]> inbox = new LinkedBlockingQueue<>();
     final BlockingQueue<Boolean> rejections = new LinkedBlockingQueue<>();
     final AtomicBoolean reject = new AtomicBoolean();
     private final ServerSocket listener;
     private final Thread server;
 
-    SmtpInbox() {
+    public SmtpInbox() {
       try {
         listener = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
       } catch (IOException e) {
@@ -530,7 +530,7 @@ class PasswordResetIntegrationTest {
       });
     }
 
-    int port() { return listener.getLocalPort(); }
+    public int port() { return listener.getLocalPort(); }
 
     String receiveToken(String email) throws Exception {
       return receiveProof(email, LINK);
@@ -546,7 +546,7 @@ class PasswordResetIntegrationTest {
       return readProof(message, proof);
     }
 
-    private MimeMessage receiveMessage() throws Exception {
+    public MimeMessage receiveMessage() throws Exception {
       byte[] mail = inbox.poll(8, TimeUnit.SECONDS);
       assertNotNull(mail, "Expected mail via loopback SMTP");
       var message = new MimeMessage(Session.getInstance(new Properties()), new ByteArrayInputStream(mail));

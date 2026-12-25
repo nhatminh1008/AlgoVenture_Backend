@@ -47,9 +47,8 @@ import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.SystemSettingRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminService;
-import edu.algoventure.integration.PasswordResetMail;
+import edu.algoventure.account.AccountOutbox;
 import edu.algoventure.service.MaintenanceService;
-import org.springframework.context.ApplicationEventPublisher;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -95,7 +94,7 @@ public class AdminServiceImpl implements AdminService {
     private final FeatureToggleRepository features;
     private final QuizRepository quizzes;
     private final SystemSettingRepository settings;
-    private final ApplicationEventPublisher events;
+    private final AccountOutbox outbox;
 
     public String actor(Authentication a) {
         return users.idByEmail(a.getName());
@@ -164,7 +163,7 @@ public class AdminServiceImpl implements AdminService {
         }
         users.updateStatus(id, UserStatus.DEACTIVATED);
         auditService.logAccountChange(auditActor, "user.deactivate", id, List.of("status"));
-        events.publishEvent(new PasswordResetMail.DeactivationDelivery(user.email(), OffsetDateTime.now(ZoneOffset.UTC)));
+        outbox.append(id, AccountOutbox.Change.AccountDeactivated);
     }
 
     private String requireAdmin(Authentication authentication) {
@@ -182,6 +181,7 @@ public class AdminServiceImpl implements AdminService {
             throw ApplicationException.validationFailed("Chỉ có thể kích hoạt lại tài khoản đã vô hiệu hóa.");
         users.updateStatus(id, UserStatus.ACTIVE);
         auditService.logAccountChange(actor, "user.reactivate", id, List.of("status"));
+        outbox.append(id, AccountOutbox.Change.AccountReactivated);
     }
 
     @Transactional(noRollbackFor = RoleChangeRejected.class)

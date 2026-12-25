@@ -43,6 +43,26 @@ import org.springframework.transaction.annotation.Transactional;
 @ActiveProfiles("test")
 @Transactional
 class AccountDeactivationIntegrationTest {
+    @Test
+    void lifecycleUsesOneDurableEventPerTransitionAndRevokesOldJwt() throws Exception {
+        var admin = login("admin@algoventure.edu", "Admin@Test123");
+        var user = create(admin, "learner");
+        String id = user.path("id").asText();
+        String email = user.path("email").asText();
+        var token = "Bearer " + body(mvc.perform(post("/api/game/auth/login").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("email",email,"password",PASSWORD))))
+                .andExpect(status().isOk()).andReturn()).path("token").asText();
+        for (String command : List.of("deactivate", "deactivate", "reactivate", "reactivate")) {
+            mvc.perform(put("/api/admin/users/{id}/" + command, id).session(admin).with(csrf()))
+                    .andExpect(status().isNoContent());
+            mvc.perform(post("/api/game/me/account-ticket").header("Authorization", token))
+                    .andExpect(command.equals("deactivate") ? status().isForbidden() : status().isUnauthorized());
+        }
+        assertEquals(List.of("AccountDeactivated", "AccountReactivated"), jdbc.queryForList(
+                "SELECT event_type FROM account_outbox WHERE account_id=? AND recipient=? ORDER BY auth_version",
+                String.class, id, email));
+    }
+
     private static final String PASSWORD = "Deactivation@Test123";
     private static final String MESSAGE = "Tài khoản của bạn đã bị vô hiệu hóa, vui lòng liên hệ Instructor.";
 
