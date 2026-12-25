@@ -90,7 +90,7 @@ public class LearnerServiceImpl implements LearnerService {
     public LearnerClassResponse join(Authentication a,  JoinClassRequest v) {
         String uid = user(a);
     accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
-    String cid = joinCodes.requireUsableClass(v.getCode()).getId(   );
+    String cid = joinCodes.requireUsableClass(v.getCode()).getId();
         if (enrollments.existsByUserIdAndClassId(uid, cid))
             throw ApplicationException.validationFailed("Bạn đã tham gia lớp này.");
         enrollments.saveAndFlush(new Enrollment(s.id(), cid, uid));

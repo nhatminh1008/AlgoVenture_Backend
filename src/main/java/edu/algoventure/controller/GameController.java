@@ -74,7 +74,7 @@ public class GameController {
     // Lấy cấu hình hệ thống mà game sử dụng.
     @GetMapping("/settings")
     public ResponseEntity<GameSettingsResponse> getGameSettings() {
-        var settings = adminService.settings    ();
+        var settings = adminService.settings();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
                 new GameSettingsResponse(settings.getPlatformName(), settings.isMaintenance(), settings.getTopicNames(),
                         achievements.availability(), settings.getMaintenanceState()));
