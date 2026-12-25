@@ -13,7 +13,7 @@ import java.util.*;
 
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
-
+// Lưu thứ tự chủ đề.
 @Service
 public class CatalogServiceImpl implements CatalogService {
     private final ObjectMapper json;
