@@ -34,7 +34,7 @@ public class GameStageScores {
         int points = verifiedScore(challenge.getIssuedAt(), receivedAt, limit, activeMs, totalActiveMs, mistakes);
         if (points < 0) return;
         store(challenge.getUserId(), challenge.getId(), challenge.getLessonId(), stage, points,
-                moves, mistakes, terminal, challenge.getAssignmentId() == null && (!terminal || verifiedCompletion), receivedAt);
+                activeMs, moves, mistakes, terminal, challenge.getAssignmentId() == null && (!terminal || verifiedCompletion), receivedAt);
     }
 
     static int verifiedScore(Instant issuedAt, Instant receivedAt, Integer limit, long activeMs, long totalActiveMs, int mistakes) {
@@ -47,17 +47,17 @@ public class GameStageScores {
                 && activeMs <= Duration.between(issuedAt, receivedAt).toMillis() + 1000;
     }
 
-    void store(String user, String attempt, String lesson, int stage, int points, int moves, int mistakes,
+    void store(String user, String attempt, String lesson, int stage, int points, long activeMs, int moves, int mistakes,
                boolean terminal, boolean ranked, Instant receivedAt) {
         jdbc.update("""
                 INSERT INTO game_stage_scores
                     (user_id, client_attempt_id, lesson_id, stage, time_score, stars, valid_moves, verified_errors,
-                     terminal, ranked, earned_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     terminal, ranked, earned_at, active_ms)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (user_id, client_attempt_id, stage) DO NOTHING
                 """, user, attempt, lesson, stage, points,
                 LessonTiming.starsForScore(points), moves, mistakes, terminal, ranked,
-                receivedAt.atOffset(ZoneOffset.UTC));
+                receivedAt.atOffset(ZoneOffset.UTC), activeMs);
     }
 
     public Optional<LessonAttemptScore> terminal(String user, String attempt) {

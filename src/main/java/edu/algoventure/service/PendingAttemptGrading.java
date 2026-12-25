@@ -113,7 +113,7 @@ public class PendingAttemptGrading {
             int points = GameStageScores.verifiedScore(issued.issuedAt(), receivedAt, cleared.limitSeconds(),
                     cleared.activeMs(), cleared.totalActiveMs(), cleared.mistakes());
             if (points < 0) break;
-            stageScores.store(issued.user(), issued.id(), issued.lesson(), cleared.number(), points, cleared.moves(),
+            stageScores.store(issued.user(), issued.id(), issued.lesson(), cleared.number(), points, cleared.activeMs(), cleared.moves(),
                     cleared.mistakes(), cleared.terminal(),
                     issued.assignment() == null && (!cleared.terminal() || terminal.verifiedCompletion()), receivedAt);
         }
@@ -145,7 +145,7 @@ public class PendingAttemptGrading {
                 elapsed.intValue(), elapsed.intValue(), mistakes);
         if (points >= 0)
             stageScores.store(issued.user(), issued.id(), issued.lesson(), issued.difficulty().ordinal() + 1,
-                    points, moves, mistakes, true, issued.assignment() == null && terminal.verifiedCompletion(), terminal.receivedAt());
+                    points, elapsed.intValue(), moves, mistakes, true, issued.assignment() == null && terminal.verifiedCompletion(), terminal.receivedAt());
     }
 
     private boolean matches(Issued issued, JsonNode metadata) {
@@ -190,7 +190,7 @@ public class PendingAttemptGrading {
             int points = LessonTiming.score(ms, issued.limit(), moves.verifiedErrors());
             if (points >= 0) {
                 stageScores.store(issued.user(), issued.id(), issued.lesson(), issued.difficulty().ordinal() + 1,
-                        points, moves.validMoves(), moves.verifiedErrors(), true,
+                        points, ms, moves.validMoves(), moves.verifiedErrors(), true,
                         issued.assignment() == null && terminal.verifiedCompletion(), terminal.receivedAt());
             }
             return null;

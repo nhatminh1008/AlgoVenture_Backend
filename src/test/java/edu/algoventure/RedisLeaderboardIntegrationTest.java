@@ -150,6 +150,80 @@ values (?,?,?,'unused',2,0,0,now(),nextval('app_users_game_id_seq'),?,'fox')
                 ids.get(0), store.read(ids.get(0), "all-time", Instant.now()).getPlayer().getId());
     }
 
+    void timed(String id, int stage, int points, Instant at, long ms) {
+        String attempt = UUID.randomUUID().toString();
+        stageScore(id, "linear", stage, points, at, true, attempt);
+        jdbc.update("UPDATE game_stage_scores SET active_ms=? WHERE user_id=? AND client_attempt_id=?",
+                ms, id, attempt);
+    }
+
+    @Test
+    void missingStageTimeNeverActsAsZeroAndEqualDurationsUseId() {
+        String a = player("a");
+        String b = player("b");
+        Instant now = Instant.now();
+        Instant at = LeaderboardPeriod.start(now).plusSeconds(1);
+        // A has a legacy result without a clock and a timed second stage.
+        complete(a, "linear", 1, at);
+        timed(a, 2, 100, at, 15);
+        timed(b, 1, 100, at, 100);
+        timed(b, 2, 100, at, 100);
+        assertEquals(Long.MAX_VALUE, source.player(a, now).weeklyMs());
+        assertTrue(projection.reconcile());
+        for (String period : List.of("weekly", "all-time")) {
+            var legacy = store.read(a, period, now).getPlayer();
+            assertEquals(200, legacy.getScore());
+            assertTrue(legacy.getRank() > store.read(b, period, now).getPlayer().getRank());
+        }
+        timed(a, 1, 100, at.plusSeconds(2), 185);
+        drain();
+        assertEquals(200, source.player(a, now).allTimeMs());
+        for (String period : List.of("weekly", "all-time")) {
+            assertTrue(store.read(a, period, now).getPlayer().getRank()
+                    < store.read(b, period, now).getPlayer().getRank());
+        }
+    }
+
+    @Test
+    void equalTotalsFavorFastestAttemptPerPeriodOnUpdateAndRebuild() {
+        String a = player("a");
+        String b = player("b");
+        Instant now = Instant.now();
+        Instant start = LeaderboardPeriod.start(now);
+        Instant first = start.plusSeconds(1);
+        Instant second = first.plusSeconds(10);
+        timed(a, 1, 1000, start.minusSeconds(5), 100);
+        timed(b, 1, 1000, first, 301);
+        assertTrue(projection.reconcile());
+        timed(a, 1, 1000, second, 302);
+        timed(b, 1, 1000, second.plusSeconds(1), 600);
+        drain();
+        assertEquals(301, source.player(b, now).weeklyMs());
+        assertEquals(302, source.player(a, now).weeklyMs());
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass == 1) assertTrue(projection.reconcile());
+            assertTrue(store.read(b, "weekly", now).getPlayer().getRank()
+                    < store.read(a, "weekly", now).getPlayer().getRank());
+            assertTrue(store.read(a, "all-time", now).getPlayer().getRank()
+                    < store.read(b, "all-time", now).getPlayer().getRank());
+            assertEquals(0, store.differences(source.all(now), now));
+        }
+
+        // Sum only the durations of contributing bests. A faster lower score is irrelevant.
+        timed(a, 2, 500, second.plusSeconds(3), 600);
+        timed(a, 2, 400, second.plusSeconds(4), 50);
+        timed(b, 2, 500, second.plusSeconds(2), 250);
+        timed(b, 2, 500, second.plusSeconds(5), 150);
+        assertEquals(451, source.player(b, now).weeklyMs());
+        assertEquals(700, source.player(a, now).allTimeMs());
+        drain();
+        for (String period : List.of("weekly", "all-time")) {
+            var player = store.read(b, period, now).getPlayer();
+            assertEquals(1500, player.getScore());
+            assertTrue(player.getRank() < store.read(a, period, now).getPlayer().getRank());
+        }
+    }
+
     @Test
     void verifiedStageBestsFollowCurrentMainAndFilterWeekBeforeMaximum() {
         String id = player("stages");
@@ -315,13 +389,13 @@ values (?,?,?,'unused',2,0,0,now(),nextval('app_users_game_id_seq'),?,'fox')
                 jdbc.queryForObject("select nextval('cache_projection_revision_seq')", Long.class);
         store.apply(
                 id,
-                new LeaderboardSource.Player(id, "New", "fox", null, 300, 300),
+                new LeaderboardSource.Player(id, "New", "fox", null, 300, 300, 300, 300),
                 Instant.now(),
                 generation,
                 recent);
         store.apply(
                 id,
-                new LeaderboardSource.Player(id, "Old", "fox", null, 100, 100),
+                new LeaderboardSource.Player(id, "Old", "fox", null, 100, 100, 300, 300),
                 Instant.now(),
                 generation,
                 old);

@@ -88,6 +88,8 @@ public class LeaderboardService {
                                                                 ? p.weekly()
                                                                 : p.allTime())
                                         .reversed()
+                                        .thenComparingLong(p -> "weekly".equals(period)
+                                                ? p.weeklyMs() : p.allTimeMs())
                                         .thenComparing(LeaderboardSource.Player::id))
                         .toList();
         var entries = new ArrayList<LeaderboardEntryResponse>();
