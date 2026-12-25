@@ -2,6 +2,7 @@ package edu.algoventure.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import edu.algoventure.domain.game.InsertionTrace;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.LessonTiming;
@@ -46,6 +47,12 @@ public class PendingAttemptGrading {
     }
 
     public record Event(JsonNode raw, JsonNode grade, Instant receivedAt) {
+        boolean verifiedCompletion() {
+            var outcome = grade.path("attemptOutcome");
+            return "completed".equals(kind()) && "completed".equals(outcome.path("status").asText())
+                    && BooleanNode.TRUE.equals(outcome.path("verified"));
+        }
+
         String kind() {
             return raw.path("kind").asText();
         }
@@ -107,7 +114,8 @@ public class PendingAttemptGrading {
                     cleared.activeMs(), cleared.totalActiveMs(), cleared.mistakes());
             if (points < 0) break;
             stageScores.store(issued.user(), issued.id(), issued.lesson(), cleared.number(), points, cleared.moves(),
-                    cleared.mistakes(), cleared.terminal(), issued.assignment() == null, receivedAt);
+                    cleared.mistakes(), cleared.terminal(),
+                    issued.assignment() == null && (!cleared.terminal() || terminal.verifiedCompletion()), receivedAt);
         }
     }
 
@@ -137,7 +145,7 @@ public class PendingAttemptGrading {
                 elapsed.intValue(), elapsed.intValue(), mistakes);
         if (points >= 0)
             stageScores.store(issued.user(), issued.id(), issued.lesson(), issued.difficulty().ordinal() + 1,
-                    points, moves, mistakes, true, issued.assignment() == null, terminal.receivedAt());
+                    points, moves, mistakes, true, issued.assignment() == null && terminal.verifiedCompletion(), terminal.receivedAt());
     }
 
     private boolean matches(Issued issued, JsonNode metadata) {
@@ -182,8 +190,8 @@ public class PendingAttemptGrading {
             int points = LessonTiming.score(ms, issued.limit(), moves.verifiedErrors());
             if (points >= 0) {
                 stageScores.store(issued.user(), issued.id(), issued.lesson(), issued.difficulty().ordinal() + 1,
-                        points, moves.validMoves(), moves.verifiedErrors(), true, issued.assignment() == null,
-                        terminal.receivedAt());
+                        points, moves.validMoves(), moves.verifiedErrors(), true,
+                        issued.assignment() == null && terminal.verifiedCompletion(), terminal.receivedAt());
             }
             return null;
         }

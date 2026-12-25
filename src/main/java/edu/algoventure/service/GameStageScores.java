@@ -30,11 +30,11 @@ public class GameStageScores {
     private final JdbcTemplate jdbc;
 
     public void record(GameChallenge challenge, int stage, Integer limit, long activeMs, long totalActiveMs,
-                       int moves, int mistakes, boolean terminal, Instant receivedAt) {
+                       int moves, int mistakes, boolean terminal, boolean verifiedCompletion, Instant receivedAt) {
         int points = verifiedScore(challenge.getIssuedAt(), receivedAt, limit, activeMs, totalActiveMs, mistakes);
         if (points < 0) return;
         store(challenge.getUserId(), challenge.getId(), challenge.getLessonId(), stage, points,
-                moves, mistakes, terminal, challenge.getAssignmentId() == null, receivedAt);
+                moves, mistakes, terminal, challenge.getAssignmentId() == null && (!terminal || verifiedCompletion), receivedAt);
     }
 
     static int verifiedScore(Instant issuedAt, Instant receivedAt, Integer limit, long activeMs, long totalActiveMs, int mistakes) {

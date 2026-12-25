@@ -158,6 +158,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         var evaluations = new ArrayList<Map<String, Object>>();
         Set<UUID> seen = new HashSet<>();
         AttemptStatus status = AttemptStatus.IN_PROGRESS;
+        boolean verifiedCompletion = false;
         Integer clientTimeScore = null;
         int lastElapsed = 0, opportunity = 1, mistakes = 0;
         boolean chargedTiming = v.getTimingRulesVersion() != null;
@@ -234,6 +235,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                     else outcome = AttemptOutcome.verified(status);
                 }
                 evaluation.put("attemptOutcome", outcome);
+                verifiedCompletion = status == AttemptStatus.COMPLETED && outcome.verified();
             }
             evaluations.add(evaluation);
         }
@@ -251,7 +253,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                     && issued.isPresent()) {
                 var challenge = issued.get();
                 stageScores.record(challenge, v.getDifficulty().ordinal() + 1, challenge.getTimeLimitSeconds(), lastElapsed, lastElapsed,
-                        opportunity - 1, mistakes, true, receivedAt);
+                        opportunity - 1, mistakes, true, verifiedCompletion, receivedAt);
             }
             if (status == AttemptStatus.COMPLETED && clientTimeScore == null && !importedGuest && issued.isPresent()) {
                 finalizePendingScore(attempt, issued.get(), v.getEvents().stream().map(s::encode).toList(),
@@ -347,6 +349,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         var evaluations = new ArrayList<String>();
         var ids = new HashSet<UUID>();
         AttemptStatus status = AttemptStatus.IN_PROGRESS;
+        boolean verifiedCompletion = false;
         Integer clientTimeScore = null;
         int elapsed = 0;
         boolean paused = false;
@@ -392,6 +395,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                             paused, activeMs, elapsed, replayChallenge.getIssuedAt(), receivedAt);
                 }
                 grade.put("attemptOutcome", outcome);
+                verifiedCompletion = status == AttemptStatus.COMPLETED && outcome.verified();
             }
             if (stageReplay != null) {
                 stageReplay.accept(event.getKind(), grade, activeMs, elapsed, index, paused);
@@ -411,7 +415,7 @@ public class LearningLogServiceImpl implements LearningLogService {
             if (stageReplay != null && aid.equals(replayChallenge.getId()) && !currentInsertion) {
                 for (var score : stageReplay.cleared()) {
                     if (score.eventIndex() >= old.size()) stageScores.record(replayChallenge, score.number(), score.limitSeconds(), score.activeMs(),
-                            score.totalActiveMs(), score.moves(), score.mistakes(), score.terminal(), receivedAt);
+                            score.totalActiveMs(), score.moves(), score.mistakes(), score.terminal(), verifiedCompletion, receivedAt);
                 }
             }
             if (mapStage == null && status == AttemptStatus.COMPLETED && (insertion || clientTimeScore == null)) {

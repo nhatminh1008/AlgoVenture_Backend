@@ -929,6 +929,7 @@ class SharedGameIntegrationTest {
     ObjectNode log = json.valueToTree(Map.of(
         "schemaVersion", 1, "engineVersion", "gameplay-v1", "lessonId", "matrix", "difficulty", "easy",
         "mode", "play", "source", "map", "stage", stage, "startedAt", now, "serverChallengeId", id, "inputSnapshot", board));
+    log.put("timingRulesVersion", 1);
     log.set("events", events);
     return mvc.perform(put("/api/game/me/learning-attempts/{id}", id).param("format", "gameplay-v1")
         .header("Authorization", token).contentType("application/json").content(body(log)));
