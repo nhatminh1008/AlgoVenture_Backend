@@ -466,7 +466,6 @@ class GameplayLoggingIntegrationTest {
     removeBE.put("details", Map.of("gesture", "remove"));
     events.add(removeBE); // Still above the budget.
     var body = payload("graph-basics", input, events);
-    body.put("timingRulesVersion", 1);
     body.put("serverChallengeId", id);
     upload(token, id, body).andExpect(status().isOk());
     assertRankedScore(token, "all-time", 0);
@@ -1129,26 +1128,7 @@ class GameplayLoggingIntegrationTest {
         Integer.class, id.toString()));
   }
 
-  @Test void unverifiedReplayCannotReplaceAVerifiedLeaderboardScore() throws Exception {
-    var token = register("ranking.unverified@example.test");
-    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id='leaderboard'");
-    var unverified = completeLinearForRanking(token, "easy", 0, false);
-    assertEarned(unverified, 1, 1000);
-    assertEquals(Boolean.FALSE, fixtures.scalar("SELECT ranked FROM game_stage_scores WHERE client_attempt_id=?",
-        Boolean.class, unverified.toString()));
-    assertRankedScore(token, "weekly", 0);
-    assertRankedScore(token, "all-time", 0);
-    completeLinearForRanking(token, "easy", 1);
-    completeLinearForRanking(token, "easy", 0, false);
-    assertRankedScore(token, "weekly", 950);
-    assertRankedScore(token, "all-time", 950);
-  }
-
   private UUID completeLinearForRanking(String token, String difficulty, int mistakes) throws Exception {
-    return completeLinearForRanking(token, difficulty, mistakes, true);
-  }
-
-  private UUID completeLinearForRanking(String token, String difficulty, int mistakes, boolean withTiming) throws Exception {
     var issued = json.readTree(mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
         .param("lessonId", "linear").param("difficulty", difficulty)).andExpect(status().isCreated())
         .andReturn().getResponse().getContentAsString());
@@ -1169,7 +1149,6 @@ class GameplayLoggingIntegrationTest {
     finish.put("clientTimeScore", 5);
     events.add(finish);
     var log = payload("linear", snapshot, events);
-    if (withTiming) log.put("timingRulesVersion", 1);
     log.put("difficulty", difficulty);
     log.put("serverChallengeId", id);
     upload(token, id, log).andExpect(status().isOk());

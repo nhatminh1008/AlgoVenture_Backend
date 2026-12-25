@@ -18,31 +18,21 @@ public class LeaderboardSource {
     private final MeterRegistry meters;
 
     public record Player(
-            String id, String name, String avatar, String avatarImage, long allTime, long weekly,
-            long allTimeMs, long weeklyMs) {}
+            String id, String name, String avatar, String avatarImage, long allTime, long weekly) {}
 
     private static final String QUERY =
             """
-WITH stage_bests AS (
-    -- Pick the fastest ranked attempt among the highest scores per stage and period.
-    SELECT DISTINCT ON (user_id,lesson_id,stage,period.weekly)
-        user_id,lesson_id,stage,period.weekly,time_score,active_ms
-    FROM game_stage_scores
-    CROSS JOIN (VALUES (false, TIMESTAMPTZ 'epoch'), (true, ?::timestamptz)) period(weekly, starts_at)
-    WHERE ranked AND time_score > 0 AND earned_at >= period.starts_at %s
-    ORDER BY user_id,lesson_id,stage,period.weekly,time_score DESC,active_ms NULLS LAST
-), scores AS (
-    -- A partial duration for legacy rows must not outrank a fully timed total.
-    SELECT user_id,sum(time_score) FILTER (WHERE NOT weekly) AS all_time,
-        sum(time_score) FILTER (WHERE weekly) AS weekly,
-        CASE WHEN bool_and(active_ms IS NOT NULL) FILTER (WHERE NOT weekly)
-             THEN sum(active_ms) FILTER (WHERE NOT weekly) END AS all_ms,
-        CASE WHEN bool_and(active_ms IS NOT NULL) FILTER (WHERE weekly)
-             THEN sum(active_ms) FILTER (WHERE weekly) END AS weekly_ms
+WITH stage_bests AS MATERIALIZED (
+    SELECT user_id,lesson_id,stage,
+        max(time_score) FILTER (WHERE earned_at >= TIMESTAMPTZ 'epoch') AS all_time,
+        max(time_score) FILTER (WHERE earned_at >= ?) AS weekly
+    FROM game_stage_scores WHERE ranked %s
+    GROUP BY user_id,lesson_id,stage
+), scores AS MATERIALIZED (
+    SELECT user_id,sum(all_time) AS all_time,sum(weekly) AS weekly
     FROM stage_bests GROUP BY user_id
 )
-SELECT u.id,u.display_name,u.avatar,u.avatar_image,coalesce(s.all_time,0),coalesce(s.weekly,0),
-       coalesce(s.all_ms,9223372036854775807),coalesce(s.weekly_ms,9223372036854775807)
+SELECT u.id,u.display_name,u.avatar,u.avatar_image,coalesce(s.all_time,0),coalesce(s.weekly,0)
 FROM app_users u LEFT JOIN scores s ON s.user_id=u.id
 WHERE u.role=2 AND u.status=0 AND u.game_id IS NOT NULL %s
 """;
@@ -74,9 +64,7 @@ WHERE u.role=2 AND u.status=0 AND u.game_id IS NOT NULL %s
                                 rs.getString(3),
                                 rs.getString(4),
                                 rs.getLong(5),
-                                rs.getLong(6),
-                                rs.getLong(7),
-                                rs.getLong(8)),
+                                rs.getLong(6)),
                 args);
     }
 }

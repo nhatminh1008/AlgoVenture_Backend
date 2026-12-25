@@ -53,7 +53,6 @@ public class ClassroomSecurity {
                     jwt.jwtAuthenticationConverter(converter);
                 }))
                 .authorizeHttpRequests(auth -> auth.requestMatchers(HttpMethod.POST, GAME_PUBLIC_LOGIN.toArray(String[]::new)).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/game/account-stream").permitAll() // one-use ticket in handshake
                         .requestMatchers(HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings",
                                 "/api/game/auth/google", "/api/game/auth/google/web").permitAll()
                         .requestMatchers("/api/game/instructor-preview/**").hasRole(UserRole.INSTRUCTOR.name())

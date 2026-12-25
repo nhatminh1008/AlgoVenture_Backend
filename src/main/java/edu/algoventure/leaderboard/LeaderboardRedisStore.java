@@ -31,24 +31,21 @@ public class LeaderboardRedisStore {
 if redis.call('GET',KEYS[1]) ~= ARGV[1] or redis.call('EXISTS',KEYS[5])==0 then return {} end
 local count=redis.call('HLEN',KEYS[4])
 if redis.call('ZCARD',KEYS[2])~=count or redis.call('ZCARD',KEYS[3])~=count then return {} end
-if redis.call('HLEN',KEYS[6])~=2*count then return {} end
 local board=KEYS[2]
-local field='a:'
-if ARGV[2]=='weekly' then board=KEYS[3]; field='w:' end
+if ARGV[2]=='weekly' then board=KEYS[3] end
 local top=redis.call('ZRANGE',board,0,99,'WITHSCORES')
 local result={tostring(#top/2)}
 for i=1,#top,2 do
-  local card=redis.call('HGET',KEYS[4],string.sub(top[i],17))
+  local card=redis.call('HGET',KEYS[4],top[i])
   if not card then return {} end
   table.insert(result,card)
   table.insert(result,tostring(-tonumber(top[i+1])))
   table.insert(result,tostring((i+1)/2))
 end
-local member=redis.call('HGET',KEYS[6],field..ARGV[3])
-local rank=member and redis.call('ZRANK',board,member)
+local rank=redis.call('ZRANK',board,ARGV[3])
 if rank then
   table.insert(result,redis.call('HGET',KEYS[4],ARGV[3]))
-  table.insert(result,tostring(-tonumber(redis.call('ZSCORE',board,member))))
+  table.insert(result,tostring(-tonumber(redis.call('ZSCORE',board,ARGV[3]))))
   table.insert(result,tostring(rank+1))
 end
 return result
@@ -61,20 +58,11 @@ return result
 if redis.call('EXISTS',KEYS[4])==0 then return 0 end
 local last=tonumber(redis.call('HGET',KEYS[5],ARGV[1]) or ARGV[6])
 if tonumber(ARGV[5])<=last then return 1 end
-local a='a:'..ARGV[1]
-local w='w:'..ARGV[1]
-local oldAll=redis.call('HGET',KEYS[6],a)
-local oldWeek=redis.call('HGET',KEYS[6],w)
-if oldAll then redis.call('ZREM',KEYS[1],oldAll) end
-if oldWeek then redis.call('ZREM',KEYS[2],oldWeek) end
 if ARGV[2]=='' then
-  redis.call('HDEL',KEYS[6],a,w)
-  redis.call('HDEL',KEYS[3],ARGV[1])
+  redis.call('ZREM',KEYS[1],ARGV[1]); redis.call('ZREM',KEYS[2],ARGV[1]); redis.call('HDEL',KEYS[3],ARGV[1])
 else
-  redis.call('ZADD',KEYS[1],-tonumber(ARGV[3]),ARGV[8])
-  redis.call('ZADD',KEYS[2],-tonumber(ARGV[4]),ARGV[9])
-  redis.call('HSET',KEYS[6],a,ARGV[8],w,ARGV[9])
-  redis.call('PEXPIRE',KEYS[6],ARGV[7])
+  redis.call('ZADD',KEYS[1],-tonumber(ARGV[3]),ARGV[1])
+  redis.call('ZADD',KEYS[2],-tonumber(ARGV[4]),ARGV[1])
   redis.call('HSET',KEYS[3],ARGV[1],ARGV[2])
 end
 redis.call('HSET',KEYS[5],ARGV[1],ARGV[5])
@@ -85,12 +73,10 @@ return 1
     private static final DefaultRedisScript<Long> BUILD =
             new DefaultRedisScript<>(
                     """
-                    for i=2,#ARGV,6 do
-                      redis.call('ZADD',KEYS[1],-tonumber(ARGV[i+2]),ARGV[i+4])
+                    for i=2,#ARGV,4 do
+                      redis.call('ZADD',KEYS[1],-tonumber(ARGV[i+2]),ARGV[i])
                       redis.call('PEXPIRE',KEYS[1],ARGV[1])
-                      redis.call('ZADD',KEYS[2],-tonumber(ARGV[i+3]),ARGV[i+5])
-                      redis.call('HSET',KEYS[4],'a:'..ARGV[i],ARGV[i+4],'w:'..ARGV[i],ARGV[i+5])
-                      redis.call('PEXPIRE',KEYS[4],ARGV[1])
+                      redis.call('ZADD',KEYS[2],-tonumber(ARGV[i+3]),ARGV[i])
                       redis.call('PEXPIRE',KEYS[2],ARGV[1])
                       redis.call('HSET',KEYS[3],ARGV[i],ARGV[i+1])
                       redis.call('PEXPIRE',KEYS[3],ARGV[1])
@@ -105,17 +91,17 @@ local old=redis.call('GET',KEYS[1])
 if old and tonumber(string.match(old,'^(%d+):'))>tonumber(ARGV[2]) then return 0 end
 local count=tonumber(ARGV[4])
 if redis.call('ZCARD',KEYS[2])~=count or redis.call('ZCARD',KEYS[3])~=count
-  or redis.call('HLEN',KEYS[4])~=count or redis.call('HLEN',KEYS[7])~=2*count then return 0 end
+  or redis.call('HLEN',KEYS[4])~=count then return 0 end
 redis.call('SET',KEYS[5],'ready','PX',ARGV[3])
-for i=2,7 do redis.call('PEXPIRE',KEYS[i],ARGV[3]) end
+for i=2,6 do redis.call('PEXPIRE',KEYS[i],ARGV[3]) end
 redis.call('SET',KEYS[1],ARGV[1],'PX',ARGV[3])
-for i=8,#KEYS do redis.call('PEXPIRE',KEYS[i],120000) end
+for i=7,#KEYS do redis.call('PEXPIRE',KEYS[i],120000) end
 return 1
 """,
                     Long.class);
 
     public String pointer(Instant now) {
-        return properties.key("leaderboard") + ":duration-v1:" + LeaderboardPeriod.week(now);
+        return properties.key("leaderboard") + ":" + LeaderboardPeriod.week(now);
     }
 
     public String generation(Instant now) {
@@ -129,14 +115,7 @@ return 1
                 base + ":weekly",
                 base + ":cards",
                 base + ":ready",
-                base + ":versions",
-                base + ":members");
-    }
-
-    // With equal scores Redis compares members bytewise. Fixed-width hex orders
-    // nonnegative durations numerically, then IDs, without changing the displayed score.
-    private static String member(String id, long activeMs) {
-        return HexFormat.of().toHexDigits(activeMs) + id;
+                base + ":versions");
     }
 
     public void rebuild(List<LeaderboardSource.Player> players, Instant now, long revision) {
@@ -151,10 +130,8 @@ return 1
                 arguments.add(encode(new Card(p.id(), p.name(), p.avatar(), p.avatarImage())));
                 arguments.add(Long.toString(p.allTime()));
                 arguments.add(Long.toString(p.weekly()));
-                arguments.add(member(p.id(), p.allTimeMs()));
-                arguments.add(member(p.id(), p.weeklyMs()));
             }
-            redis.execute(BUILD, List.of(keys.get(0), keys.get(1), keys.get(2), keys.get(5)), arguments.toArray());
+            redis.execute(BUILD, keys.subList(0, 3), arguments.toArray());
         }
         var publicationKeys = new ArrayList<String>();
         publicationKeys.add(pointer(now));
@@ -180,11 +157,11 @@ return 1
                         """
 if redis.call('EXISTS',KEYS[4])==0 then return 0 end
 local count=redis.call('HLEN',KEYS[3])
-if redis.call('ZCARD',KEYS[1])~=count or redis.call('ZCARD',KEYS[2])~=count or redis.call('HLEN',KEYS[5])~=2*count then return 0 end
+if redis.call('ZCARD',KEYS[1])~=count or redis.call('ZCARD',KEYS[2])~=count then return 0 end
 return 1
 """,
                         Long.class);
-        return Long.valueOf(1).equals(redis.execute(script, List.of(k.get(0), k.get(1), k.get(2), k.get(3), k.get(5))));
+        return Long.valueOf(1).equals(redis.execute(script, k.subList(0, 4)));
     }
 
     public long differences(List<LeaderboardSource.Player> players, Instant now) {
@@ -194,17 +171,14 @@ return 1
         var all = redis.opsForZSet().rangeWithScores(k.get(0), 0, -1);
         var weekly = redis.opsForZSet().rangeWithScores(k.get(1), 0, -1);
         var cards = redis.opsForHash().entries(k.get(2));
-        var members = redis.opsForHash().entries(k.get(5));
         var actualAll = new HashMap<String, Double>();
         var actualWeekly = new HashMap<String, Double>();
         if (all != null) all.forEach(t -> actualAll.put(t.getValue(), t.getScore()));
         if (weekly != null) weekly.forEach(t -> actualWeekly.put(t.getValue(), t.getScore()));
         long differences = 0;
         for (var p : players) {
-            if (!Objects.equals(actualAll.remove(member(p.id(), p.allTimeMs())), -(double) p.allTime())
-                    || !Objects.equals(actualWeekly.remove(member(p.id(), p.weeklyMs())), -(double) p.weekly())
-                    || !member(p.id(), p.allTimeMs()).equals(members.get("a:" + p.id()))
-                    || !member(p.id(), p.weeklyMs()).equals(members.get("w:" + p.id()))
+            if (!Objects.equals(actualAll.remove(p.id()), -(double) p.allTime())
+                    || !Objects.equals(actualWeekly.get(p.id()), -(double) p.weekly())
                     || !Objects.equals(
                             cards.get(p.id()),
                             encode(new Card(p.id(), p.name(), p.avatar(), p.avatarImage()))))
@@ -227,9 +201,7 @@ return 1
                         Long.toString(p == null ? 0 : p.weekly()),
                         Long.toString(revision),
                         generation.substring(0, generation.indexOf(':')),
-                        Long.toString(properties.getRetention().toMillis()),
-                        p == null ? "" : member(id, p.allTimeMs()),
-                        p == null ? "" : member(id, p.weeklyMs()));
+                        Long.toString(properties.getRetention().toMillis()));
         if (!Long.valueOf(1).equals(result))
             throw new IllegalStateException("Leaderboard needs rebuild");
     }
@@ -244,8 +216,7 @@ return 1
                         dataKeys.get(0),
                         dataKeys.get(1),
                         dataKeys.get(2),
-                        dataKeys.get(3),
-                        dataKeys.get(5));
+                        dataKeys.get(3));
         List<?> raw = redis.execute(READ, readKeys, generation, period, id);
         if (raw == null || raw.isEmpty()) return null;
         int count = Integer.parseInt(raw.get(0).toString());
