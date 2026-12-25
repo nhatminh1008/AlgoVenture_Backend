@@ -18,7 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-
+//tính bài nào, chủ đề nào và mức độ khó nào đã mở
 @Service
 public class TopicEntryService {
     private final JdbcClient jdbc;

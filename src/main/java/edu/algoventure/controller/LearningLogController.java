@@ -25,7 +25,7 @@ public class LearningLogController {
 
     private final LearningLogService learningLogService;
 
-    // Gửi nhật ký một lượt chơi Bubble Sort.
+    // Gửi nhật ký chơi bubble sort của guest đồng bộ với log khi đăng ký tài khoản
     @PutMapping(value = "/{attemptId}", params = "!format")
     public ResponseEntity<LearningUploadResponse> uploadBubbleAttempt(Authentication authentication,
                                                                       @PathVariable UUID attemptId,

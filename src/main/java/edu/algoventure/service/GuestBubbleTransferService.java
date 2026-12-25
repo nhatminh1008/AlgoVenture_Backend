@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class GuestBubbleTransferService {
     private final JdbcTemplate jdbc;
     private final CompletionRecordRepository completions;
-
+//  Hàm lưu tiến độ guess
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID registerTrial(String userId, GuestBubbleTrialRequest trial) {
         if (trial == null || new UUID(0, 0).equals(trial.id())) return null;

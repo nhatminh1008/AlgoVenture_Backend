@@ -84,7 +84,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         return users.idByEmail(auth.getName());
     }
 
-
+//  Hàm nhận nhật ký của một lượt Bubble Sort và trả lại kết quả tiếp nhận.
     public LearningUploadResponse upload(Authentication auth, UUID id, UploadBubbleAttemptRequest v) {
         String uid = owner(auth), aid = id.toString();
         // Serialize creation/append for this account, including simultaneous retry requests.

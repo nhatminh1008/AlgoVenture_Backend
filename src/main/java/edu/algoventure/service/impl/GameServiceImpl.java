@@ -88,7 +88,7 @@ public class GameServiceImpl implements GameService {
         learnerProfiles.ensureProfile(account.id(), account.name());
         return account.id();
     }
-
+    // Hàm nhận progress của guess khi đồng bộ tiến độ khi đăng ky.
     public GameStateResponse state(Authentication auth) {
         var result = stateWithAchievements(user(auth));
         return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
@@ -99,6 +99,7 @@ public class GameServiceImpl implements GameService {
                 result.getUnlockedTopicIds(), null, null);
     }
 
+//  Lấy trạng thái của game khi mới vào,
     @Override
     @Transactional(readOnly = true)
     public List<LessonRuleResponse> lessonRules() {
