@@ -82,3 +82,11 @@ jobs:
           name: algoventure-backend-${{ github.sha }}
           path: target/algoventure-api-0.1.0.jar
           if-no-files-found: error
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml

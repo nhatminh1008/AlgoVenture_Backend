@@ -1,0 +1,40 @@
+name: Release to Cloud Run
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.repository_owner_id == '329613597' &&
+      contains(fromJSON('["1445919455","1371711972","1459678218"]'), github.repository_id)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out shared release scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: nhatminh1008/AlgoVenture_Backend
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - name: Use short-lived Google credentials
+        id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: projects/290441170040/locations/global/workloadIdentityPools/algoventure-actions/providers/github-main
+          service_account: algoventure-cicd@algoventure-515620.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 3600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Build, probe and promote the tested commit
+        env:
+          RELEASE_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: python3 -u .github/release/deploy.py
