@@ -13,6 +13,9 @@ target/
 # Markdown documents and Unity sidecars remain local.
 *.md
 *.MD
+!docs/http-sync/README.md
+!docs/http-sync/ho-so-va-nhan-de.md
+!docs/http-sync/mo-game-va-nop-bai.md
 *.md.meta
 *.MD.meta
 *.markdown

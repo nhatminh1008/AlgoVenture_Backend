@@ -41,6 +41,8 @@ import edu.algoventure.repository.LearningInteractionRepository;
 import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.AssignmentService;
 import edu.algoventure.service.GameProgressService;
+import edu.algoventure.service.AccountService;
+import edu.algoventure.service.LearnerProfileService;
 import edu.algoventure.service.LessonCompletionService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.SearchChallengeService;
@@ -60,9 +62,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -75,6 +79,9 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final PortalService portal;
   private final GameProgressService progress;
   private final AccountRepository accounts;
+  private final AccountService users;
+  private final LearnerProfileService learnerProfiles;
+  private final EntityManager entityManager;
   private final AlgorithmRepository algorithms;
   private final CompletionRecordRepository completions;
   private final AcceptedAttemptRepository acceptedAttempts;
@@ -96,16 +103,32 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final GuestBubbleTransferService guestBubble;
 
   @Override
+  public Submission completeForPlayer(String email, CompleteLessonRequest request) {
+    // The game previously looked up the same user and then issued two write locks.
+    // First access still uses the normal initialization path, which also holds this lock.
+    String userId = accounts.lockInitializedGameWriter(email.toLowerCase(Locale.ROOT)).orElseGet(() -> {
+      var user = users.byEmail(email);
+      learnerProfiles.ensureProfile(user.id(), user.name());
+      return user.id();
+    });
+    return new Submission(userId, completeLocked(userId, request, gameClock.now()));
+  }
+
+  @Override
   public Result complete(String userId, CompleteLessonRequest request) {
     Instant submittedAt = gameClock.now();
+    accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
+    return completeLocked(userId, request, submittedAt);
+  }
+
+  // Both entry points hold the account lock through receipt checks, evidence reads and award writes.
+  private Result completeLocked(String userId, CompleteLessonRequest request, Instant submittedAt) {
     String lessonId = request.getLessonId();
     String assignmentId = request.getAssignmentId();
     String attemptId = request.getClientAttemptId().toString();
     int stage = request.getStage();
     if (!portal.catalog().isCurrent(lessonId)) throw new ResourceNotFoundException();
 
-    // Serialize receipt checks, evidence reads and award writes for this learner.
-    accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
     var previous = acceptedAttempts.findById(new AcceptedAttemptId(userId, attemptId));
     if (previous.isPresent()) {
       var receipt = previous.get();
@@ -162,8 +185,16 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
         : completeAssignedAttempt(userId, assignment, lessonId, stage, custom);
     var receipt = AcceptedAttempt.accepted(userId, attemptId, lessonId, stage, assignmentId,
         assignment == null ? portal.id() : null, completedAt, score);
-    acceptedAttempts.saveAndFlush(receipt);
+    insertReceipt(receipt);
     return new Result(score, true);
+  }
+
+  private void insertReceipt(AcceptedAttempt receipt) {
+    // Replays returned above. Avoid a second lookup by merge, but flush before
+    // subsequent JDBC reads of the accepted attempt and the progress rows.
+    entityManager.persist(receipt);
+    // Flush through Spring Data so a constraint failure still maps to HTTP 409.
+    acceptedAttempts.flush();
   }
 
   private Result completeMapCourseStage(String userId, CompleteLessonRequest request,
@@ -189,7 +220,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     requirePrerequisites(userId, publishedLesson(lessonId), loadCompletion(userId));
     boolean finished = mapCourses.accept(userId, lessonId, stage, score) && stage.number() == 3;
     Instant completedAt = finished ? completeMapLesson(userId, lessonId, 1, true) : null;
-    acceptedAttempts.saveAndFlush(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage.number(),
+    insertReceipt(AcceptedAttempt.accepted(userId, attemptId, lessonId, stage.number(),
         null, finished ? portal.id() : null, completedAt, score));
     return new Result(score, finished);
   }
@@ -276,7 +307,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     var now = Instant.now();
     var completedAt = linked ? now.truncatedTo(ChronoUnit.MICROS) : now;
     if (unlocksMap && !completion.isComplete(lessonId) && !completion.hasLinkedStage(lessonId, stage)) {
-      completions.save(new CompletionRecord(portal.id(), userId, lessonId, stage, completedAt));
+      entityManager.persist(new CompletionRecord(portal.id(), userId, lessonId, stage, completedAt));
       completion.add(lessonId, stage, completedAt);
     }
     boolean finished = completion.isComplete(lessonId);
@@ -371,7 +402,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if (existing.isPresent() && existing.get().isAwardRecorded()) return false;
     var completedAt = Instant.now();
     if (existing.isPresent()) existing.get().recordAssignmentAward(completedAt);
-    else completions.save(CompletionRecord.assignment(portal.id(), assignmentId, userId, lessonId, completedAt));
+    else entityManager.persist(CompletionRecord.assignment(portal.id(), assignmentId, userId, lessonId, completedAt));
     return true;
   }
 

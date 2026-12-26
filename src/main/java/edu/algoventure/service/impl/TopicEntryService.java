@@ -18,6 +18,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 //tính bài nào, chủ đề nào và mức độ khó nào đã mở
 @Service
 public class TopicEntryService {
@@ -26,6 +28,8 @@ public class TopicEntryService {
     private final AcceptedAttemptRepository accepted;
     private final GuestBubbleTransferService guestBubble;
     private final Map<String, List<String>> curriculum = new LinkedHashMap<>();
+    private record Requirements(long revision, Map<String, List<String>> rules) {}
+    private volatile Requirements published;
 
     public TopicEntryService(JdbcClient jdbc, CatalogService catalog, AcceptedAttemptRepository accepted,
                              GuestBubbleTransferService guestBubble, @Value("classpath:topic-entry-proofs.sql") Resource proofs) throws IOException {
@@ -73,16 +77,24 @@ public class TopicEntryService {
     }
 
     Entries entries(String userId, String attempt) {
+        return entries(userId, attempt, guestBubble.find(userId).orElse(null));
+    }
+
+    Entries entries(String userId, String attempt, GuestBubbleTransferService.Transfer transfer) {
+        return entries(userId, attempt, transfer, true, true);
+    }
+
+    Entries entries(String userId, String attempt, GuestBubbleTransferService.Transfer transfer,
+                    boolean hasProofSources, boolean hasAwards) {
         var passed = new LinkedHashMap<String, Proof>();
         var passedDifficulties = new LinkedHashMap<String, List<String>>();
-        jdbc.sql(proofs).param("userId", userId).param("selectable", LessonConfiguration.DIFFICULTY_PRESETS)
+        if (hasProofSources) jdbc.sql(proofs).param("userId", userId).param("selectable", LessonConfiguration.DIFFICULTY_PRESETS)
                 .query((r, i) -> new Proof(r.getString(1), r.getString(2), r.getString(3), r.getTimestamp(4).toInstant(), r.getString(5)))
                 .list().forEach(proof -> {
                     if ("easy".equals(proof.difficulty())) passed.put(proof.lesson(), proof);
                     if (LessonConfiguration.DIFFICULTY_PRESETS.contains(proof.lesson()))
                         passedDifficulties.computeIfAbsent(proof.lesson(), ignored -> new ArrayList<>()).add(proof.difficulty());
                 });
-        var transfer = guestBubble.find(userId).orElse(null);
         var guestDifficulties = transfer == null ? List.<String>of() : transfer.difficulties();
         for (String difficulty : guestDifficulties) {
             var bubbleDifficulties = passedDifficulties.computeIfAbsent("bubble", ignored -> new ArrayList<>());
@@ -96,7 +108,7 @@ public class TopicEntryService {
             passed.remove("bubble");
         }
         var requirements = publishedLessons();
-        var completed = completedAt(userId);
+        Map<String, Instant> completed = hasAwards ? completedAt(userId) : Map.of();
         var satisfiedPrerequisites = new HashSet<>(completed.keySet());
         if (transferredEasy) satisfiedPrerequisites.add("bubble");
         var passedLessons = new ArrayList<String>();
@@ -145,13 +157,34 @@ public class TopicEntryService {
     }
 
     private Map<String, List<String>> publishedLessons() {
+        // Both the terminal log and the completion response need these public prerequisites.
+        // Read the V49 revision on each request, but avoid parsing every lesson's JSON again.
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) return loadPublishedLessons();
+        long revision = catalogRevision();
+        var current = published;
+        if (current != null && current.revision() == revision) return current.rules();
+        var rules = loadPublishedLessons();
+        if (revision == catalogRevision()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { published = new Requirements(revision, rules); }
+            });
+        }
+        return rules;
+    }
+
+    private long catalogRevision() {
+        return jdbc.sql("select revision from shared_cache_versions where domain='algorithms'")
+                .query(Long.class).single();
+    }
+
+    private Map<String, List<String>> loadPublishedLessons() {
         var rules = new LinkedHashMap<String, List<String>>();
         jdbc.sql("""
                 select id, array(select jsonb_array_elements_text(coalesce(nullif(config::jsonb->'prerequisites','null'::jsonb),'[]'::jsonb)))
                 from algorithms where status='Published'
                 """).query((r, i) -> Map.entry(r.getString(1), List.of((String[]) r.getArray(2).getArray())))
                 .list().forEach(row -> rules.put(row.getKey(), row.getValue()));
-        return rules;
+        return Map.copyOf(rules);
     }
 
     private Map<String, Instant> completedAt(String userId) {

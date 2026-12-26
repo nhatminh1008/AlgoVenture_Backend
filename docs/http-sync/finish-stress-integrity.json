@@ -1,0 +1,12 @@
+{
+  "learners": 2000,
+  "completed": 2000,
+  "events": 12061,
+  "wrongSequence": 0,
+  "wrongScoreCount": 0,
+  "wrongScoreValue": 0,
+  "missingProgress": 0,
+  "wrongChallengeCount": 0,
+  "distinctReceipts": 2000,
+  "distinctPracticeEvents": 2000
+}

@@ -4,6 +4,8 @@ import jakarta.persistence.LockModeType;
 
 import java.time.OffsetDateTime;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import edu.algoventure.model.Classroom;
@@ -61,6 +63,18 @@ public interface ClassroomRepository extends JpaRepository<Classroom, String> {
   boolean existsByInstructorId(String instructorId);
 
   List<Classroom> findAllByOrderByCreatedAtDesc();
+
+  @Query(value = """
+      select c as classroom, teacher.name as instructorName
+      from Classroom c left join Account teacher on teacher.id = c.instructorId
+      order by c.createdAt desc, c.id
+      """, countQuery = "select count(c) from Classroom c")
+  Page<AdminClass> findAdminClasses(Pageable page);
+
+  interface AdminClass {
+    Classroom getClassroom();
+    String getInstructorName();
+  }
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   Optional<Classroom> findFirstByIdAndInstructorId(String id, String instructorId);

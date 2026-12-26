@@ -1,0 +1,22 @@
+{
+  "before": {
+    "learners": 2000,
+    "completed": 2000,
+    "events": 11948,
+    "wrongSequence": 0,
+    "wrongScoreCount": 0,
+    "wrongChallengeCount": 0,
+    "distinctReceipts": 2000,
+    "distinctPracticeEvents": 2000
+  },
+  "after": {
+    "learners": 2000,
+    "completed": 2000,
+    "events": 11990,
+    "wrongSequence": 0,
+    "wrongScoreCount": 0,
+    "wrongChallengeCount": 0,
+    "distinctReceipts": 2000,
+    "distinctPracticeEvents": 2000
+  }
+}

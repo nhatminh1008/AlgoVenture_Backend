@@ -46,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -54,8 +55,12 @@ import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @Transactional
@@ -82,28 +87,59 @@ public class GameServiceImpl implements GameService {
     private final MapDifficultyAccess difficultyAccess;
     private final LeaderboardService leaderboards;
     private final VersionedCache cache;
+    // One immutable public catalog, never player data. V49 increments its revision on any algorithm edit.
+    private record RuleSnapshot(long revision, List<LessonRuleResponse> rules) {}
+    private volatile RuleSnapshot snapshot;
 
     public String user(Authentication auth) {
         var account = users.byEmail(auth.getName());
         learnerProfiles.ensureProfile(account.id(), account.name());
         return account.id();
     }
-    // Hàm nhận progress của guess khi đồng bộ tiến độ khi đăng ky.
+    @Override
     public GameStateResponse state(Authentication auth) {
-        var result = stateWithAchievements(user(auth));
+        var reader = accounts.lockInitializedGameReader(auth.getName().toLowerCase(Locale.ROOT)).orElse(null);
+        var uid = reader == null ? user(auth) : reader.getId();
+        var result = stateWithAchievements(uid);
         return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
-                result.getLessonProgress(), lessonRules(), leaderboardEnabled(), result.getBubbleDifficulties(),
+                result.getLessonProgress(), stateRules(reader == null ? algorithms.currentRevision() : reader.getRulesRevision()),
+                reader == null ? leaderboardEnabled() : reader.isLeaderboard(), result.getBubbleDifficulties(),
                 result.getBubbleNextAction(), result.getSelectionStarted(), result.getGuestBubbleTrialId(), null,
                 result.getAchievements(), null, result.getMixedDifficulties(), result.getMapCourseStages(),
                 result.getMapEasyPassedLessonIds(), result.getMapPassedDifficulties(), result.getMapBestStars(), result.getUnlockedLessonIds(),
                 result.getUnlockedTopicIds(), null, null);
     }
 
-//  Lấy trạng thái của game khi mới vào,
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional(readOnly = true)
+    public void prepareStateRules() {
+        // SeedData has finished. Read public data only, before the first class joins the game.
+        stateRules(algorithms.currentRevision());
+    }
+
+    private List<LessonRuleResponse> stateRules(Long revision) {
+        if (revision == null || !TransactionSynchronizationManager.isSynchronizationActive()) return loadRules();
+        var current = snapshot;
+        if (current != null && current.revision() == revision) return current.rules();
+        // State reads can award badges and join write transactions. Never publish a rolled-back
+        // catalog edit, or a newer catalog under the revision sampled before a concurrent edit.
+        var rules = loadRules();
+        if (revision == algorithms.currentRevision()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { snapshot = new RuleSnapshot(revision, rules); }
+            });
+        }
+        return rules;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public List<LessonRuleResponse> lessonRules() {
-        return cache.list("algorithms","lesson-rules",LessonRuleResponse.class, () -> algorithms.findCurrent(AlgorithmStatus.RETIRED).stream().map(algorithm -> {
+        return cache.list("algorithms", "lesson-rules", LessonRuleResponse.class, this::loadRules);
+    }
+
+    private List<LessonRuleResponse> loadRules() {
+        return algorithms.findCurrent(AlgorithmStatus.RETIRED).stream().map(algorithm -> {
             var required = new LinkedHashSet<>(LessonPrerequisites.requiredBefore(algorithm.getId()));
             var config = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class));
             required.addAll(config.prerequisites());
@@ -111,7 +147,7 @@ public class GameServiceImpl implements GameService {
                     List.copyOf(required), algorithm.getName(), algorithm.getDifficulty().value(),
                     config.timeLimit(), config.timeLimitsByDifficulty(), config.starThresholds(), config.hintsAllowed(),
                     SortOrder.supports(algorithm.getId()) ? config.sortOrder() : null);
-        }).toList());
+        }).toList();
     }
 
     @Override
@@ -209,13 +245,15 @@ public class GameServiceImpl implements GameService {
 
     @Override
     public GameStateResponse complete(Authentication auth, CompleteLessonRequest request) {
-        String userId = user(auth);
-        var result = lessonCompletion.complete(userId, request);
+        var submission = lessonCompletion.completeForPlayer(auth.getName(), request);
+        String userId = submission.userId();
+        var result = submission.result();
         String attemptId = request.getClientAttemptId().toString();
         var state = gameState.state(userId, request.getAssignmentId() == null ? attemptId : null, request.getLessonId());
         if (result.checkAchievements()) achievements.award(userId, state, attemptId);
-        return state.withAttemptScore(result.score()).withAchievements(achievements.forPlayer(userId))
-                .withNewAchievements(achievements.forAttempt(userId, attemptId));
+        var awards = achievements.forCompletion(userId, attemptId);
+        return state.withAttemptScore(result.score()).withAchievements(awards.all())
+                .withNewAchievements(awards.forAttempt());
     }
 
     private GameStateResponse stateWithAchievements(String userId) {

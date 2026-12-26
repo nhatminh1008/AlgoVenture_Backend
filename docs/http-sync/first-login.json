@@ -1,0 +1,201 @@
+{
+  "players" : 2000,
+  "firstGameLogin" : true,
+  "spreadMs" : 60000,
+  "playWaveMs" : 20000,
+  "checkpointSchedule" : "15-30s",
+  "burst" : {
+    "sqlCalls" : 4000,
+    "peakWaitingForDatabase" : 56,
+    "elapsedMs" : 4913,
+    "peakClientRequests" : 1515
+  },
+  "initialBurstConnectionErrors" : 0,
+  "resume" : {
+    "sqlCalls" : 4000,
+    "peakWaitingForDatabase" : 0,
+    "elapsedMs" : 4022,
+    "peakClientRequests" : 23
+  },
+  "idle" : {
+    "sqlCalls" : 4000,
+    "peakWaitingForDatabase" : 0,
+    "elapsedMs" : 59981,
+    "peakClientRequests" : 3
+  },
+  "play" : {
+    "sqlCalls" : 186718,
+    "peakWaitingForDatabase" : 83,
+    "elapsedMs" : 70163,
+    "peakClientRequests" : 96
+  },
+  "simultaneousOpenAttempts" : 2000,
+  "returning" : {
+    "sqlCalls" : 36000,
+    "peakWaitingForDatabase" : 2,
+    "elapsedMs" : 20019,
+    "peakClientRequests" : 14
+  },
+  "stored" : {
+    "attempts" : 2000,
+    "learners" : 2000,
+    "completed" : 2000,
+    "receipts" : 2000,
+    "practice_events" : 2000,
+    "stage_scores" : 2000
+  },
+  "http" : {
+    "burst" : {
+      "maxMs" : 3498,
+      "requests" : 2000,
+      "p95Ms" : 2547,
+      "p50Ms" : 1801,
+      "p99Ms" : 3126
+    },
+    "challenge" : {
+      "maxMs" : 515,
+      "requests" : 2000,
+      "p95Ms" : 39,
+      "p50Ms" : 3,
+      "p99Ms" : 381
+    },
+    "checkpoint" : {
+      "maxMs" : 649,
+      "requests" : 2000,
+      "p95Ms" : 21,
+      "p50Ms" : 7,
+      "p99Ms" : 39
+    },
+    "completion" : {
+      "maxMs" : 1129,
+      "requests" : 2000,
+      "p95Ms" : 316,
+      "p50Ms" : 12,
+      "p99Ms" : 689
+    },
+    "final" : {
+      "maxMs" : 809,
+      "requests" : 2000,
+      "p95Ms" : 315,
+      "p50Ms" : 8,
+      "p99Ms" : 643
+    },
+    "idle" : {
+      "maxMs" : 90,
+      "requests" : 2000,
+      "p95Ms" : 3,
+      "p50Ms" : 2,
+      "p99Ms" : 11
+    },
+    "notifications" : {
+      "maxMs" : 226,
+      "requests" : 2000,
+      "p95Ms" : 39,
+      "p50Ms" : 2,
+      "p99Ms" : 140
+    },
+    "resume" : {
+      "maxMs" : 50,
+      "requests" : 2000,
+      "p95Ms" : 13,
+      "p50Ms" : 3,
+      "p99Ms" : 23
+    },
+    "retryCompletion" : {
+      "maxMs" : 438,
+      "requests" : 200,
+      "p95Ms" : 108,
+      "p50Ms" : 7,
+      "p99Ms" : 305
+    },
+    "retryFinal" : {
+      "maxMs" : 438,
+      "requests" : 200,
+      "p95Ms" : 152,
+      "p50Ms" : 6,
+      "p99Ms" : 286
+    },
+    "returningState" : {
+      "maxMs" : 408,
+      "requests" : 2000,
+      "p95Ms" : 21,
+      "p50Ms" : 7,
+      "p99Ms" : 136
+    },
+    "state" : {
+      "maxMs" : 485,
+      "requests" : 2000,
+      "p95Ms" : 52,
+      "p50Ms" : 7,
+      "p99Ms" : 282
+    },
+    "warm" : {
+      "maxMs" : 247,
+      "requests" : 50,
+      "p95Ms" : 13,
+      "p50Ms" : 7,
+      "p99Ms" : 247
+    }
+  },
+  "server" : {
+    "/api/game/me/completions" : {
+      "maxMs" : 1030,
+      "requests" : 2200,
+      "p95Ms" : 256,
+      "p50Ms" : 11,
+      "p99Ms" : 644
+    },
+    "/api/game/me/search-challenges" : {
+      "maxMs" : 490,
+      "requests" : 2000,
+      "p95Ms" : 29,
+      "p50Ms" : 2,
+      "p99Ms" : 378
+    },
+    "/api/game/me/state" : {
+      "maxMs" : 481,
+      "requests" : 4000,
+      "p95Ms" : 34,
+      "p50Ms" : 6,
+      "p99Ms" : 231
+    },
+    "/api/learner/game-notifications" : {
+      "maxMs" : 223,
+      "requests" : 2000,
+      "p95Ms" : 21,
+      "p50Ms" : 2,
+      "p99Ms" : 129
+    }
+  },
+  "byArrival" : {
+    "first10pct/challenge" : {
+      "maxMs" : 515,
+      "requests" : 200,
+      "p95Ms" : 410,
+      "p50Ms" : 24,
+      "p99Ms" : 434
+    },
+    "first10pct/state" : {
+      "maxMs" : 497,
+      "requests" : 200,
+      "p95Ms" : 393,
+      "p50Ms" : 31,
+      "p99Ms" : 467
+    },
+    "remaining90pct/challenge" : {
+      "maxMs" : 114,
+      "requests" : 1800,
+      "p95Ms" : 6,
+      "p50Ms" : 3,
+      "p99Ms" : 25
+    },
+    "remaining90pct/state" : {
+      "maxMs" : 152,
+      "requests" : 1800,
+      "p95Ms" : 22,
+      "p50Ms" : 6,
+      "p99Ms" : 47
+    }
+  },
+  "failures" : { }
+}

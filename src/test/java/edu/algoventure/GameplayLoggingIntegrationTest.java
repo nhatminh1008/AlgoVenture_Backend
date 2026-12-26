@@ -63,6 +63,51 @@ class GameplayLoggingIntegrationTest {
   @Autowired AssignmentService assignments;
   @Autowired ClassroomService classrooms;
 
+  @Test void longAppendAndStaleRetryPreserveEveryEventAcrossBatchBoundaries() throws Exception {
+    String token = register("long.append@example.test");
+    var deck = json.readTree(mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)
+        .param("lessonId", "linear").param("difficulty", "easy")).andExpect(status().isCreated())
+        .andReturn().getResponse().getContentAsString());
+    UUID id = UUID.fromString(deck.path("clientAttemptId").asText());
+    var snapshot = json.readTree(challenges.findById(id.toString()).orElseThrow().getInputJson());
+    var events = new ArrayList<Map<String, Object>>();
+    events.add(lifecycle(1, "started"));
+    var body = payload("linear", snapshot, events);
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
+    var first = read(token, id, "").path("events").get(0);
+    for (int i = 0; i < 65; i++) {
+      events.add(lifecycle(events.size() + 1, "pause"));
+      events.add(lifecycle(events.size() + 1, "resume"));
+    }
+    events.add(lifecycle(events.size() + 1, "abandoned"));
+    for (int retry = 0; retry < 2; retry++)
+      upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(events.size()));
+    body.put("events", events.subList(0, 65));
+    upload(token, id, body).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(events.size()));
+    var persisted = read(token, id, "").path("events");
+    assertEquals(events.size(), persisted.size());
+    assertEquals(first, persisted.get(0));
+    for (int i = 0; i < events.size(); i++)
+      assertEquals(events.get(i).get("eventId").toString(), persisted.get(i).path("event").path("eventId").asText());
+    events.get(64).put("eventId", UUID.randomUUID());
+    upload(token, id, body).andExpect(status().isConflict());
+  }
+
+  @Test void gameplayUploadCannotReuseBubbleIdEvenWhenLinkedToAnotherBoard() throws Exception {
+    String token = register("bubble.conflict@example.test");
+    var bubble = json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").header("Authorization", token)
+        .param("difficulty", "easy")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    UUID id = UUID.fromString(bubble.path("clientAttemptId").asText());
+    var body = payload("linear", null, List.of(lifecycle(1, "started")));
+    body.put("serverChallengeId", id);
+    upload(token, id, body).andExpect(status().isConflict());
+    body.put("serverChallengeId", UUID.randomUUID());
+    upload(token, id, body).andExpect(status().isConflict());
+    assertEquals(0, fixtures.scalar("select count(*) from learning_attempts where client_attempt_id=?",
+        Integer.class, id.toString()));
+  }
+
   @Test void timeoutOutcomeReplaysErrorsOnAnIssuedRetryAndKeepsEarlyExitSeparate() throws Exception {
     String token = register("replayed.timeout@example.test");
     JsonNode issued = json.readTree(mvc.perform(post("/api/game/me/search-challenges").header("Authorization", token)

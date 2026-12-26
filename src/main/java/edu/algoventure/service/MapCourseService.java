@@ -76,10 +76,15 @@ public class MapCourseService {
         return new Stage(issued.path("mapCourseId").asText(), issued.path("mapStage").asInt());
     }
 
-    public Map<String, Integer> stages(String userId) {
+    public Map<String, Integer> initialStages() {
         var result = new LinkedHashMap<String, Integer>();
         if (treeEnabled) TREE.forEach(id -> result.put(id, 0));
         if (matrixEnabled) MATRIX.forEach(id -> result.put(id, 0));
+        return result;
+    }
+
+    public Map<String, Integer> stages(String userId) {
+        var result = initialStages();
         jdbc.query("""
                 SELECT lesson_id, cleared_stage FROM game_map_courses WHERE user_id = ? AND cleared_stage < 3
                 """, (row, index) -> Map.entry(row.getString(1), row.getInt(2)), userId)

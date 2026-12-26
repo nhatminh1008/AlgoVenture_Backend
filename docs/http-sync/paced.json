@@ -1,0 +1,130 @@
+{
+  "players" : 2000,
+  "spreadMs" : 60000,
+  "playWaveMs" : 20000,
+  "checkpointSchedule" : "15-30s",
+  "burst" : {
+    "peakClientRequests" : 2000,
+    "sqlCalls" : 4000,
+    "elapsedMs" : 5068
+  },
+  "initialBurstConnectionErrors" : 22,
+  "resume" : {
+    "peakClientRequests" : 40,
+    "sqlCalls" : 4000,
+    "elapsedMs" : 4025
+  },
+  "idle" : {
+    "peakClientRequests" : 3,
+    "sqlCalls" : 4000,
+    "elapsedMs" : 59976
+  },
+  "play" : {
+    "peakClientRequests" : 317,
+    "sqlCalls" : 233781,
+    "elapsedMs" : 69902
+  },
+  "simultaneousOpenAttempts" : 2000,
+  "stored" : {
+    "attempts" : 2000,
+    "learners" : 2000,
+    "completed" : 2000,
+    "receipts" : 2000,
+    "practice_events" : 2000,
+    "stage_scores" : 2000
+  },
+  "http" : {
+    "burst" : {
+      "maxMs" : 1010,
+      "requests" : 2000,
+      "p95Ms" : 978,
+      "p50Ms" : 869,
+      "p99Ms" : 1000
+    },
+    "challenge" : {
+      "maxMs" : 2574,
+      "requests" : 2000,
+      "p95Ms" : 2163,
+      "p50Ms" : 4,
+      "p99Ms" : 2513
+    },
+    "checkpoint" : {
+      "maxMs" : 368,
+      "requests" : 2000,
+      "p95Ms" : 10,
+      "p50Ms" : 7,
+      "p99Ms" : 16
+    },
+    "completion" : {
+      "maxMs" : 251,
+      "requests" : 2000,
+      "p95Ms" : 18,
+      "p50Ms" : 12,
+      "p99Ms" : 63
+    },
+    "final" : {
+      "maxMs" : 148,
+      "requests" : 2000,
+      "p95Ms" : 11,
+      "p50Ms" : 7,
+      "p99Ms" : 31
+    },
+    "idle" : {
+      "maxMs" : 70,
+      "requests" : 2000,
+      "p95Ms" : 4,
+      "p50Ms" : 3,
+      "p99Ms" : 6
+    },
+    "notifications" : {
+      "maxMs" : 1079,
+      "requests" : 2000,
+      "p95Ms" : 165,
+      "p50Ms" : 3,
+      "p99Ms" : 678
+    },
+    "resume" : {
+      "maxMs" : 114,
+      "requests" : 2000,
+      "p95Ms" : 17,
+      "p50Ms" : 3,
+      "p99Ms" : 72
+    },
+    "retryBurst" : {
+      "maxMs" : 15,
+      "requests" : 22,
+      "p95Ms" : 12,
+      "p50Ms" : 6,
+      "p99Ms" : 15
+    },
+    "retryCompletion" : {
+      "maxMs" : 45,
+      "requests" : 200,
+      "p95Ms" : 11,
+      "p50Ms" : 7,
+      "p99Ms" : 23
+    },
+    "retryFinal" : {
+      "maxMs" : 116,
+      "requests" : 200,
+      "p95Ms" : 9,
+      "p50Ms" : 5,
+      "p99Ms" : 26
+    },
+    "state" : {
+      "maxMs" : 1045,
+      "requests" : 2000,
+      "p95Ms" : 598,
+      "p50Ms" : 10,
+      "p99Ms" : 864
+    },
+    "warm" : {
+      "maxMs" : 130,
+      "requests" : 50,
+      "p95Ms" : 6,
+      "p50Ms" : 4,
+      "p99Ms" : 130
+    }
+  },
+  "failures" : { }
+}

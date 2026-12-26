@@ -1,16 +1,15 @@
 package edu.algoventure.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
 import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.dto.request.JoinClassRequest;
 import edu.algoventure.dto.request.SubmitQuizRequest;
-import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.LearnerAssignmentResponse;
 import edu.algoventure.dto.response.LearnerClassResponse;
 import edu.algoventure.dto.response.LearnerQuestionResponse;
 import edu.algoventure.dto.response.QuizOptionResponse;
 import edu.algoventure.dto.response.QuizQuestionResponse;
-import edu.algoventure.dto.response.QuizResponse;
 import edu.algoventure.dto.response.QuizSubmissionAnswerResponse;
 import edu.algoventure.dto.response.QuizSubmissionResponse;
 import edu.algoventure.enums.AssignmentStatus;
@@ -118,14 +117,20 @@ public class LearnerServiceImpl implements LearnerService {
       throw ApplicationException.resourceConflict("No quiz attempts remaining.");
   }
 
-  private LearnerAssignmentResponse quizItem(QuizResponse quiz, boolean reveal, String classArchivedAt) {
-    var questions = quiz.getQuestions().stream().map(question -> new LearnerQuestionResponse(
+  // The recipient filter is part of the learner queries. Building instructor DTOs here
+  // would also load every recipient of every quiz/assignment just to count them.
+  private List<QuizQuestionResponse> questions(Quiz quiz) {
+    return s.decode(quiz.getQuestions(), new TypeReference<>() {});
+  }
+
+  private LearnerAssignmentResponse quizItem(Quiz quiz, boolean reveal, String classArchivedAt) {
+    var questions = questions(quiz).stream().map(question -> new LearnerQuestionResponse(
         question.getId(), question.getPrompt(), question.getOptions().stream().map(QuizOptionResponse::getText).toList(),
         question.getPoints(), reveal ? correctIndex(question) : null, reveal ? question.getExplanation() : null)).toList();
     return new LearnerAssignmentResponse(quiz.getId(), quiz.getClassId(), quiz.getTitle(), quiz.getDescription(),
-        ClassroomDeadline.formatCutoff(quiz.getDue(), quiz.getDueTime()), "quiz", List.of(), questions, null, null, null,
-        quiz.getArchivedAt() == null ? classArchivedAt : quiz.getArchivedAt(),
-        quiz.getDueTime() != null, quiz.getMaxAttempts(), quiz.getAllowRetake(), null);
+        Objects.toString(ClassroomDeadline.cutoff(quiz.getDue(), quiz.getDueTime()), ""), "quiz", List.of(), questions, null, null, null,
+        quiz.getArchivedAt() == null ? classArchivedAt : quiz.getArchivedAt().toInstant().toString(),
+        quiz.getDueTime() != null, quiz.getMaxAttempts(), quiz.isAllowRetake(), null);
   }
 
   private int correctIndex(QuizQuestionResponse question) {
@@ -136,25 +141,24 @@ public class LearnerServiceImpl implements LearnerService {
     return -1;
   }
 
-  private LearnerAssignmentResponse challengeItem(AssignmentResponse assignment, List<String> completed,
+  private LearnerAssignmentResponse challengeItem(Assignment assignment, List<String> completed,
       LessonCompletionSnapshot progress, String classArchivedAt, Map<String, Set<Integer>> startedStages) {
     return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
-        assignment.getDescription(), ClassroomDeadline.formatCutoff(assignment.getDue(), assignment.getDueTime()), "challenge", assignment.getLessonIds(),
-        List.of(), assignment.getLessonConfigs(), completed, progress == null ? null : progress.linkedLevels(),
-        assignment.getArchivedAt() == null ? classArchivedAt : assignment.getArchivedAt(),
-        assignment.getDueTime() != null, assignment.getMaxAttempts(), assignment.getAllowRetake(), startedStages);
+        assignment.getDescription(), Objects.toString(ClassroomDeadline.cutoff(assignment.getDue(), assignment.getDueTime()), ""),
+        "challenge", s.decode(assignment.getLessonIds(), new TypeReference<>() {}), List.of(),
+        s.decode(assignment.getLessonConfigs(), new TypeReference<>() {}), completed, progress == null ? null : progress.linkedLevels(),
+        assignment.getArchivedAt() == null ? classArchivedAt : assignment.getArchivedAt().toInstant().toString(),
+        assignment.getDueTime() != null, assignment.getMaxAttempts(), assignment.isAllowRetake(), startedStages);
   }
 
   private Assignment visibleAssignment(String uid, String id) {
-    var assignment = assignments.findById(id).filter(row -> row.getStatus() != AssignmentStatus.DRAFT)
-        .orElseThrow(ResourceNotFoundException::new);
+    var assignment = assignments.findForRecipient(id, uid).orElseThrow(ResourceNotFoundException::new);
     enrolled(uid, assignment.getClassId());
-    if (!assignment.getRecipientUserIds().contains(uid)) throw new ResourceNotFoundException();
     return assignment;
   }
 
   private Optional<Quiz> visibleQuiz(String uid, String id) {
-    return quizzes.findById(id).filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT && quiz.includesRecipient(uid));
+    return quizzes.findForRecipient(id, uid);
   }
 
   @Transactional(readOnly = true)
@@ -163,7 +167,7 @@ public class LearnerServiceImpl implements LearnerService {
         enrolled(uid, cid);
     var result = new ArrayList<LearnerAssignmentResponse>();
     String archivedAt = classArchivedAt(cid);
-    s.quizResponses(quizzes.findLearnerQuizzes(cid, uid, archivedAt != null))
+    quizzes.findLearnerQuizzes(cid, uid, archivedAt != null)
         .forEach(quiz -> result.add(quizItem(quiz, false, archivedAt)));
     var active = assignments.findStudentAssignments(cid, uid, archivedAt == null);
     var assignmentIds = active.stream().map(Assignment::getId).toList();
@@ -172,7 +176,7 @@ public class LearnerServiceImpl implements LearnerService {
     var linkedProgress = linkedAssignmentProgress(uid, assignmentIds);
     var starts = assignmentStarts(uid, assignmentIds);
     for (Assignment assignment : active) {
-      result.add(challengeItem(s.assignment(assignment),
+      result.add(challengeItem(assignment,
           completedLessons(byAssignment.getOrDefault(assignment.getId(), List.of())),
           linkedProgress.get(assignment.getId()), archivedAt, starts.getOrDefault(assignment.getId(), Map.of())));
     }
@@ -186,17 +190,16 @@ public class LearnerServiceImpl implements LearnerService {
     if (quiz.isPresent()) {
       var entity = quiz.get();
       enrolled(uid, entity.getClassId());
-      var response = s.quiz(entity);
       var archivedAt = classArchivedAt(entity.getClassId());
       var expiry = ClassroomDeadline.cutoff(entity.getDue(), entity.getDueTime());
       boolean open = archivedAt == null && entity.getArchivedAt() == null && entity.getStatus() == QuizStatus.PUBLISHED
           && (expiry == null || Instant.now().isBefore(expiry));
       boolean submitted = attempts.existsByUserIdAndQuizId(uid, id);
       if (open && submitted) throw ApplicationException.resourceConflict("No quiz attempts remaining.");
-      return quizItem(response, submitted, archivedAt);
+      return quizItem(entity, submitted, archivedAt);
     }
     var assignment = visibleAssignment(uid, id);
-    return challengeItem(s.assignment(assignment),
+    return challengeItem(assignment,
         completedLessons(completions.findAllByAssignmentIdAndUserId(id, uid)),
         linkedAssignmentProgress(uid, List.of(id)).get(id), classArchivedAt(assignment.getClassId()),
         assignmentStarts(uid, List.of(id)).getOrDefault(id, Map.of()));
@@ -259,11 +262,10 @@ public class LearnerServiceImpl implements LearnerService {
       throw ApplicationException.resourceConflict("Lớp hoặc bài giao đã lưu trữ.");
     if (quizEntity.getStatus() == QuizStatus.CLOSED)
       throw ApplicationException.resourceConflict("Bài giao đã đóng.");
-    var quiz = s.quiz(quizEntity);
     if (ClassroomDeadline.expired(quizEntity.getDue(), quizEntity.getDueTime(), Instant.now()))
       throw ApplicationException.validationFailed("Bài đã quá hạn. Không thể nộp thêm lượt làm bài.");
     requireQuizAttemptAvailable(id, uid);
-    var questions = quiz.getQuestions();
+    var questions = questions(quizEntity);
         Map<String, Integer> input = new HashMap<>();
     Set<String> ids = questions.stream().map(QuizQuestionResponse::getId).collect(Collectors.toSet());
         Set<String> seen = new HashSet<>();

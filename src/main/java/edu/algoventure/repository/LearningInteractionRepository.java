@@ -3,6 +3,7 @@ package edu.algoventure.repository;
 import edu.algoventure.model.LearningInteraction;
 import edu.algoventure.model.LearningInteractionId;
 
+import java.time.Instant;
 import java.util.List;
 import org.springframework.data.domain.Page;
 
@@ -11,6 +12,15 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 public interface LearningInteractionRepository extends JpaRepository<LearningInteraction, LearningInteractionId> {
+    record SavedEvent(String rawEvent, Instant receivedAt) {}
+
+    // Prefix checks require the original JSON bytes and legacy grading needs the original receipt time.
+    @Query("""
+            select e.rawEvent, e.receivedAt from LearningInteraction e
+            where e.userId=:userId and e.clientAttemptId=:attemptId order by e.sequenceNo
+            """)
+    List<SavedEvent> savedPrefix(String userId, String attemptId);
+
     List<LearningInteraction> findAllByUserIdAndClientAttemptIdOrderBySequenceNo(String userId, String clientAttemptId);
 
     Page<LearningInteraction> findAllByUserIdAndClientAttemptIdAndKindInOrderBySequenceNo(

@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -29,7 +30,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class AchievementService {
     private static final String SELECT_AWARDS = """
-            select a.achievement_id, a.awarded_at
+            select a.achievement_id, a.awarded_at, a.client_attempt_id
             from player_achievements a
             join achievement_availability c on c.achievement_id = a.achievement_id
             where a.user_id = ?
@@ -172,6 +173,25 @@ public class AchievementService {
 
     public List<PlayerAchievement> forPlayer(String user) {
         return jdbc.query(SELECT_AWARDS + " order by a.awarded_at desc, a.achievement_id", AchievementService::achievement, user);
+    }
+
+    public record CompletionAwards(List<PlayerAchievement> all, List<PlayerAchievement> forAttempt) {}
+
+    public CompletionAwards forCompletion(String user, String attempt) {
+        // Both views come from one snapshot. The attempt subset keeps its original
+        // database ordering by achievement_id, independent of the award date.
+        return jdbc.query(SELECT_AWARDS + " order by a.achievement_id", rows -> {
+            var all = new ArrayList<PlayerAchievement>();
+            var current = new ArrayList<PlayerAchievement>();
+            while (rows.next()) {
+                var badge = achievement(rows, all.size());
+                all.add(badge);
+                if (attempt.equals(rows.getString("client_attempt_id"))) current.add(badge);
+            }
+            // Stable sorting retains the database's id collation for ties.
+            all.sort(Comparator.comparing(PlayerAchievement::awardedAt).reversed());
+            return new CompletionAwards(all, current);
+        }, user);
     }
 
     public List<PlayerAchievement> forAttempt(String user, String attempt) {

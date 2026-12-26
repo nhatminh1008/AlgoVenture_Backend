@@ -10,6 +10,7 @@ import edu.algoventure.dto.response.FeatureResponse;
 import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
+import edu.algoventure.dto.response.AdminClassroomPage;
 import edu.algoventure.dto.response.AuditLogPage;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
@@ -195,9 +196,16 @@ public class AdminController {
     }
 
     // Lấy danh sách tất cả lớp học.
-    @GetMapping("/classes")
+    @GetMapping(value = "/classes", params = "!page")
     public ResponseEntity<List<ClassroomResponse>> getAllClasses() {
         return ResponseEntity.ok(adminService.classes());
+    }
+
+    @GetMapping(value = "/classes", params = "page")
+    public ResponseEntity<AdminClassroomPage> getClassPage(
+            @RequestParam @Min(0) @Max(Integer.MAX_VALUE / 50) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(adminService.classPage(page, size));
     }
 
     @PutMapping("/classes/{classId}/lock")
