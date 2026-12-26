@@ -2,12 +2,11 @@ package edu.algoventure.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.algoventure.enums.UserRole;
-import edu.algoventure.enums.UserStatus;
+import edu.algoventure.service.GameSyncService;
 import edu.algoventure.dto.response.ApiErrorResponse;
 import edu.algoventure.exception.AccountStatusException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.security.JwtTokenService;
-import edu.algoventure.service.AccountService;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
@@ -37,7 +36,7 @@ public class ClassroomSecurity {
 
     @Bean
     @Order(1)
-    public SecurityFilterChain classroomFilterChain(HttpSecurity http, AccountService users, ObjectMapper json) throws Exception {
+    public SecurityFilterChain classroomFilterChain(HttpSecurity http, GameSyncService sync, ObjectMapper json) throws Exception {
         return http.securityMatcher("/api/learner/**", "/api/game/**")
                 // Game and Classroom use JWT tokens, independent of portal cookies.
                 .csrf(csrf -> csrf.disable())
@@ -54,7 +53,7 @@ public class ClassroomSecurity {
                 }))
                 .authorizeHttpRequests(auth -> auth.requestMatchers(HttpMethod.POST, GAME_PUBLIC_LOGIN.toArray(String[]::new)).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings",
-                                "/api/game/auth/google", "/api/game/auth/google/web").permitAll()
+                                "/api/game/sync-status", "/api/game/auth/google", "/api/game/auth/google/web").permitAll()
                         .requestMatchers("/api/game/instructor-preview/**").hasRole(UserRole.INSTRUCTOR.name())
                         .requestMatchers("/api/game/me/completion-recommendations/**").hasRole(UserRole.LEARNER.name())
                         .requestMatchers(HttpMethod.GET, "/api/learner/game-notifications")
@@ -76,28 +75,34 @@ public class ClassroomSecurity {
                             return;
                         }
                         try {
-                            String email = auth.getName();
-                            var account = users.byEmail(email);
+                            // Project the current credentials on every request. Never cache account state
+                            // across requests or load the password hash, avatar and personal details here.
+                            var account = sync.identity(auth.getName().toLowerCase(Locale.ROOT),
+                                    "GET".equals(q.getMethod()) && "/api/game/me/sync-status".equals(path));
                             if (!(auth instanceof JwtAuthenticationToken jwt)
                                     || !account.id().equals(jwt.getToken().getClaimAsString("userId"))) {
                                 SecurityContextHolder.clearContext();
                                 SecurityConfig.error(json, r, 401, "Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.");
                                 return;
                             }
-                            if (UserStatus.DEACTIVATED.value().equals(account.status()) || UserStatus.SUSPENDED.value().equals(account.status())) {
+                            if (!account.status().allowsAuthentication()) {
                                 SecurityContextHolder.clearContext();
-                                var locked = new AccountStatusException(UserStatus.fromValue(account.status()));
+                                var locked = new AccountStatusException(account.status());
                                 var failure = new ApiErrorResponse(locked.getMessage(), null, locked.getCode());
                                 SecurityConfig.error(json, r, 403, failure);
                                 return;
                             }
-                            if (!account.role().equals(jwt.getToken().getClaimAsString("role"))
-                                    || !Long.toString(account.getAuthVersion()).equals(
+                            if (!account.role().value().equals(jwt.getToken().getClaimAsString("role"))
+                                    || !Long.toString(account.authVersion()).equals(
                                     jwt.getToken().getClaimAsString(JwtTokenService.AUTH_VERSION_CLAIM))) {
                                 SecurityContextHolder.clearContext();
                                 SecurityConfig.error(json, r, 401, "Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.");
                                 return;
                             }
+                            if (Boolean.FALSE.equals(account.maintenance()))
+                                q.setAttribute(MaintenanceWebConfig.GAME_AVAILABLE, Boolean.TRUE);
+                            if (account.versions() != null)
+                                q.setAttribute(GameSyncService.REQUEST_STATUS, account.versions());
                         } catch (ResourceNotFoundException ex) {
                             SecurityContextHolder.clearContext();
                             SecurityConfig.error(json, r, 401, ex.getMessage());

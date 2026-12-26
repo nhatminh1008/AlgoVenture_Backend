@@ -1,0 +1,299 @@
+{
+  "players" : 2000,
+  "firstGameLogin" : false,
+  "burstEntry" : true,
+  "spreadMs" : 0,
+  "finishBurst" : true,
+  "playWaveMs" : 20000,
+  "checkpointSchedule" : "15-30s",
+  "burst" : {
+    "sqlCalls" : 2000,
+    "peakWaitingForDatabase" : 43,
+    "elapsedMs" : 5884,
+    "peakClientRequests" : 1991
+  },
+  "initialBurstConnectionErrors" : 117,
+  "resume" : {
+    "sqlCalls" : 2000,
+    "peakWaitingForDatabase" : 0,
+    "elapsedMs" : 4023,
+    "peakClientRequests" : 28
+  },
+  "play" : {
+    "sqlCalls" : 132620,
+    "peakWaitingForDatabase" : 191,
+    "elapsedMs" : 59299,
+    "peakClientRequests" : 2000
+  },
+  "peakCompletionPosts" : 2000,
+  "finalInitialConnectionErrors" : 0,
+  "completionInitialConnectionErrors" : 0,
+  "simultaneousOpenAttempts" : 2000,
+  "returning" : {
+    "sqlCalls" : 26000,
+    "peakWaitingForDatabase" : 0,
+    "elapsedMs" : 20010,
+    "peakClientRequests" : 2
+  },
+  "stateBurst" : {
+    "sqlCalls" : 26000,
+    "peakWaitingForDatabase" : 23,
+    "elapsedMs" : 1641,
+    "peakClientRequests" : 2000
+  },
+  "stateBurstInitialConnectionErrors" : 0,
+  "challengeBurst" : {
+    "sqlCalls" : 6000,
+    "peakWaitingForDatabase" : 0,
+    "elapsedMs" : 667,
+    "peakClientRequests" : 2000
+  },
+  "challengeBurstInitialConnectionErrors" : 0,
+  "playersWithExpectedDeckCount" : 2000,
+  "stored" : {
+    "attempts" : 2000,
+    "learners" : 2000,
+    "completed" : 2000,
+    "receipts" : 2000,
+    "practice_events" : 2000,
+    "stage_scores" : 2000
+  },
+  "http" : {
+    "burst" : {
+      "maxMs" : 1997,
+      "requests" : 2000,
+      "p95Ms" : 1916,
+      "p50Ms" : 1621,
+      "p99Ms" : 1979
+    },
+    "challenge" : {
+      "maxMs" : 447,
+      "requests" : 2000,
+      "p95Ms" : 18,
+      "p50Ms" : 4,
+      "p99Ms" : 236
+    },
+    "challengeBurst" : {
+      "maxMs" : 664,
+      "requests" : 2000,
+      "p95Ms" : 656,
+      "p50Ms" : 605,
+      "p99Ms" : 662
+    },
+    "checkpoint" : {
+      "maxMs" : 238,
+      "requests" : 2000,
+      "p95Ms" : 9,
+      "p50Ms" : 5,
+      "p99Ms" : 13
+    },
+    "completion" : {
+      "maxMs" : 5125,
+      "requests" : 2000,
+      "p95Ms" : 5067,
+      "p50Ms" : 4996,
+      "p99Ms" : 5090
+    },
+    "final" : {
+      "maxMs" : 4054,
+      "requests" : 2000,
+      "p95Ms" : 4009,
+      "p50Ms" : 3922,
+      "p99Ms" : 4037
+    },
+    "finishToReceipt" : {
+      "maxMs" : 9223,
+      "requests" : 2000,
+      "p95Ms" : 9182,
+      "p50Ms" : 9078,
+      "p99Ms" : 9202
+    },
+    "logConfirmed" : {
+      "maxMs" : 4054,
+      "requests" : 2000,
+      "p95Ms" : 4009,
+      "p50Ms" : 3922,
+      "p99Ms" : 4037
+    },
+    "notifications" : {
+      "maxMs" : 417,
+      "requests" : 2000,
+      "p95Ms" : 24,
+      "p50Ms" : 3,
+      "p99Ms" : 158
+    },
+    "resume" : {
+      "maxMs" : 49,
+      "requests" : 2000,
+      "p95Ms" : 9,
+      "p50Ms" : 3,
+      "p99Ms" : 22
+    },
+    "retryBurst" : {
+      "maxMs" : 5,
+      "requests" : 117,
+      "p95Ms" : 4,
+      "p50Ms" : 3,
+      "p99Ms" : 5
+    },
+    "retryCompletion" : {
+      "maxMs" : 361,
+      "requests" : 200,
+      "p95Ms" : 337,
+      "p50Ms" : 309,
+      "p99Ms" : 344
+    },
+    "retryFinal" : {
+      "maxMs" : 462,
+      "requests" : 200,
+      "p95Ms" : 351,
+      "p50Ms" : 145,
+      "p99Ms" : 455
+    },
+    "returningState" : {
+      "maxMs" : 14,
+      "requests" : 2000,
+      "p95Ms" : 7,
+      "p50Ms" : 5,
+      "p99Ms" : 8
+    },
+    "signedInReady" : {
+      "maxMs" : 5884,
+      "requests" : 2000,
+      "p95Ms" : 3259,
+      "p50Ms" : 1933,
+      "p99Ms" : 5107
+    },
+    "state" : {
+      "maxMs" : 925,
+      "requests" : 2000,
+      "p95Ms" : 34,
+      "p50Ms" : 5,
+      "p99Ms" : 173
+    },
+    "stateBurst" : {
+      "maxMs" : 1638,
+      "requests" : 2000,
+      "p95Ms" : 1626,
+      "p50Ms" : 1580,
+      "p99Ms" : 1635
+    },
+    "submissionConfirmed" : {
+      "maxMs" : 5125,
+      "requests" : 2000,
+      "p95Ms" : 5067,
+      "p50Ms" : 4996,
+      "p99Ms" : 5090
+    },
+    "warm" : {
+      "maxMs" : 199,
+      "requests" : 50,
+      "p95Ms" : 10,
+      "p50Ms" : 5,
+      "p99Ms" : 199
+    }
+  },
+  "server" : {
+    "/api/game/me/completions" : {
+      "maxMs" : 4692,
+      "requests" : 2200,
+      "p95Ms" : 1921,
+      "p50Ms" : 42,
+      "p99Ms" : 3027
+    },
+    "/api/game/me/learning-attempts/:id" : {
+      "maxMs" : 3648,
+      "requests" : 4200,
+      "p95Ms" : 1124,
+      "p50Ms" : 7,
+      "p99Ms" : 2026
+    },
+    "/api/game/me/search-challenges" : {
+      "maxMs" : 442,
+      "requests" : 4000,
+      "p95Ms" : 34,
+      "p50Ms" : 2,
+      "p99Ms" : 129
+    },
+    "/api/game/me/state" : {
+      "maxMs" : 924,
+      "requests" : 6000,
+      "p95Ms" : 12,
+      "p50Ms" : 4,
+      "p99Ms" : 97
+    },
+    "/api/game/me/sync-status" : {
+      "maxMs" : 401,
+      "requests" : 4050,
+      "p95Ms" : 31,
+      "p50Ms" : 2,
+      "p99Ms" : 169
+    },
+    "/api/learner/game-notifications" : {
+      "maxMs" : 415,
+      "requests" : 2000,
+      "p95Ms" : 10,
+      "p50Ms" : 2,
+      "p99Ms" : 143
+    }
+  },
+  "byArrival" : {
+    "first10pct/challenge" : {
+      "maxMs" : 447,
+      "requests" : 200,
+      "p95Ms" : 276,
+      "p50Ms" : 15,
+      "p99Ms" : 373
+    },
+    "first10pct/completion" : {
+      "maxMs" : 5125,
+      "requests" : 200,
+      "p95Ms" : 5070,
+      "p50Ms" : 4272,
+      "p99Ms" : 5095
+    },
+    "first10pct/final" : {
+      "maxMs" : 4054,
+      "requests" : 200,
+      "p95Ms" : 4024,
+      "p50Ms" : 3152,
+      "p99Ms" : 4047
+    },
+    "first10pct/state" : {
+      "maxMs" : 925,
+      "requests" : 200,
+      "p95Ms" : 243,
+      "p50Ms" : 35,
+      "p99Ms" : 356
+    },
+    "remaining90pct/challenge" : {
+      "maxMs" : 107,
+      "requests" : 1800,
+      "p95Ms" : 6,
+      "p50Ms" : 4,
+      "p99Ms" : 8
+    },
+    "remaining90pct/completion" : {
+      "maxMs" : 5122,
+      "requests" : 1800,
+      "p95Ms" : 5067,
+      "p50Ms" : 4997,
+      "p99Ms" : 5088
+    },
+    "remaining90pct/final" : {
+      "maxMs" : 4054,
+      "requests" : 1800,
+      "p95Ms" : 4007,
+      "p50Ms" : 3925,
+      "p99Ms" : 4033
+    },
+    "remaining90pct/state" : {
+      "maxMs" : 111,
+      "requests" : 1800,
+      "p95Ms" : 7,
+      "p50Ms" : 5,
+      "p99Ms" : 11
+    }
+  },
+  "failures" : { }
+}

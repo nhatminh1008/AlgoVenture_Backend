@@ -28,11 +28,12 @@ import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.LearningAttempt;
 import edu.algoventure.model.LearningAttemptId;
 import edu.algoventure.model.LearningInteraction;
-import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.AdaptiveRecommendationRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
+import edu.algoventure.repository.LearningEventWriter;
 import edu.algoventure.repository.LearningInteractionRepository;
+import edu.algoventure.repository.LearningInteractionRepository.SavedEvent;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminInteractionLog;
 import edu.algoventure.service.CatalogService;
@@ -66,7 +67,7 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final PracticeCatalogService catalog;
     private final CatalogService lessons;
 
-    private final AccountRepository accounts;
+    private final LearningEventWriter eventWriter;
     private final AdaptiveRecommendationRepository recommendations;
     private final GameChallengeRepository gameChallenges;
     private final GameplayObservationEvaluator gameplayEvaluator;
@@ -84,11 +85,19 @@ public class LearningLogServiceImpl implements LearningLogService {
         return users.idByEmail(auth.getName());
     }
 
+    private String lockOwner(Authentication auth) {
+        return attempts.lockUploadOwner(auth.getName().toLowerCase(Locale.ROOT))
+                .orElseThrow(ResourceNotFoundException::new);
+    }
+
+    private List<SavedEvent> prefix(String uid, String aid, Optional<LearningAttempt> previous) {
+        // The interaction FK cannot exist before its parent. A retry still checks every saved event.
+        return previous.isEmpty() ? List.of() : interactions.savedPrefix(uid, aid);
+    }
+
 //  Hàm nhận nhật ký của một lượt Bubble Sort và trả lại kết quả tiếp nhận.
     public LearningUploadResponse upload(Authentication auth, UUID id, UploadBubbleAttemptRequest v) {
-        String uid = owner(auth), aid = id.toString();
-        // Serialize creation/append for this account, including simultaneous retry requests.
-        accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
+        String uid = lockOwner(auth), aid = id.toString();
         var issued = gameChallenges.findById(aid);
         boolean importedGuest = v.getGuestTrialId() != null;
         if (importedGuest && guestBubble.find(uid).filter(transfer -> transfer.trialId().equals(v.getGuestTrialId())).isEmpty())
@@ -129,8 +138,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                     throw ApplicationException.validationFailed("Bài luyện không khớp đề xuất.");
             }
         }
-        var oldRows = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid);
-        var old = oldRows.stream().map(LearningInteraction::getRawEvent).toList();
+        var old = prefix(uid, aid, previous);
         boolean addsEvents = previous.isEmpty() || v.getEvents().size() > old.size();
         Instant receivedAt = addsEvents ? gameClock.now() : null;
         int timeLimitSeconds = LessonConfiguration.DEFAULT_TIME_SECONDS;
@@ -149,7 +157,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         }
         int timeLimitMs = timeLimitSeconds * 1000;
         for (int i = 0; i < Math.min(old.size(), v.getEvents().size()); i++)
-            if (!old.get(i).equals(s.encode(v.getEvents().get(i))))
+            if (!old.get(i).rawEvent().equals(s.encode(v.getEvents().get(i))))
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");
         String sortOrder = Objects.toString(v.getSortOrder(), "ascending");
         if (v.getActivity() != null && !"ascending".equals(sortOrder))
@@ -237,11 +245,13 @@ public class LearningLogServiceImpl implements LearningLogService {
             }
             evaluations.add(evaluation);
         }
-        var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, "bubble", metadata, v.getStartedAt())));
+        var attempt = previous.orElseGet(() -> eventWriter.create(new LearningAttempt(uid, aid, "bubble", metadata, v.getStartedAt())));
+        var additions = new ArrayList<LearningInteraction>();
         for (int i = old.size(); i < v.getEvents().size(); i++) {
             var e = v.getEvents().get(i);
-            interactions.save(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), receivedAt));
+            additions.add(new LearningInteraction(uid, aid, e.getSequence(), e.getEventId().toString(), e.getKind(), e.getOccurredAt(), s.encode(e), s.encode(evaluations.get(i)), receivedAt));
         }
+        eventWriter.append(additions);
         if (addsEvents) {
             if (old.isEmpty() && !v.getEvents().isEmpty())
                 completionRecommendations.recordChoice(uid, aid, requestedChoice, issued.orElse(null), v.getSource(), v.getActivity());
@@ -255,7 +265,7 @@ public class LearningLogServiceImpl implements LearningLogService {
             }
             if (status == AttemptStatus.COMPLETED && clientTimeScore == null && !importedGuest && issued.isPresent()) {
                 finalizePendingScore(attempt, issued.get(), v.getEvents().stream().map(s::encode).toList(),
-                        evaluations.stream().map(s::encode).toList(), oldRows, receivedAt);
+                        evaluations.stream().map(s::encode).toList(), old, receivedAt);
             }
         }
         boolean checkEntry = status == AttemptStatus.COMPLETED
@@ -271,12 +281,15 @@ public class LearningLogServiceImpl implements LearningLogService {
         if ((upload.getActivity() != null) != (upload.getExerciseId() != null) || (upload.getRecommendationId() != null && upload.getExerciseId() == null))
             throw ApplicationException.validationFailed("Thông tin bài luyện bổ trợ chưa đầy đủ.");
 
-        String uid = owner(auth), aid = id.toString();
-        accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
-        if (gameChallenges.existsByIdAndLessonId(aid, "bubble"))
+        String uid = lockOwner(auth), aid = id.toString();
+        String challengeId = upload.getServerChallengeId() == null ? aid : upload.getServerChallengeId().toString();
+        var issued = gameChallenges.findById(challengeId);
+        // A retry may attach a different log ID to an existing board. The collision check
+        // is always against the log ID, reusing the issued row only when the IDs coincide.
+        if (aid.equals(challengeId) ? issued.filter(c -> "bubble".equals(c.getLessonId())).isPresent()
+                : gameChallenges.existsByIdAndLessonId(aid, "bubble"))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng cho Bubble Sort.");
         var previous = attempts.findById(new LearningAttemptId(uid, aid));
-        var issued = gameChallenges.findById(upload.getServerChallengeId() == null ? aid : upload.getServerChallengeId().toString());
         var metadataValues = s.map("schemaVersion", upload.getSchemaVersion(), "engineVersion", upload.getEngineVersion(), "lessonId", upload.getLessonId(), "mode", upload.getMode(), "source", upload.getSource(), "assignmentId", upload.getAssignmentId(), "difficulty", upload.getDifficulty(), "stage", upload.getStage(), "startedAt", upload.getStartedAt());
         if (upload.getActivity() != null) metadataValues.put("activity", upload.getActivity());
         if (upload.getExerciseId() != null) metadataValues.put("exerciseId", upload.getExerciseId());
@@ -306,8 +319,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                     throw ApplicationException.validationFailed("Bài luyện không khớp đề xuất.");
             }
         }
-        var oldRows = interactions.findAllByUserIdAndClientAttemptIdOrderBySequenceNo(uid, aid);
-        var old = oldRows.stream().map(LearningInteraction::getRawEvent).toList();
+        var old = prefix(uid, aid, previous);
         boolean addsEvents = previous.isEmpty() || upload.getEvents().size() > old.size();
         Instant receivedAt = addsEvents ? gameClock.now() : null;
         if (upload.getAssignmentId() != null) {
@@ -377,7 +389,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                 }
             }
             String raw = s.encode(event);
-            if (index < old.size() && !old.get(index).equals(raw))
+            if (index < old.size() && !old.get(index).rawEvent().equals(raw))
                 throw ApplicationException.resourceConflict("Không được thay đổi sự kiện đã ghi nhận.");
             encoded.add(raw);
             var grade = evaluator.evaluate(event);
@@ -398,11 +410,13 @@ public class LearningLogServiceImpl implements LearningLogService {
             }
             evaluations.add(s.encode(grade));
         }
-        var attempt = previous.orElseGet(() -> attempts.saveAndFlush(new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
+        var attempt = previous.orElseGet(() -> eventWriter.create(new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
+        var additions = new ArrayList<LearningInteraction>();
         for (int i = old.size(); i < encoded.size(); i++) {
             var event = upload.getEvents().get(i);
-            interactions.save(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), receivedAt));
+            additions.add(new LearningInteraction(uid, aid, event.getSequence(), event.getEventId().toString(), event.getKind(), event.getOccurredAt(), encoded.get(i), evaluations.get(i), receivedAt));
         }
+        eventWriter.append(additions);
         if (addsEvents) {
             if (old.isEmpty() && !encoded.isEmpty())
                 completionRecommendations.recordChoice(uid, aid, upload.getDifficultyRecommendationId(), issued.orElse(null), upload.getSource(), upload.getActivity());
@@ -416,7 +430,7 @@ public class LearningLogServiceImpl implements LearningLogService {
             }
             if (mapStage == null && status == AttemptStatus.COMPLETED && (insertion || clientTimeScore == null)) {
                 issued.filter(challenge -> aid.equals(challenge.getId()) && upload.getActivity() == null)
-                        .ifPresent(challenge -> finalizePendingScore(attempt, challenge, encoded, evaluations, oldRows, receivedAt));
+                        .ifPresent(challenge -> finalizePendingScore(attempt, challenge, encoded, evaluations, old, receivedAt));
             }
         }
         boolean selectable = LessonConfiguration.hasDifficultyPresets(upload.getLessonId());
@@ -444,14 +458,14 @@ public class LearningLogServiceImpl implements LearningLogService {
     }
 
     private void finalizePendingScore(LearningAttempt attempt, GameChallenge challenge, List<String> events,
-                                      List<String> evaluations, List<LearningInteraction> previous, Instant receivedAt) {
+                                      List<String> evaluations, List<SavedEvent> previous, Instant receivedAt) {
         if (stageScores.terminal(challenge.getUserId(), challenge.getId()).isPresent()) return;
         var issued = new PendingAttemptGrading.Issued(challenge, s.decode(challenge.getInputJson(), JsonNode.class),
                 challenge.getResultConfig() == null ? null : s.decode(challenge.getResultConfig(), JsonNode.class));
         var evidence = new ArrayList<PendingAttemptGrading.Event>(events.size());
         for (int i = 0; i < events.size(); i++) {
             evidence.add(new PendingAttemptGrading.Event(s.decode(events.get(i), JsonNode.class),
-                    s.decode(evaluations.get(i), JsonNode.class), i < previous.size() ? previous.get(i).getReceivedAt() : receivedAt));
+                    s.decode(evaluations.get(i), JsonNode.class), i < previous.size() ? previous.get(i).receivedAt() : receivedAt));
         }
         var score = pendingScores.finalizeUpload(issued, s.decode(attempt.getMetadata(), JsonNode.class), evidence);
         if (score != null) attempt.finalizeLegacyScore(s.encode(score));

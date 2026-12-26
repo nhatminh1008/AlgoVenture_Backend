@@ -13,6 +13,11 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 public interface LearningAttemptRepository extends JpaRepository<LearningAttempt, LearningAttemptId> {
+    // Serialize creation and append across requests, even before the attempt exists.
+    // Fetch only the ID, not the avatar image or other account data.
+    @Query(value = "select id from app_users where email=:email for update", nativeQuery = true)
+    Optional<String> lockUploadOwner(String email);
+
     String PRACTICE_ATTEMPT_FIELDS = """
             select client_attempt_id as id, lesson_id as "lessonId", received_at as "receivedAt", status,
                    coalesce(jsonb_extract_path_text(cast(metadata as jsonb), 'activity') = 'supplementary', false) as supplementary
@@ -33,15 +38,6 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
             and jsonb_extract_path_text(cast(metadata as jsonb), 'activity') is null
         """, nativeQuery = true)
     Optional<LearningAttempt> findFinishedMapBubbleAttempt(String userId, String attemptId);
-
-    @Query(value = """
-        select exists (select 1 from learning_attempts
-            where user_id = :userId and lesson_id = 'selection'
-                and jsonb_extract_path_text(cast(metadata as jsonb), 'source') = 'map'
-                and jsonb_extract_path_text(cast(metadata as jsonb), 'mode') = 'play'
-                and jsonb_extract_path_text(cast(metadata as jsonb), 'activity') is null)
-        """, nativeQuery = true)
-    boolean hasStartedSelectionOnMap(String userId);
 
     @Query(value = PRACTICE_ATTEMPT_FIELDS + PRACTICE_ATTEMPT_SCOPE
             + " order by received_at desc, client_attempt_id desc",

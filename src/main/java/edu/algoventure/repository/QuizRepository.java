@@ -34,6 +34,13 @@ public interface QuizRepository extends JpaRepository<Quiz, String> {
     Optional<Quiz> lockForSubmission(String id, String userId);
 
     @Query("""
+            select quiz from Quiz quiz where quiz.id = :id
+              and quiz.status <> edu.algoventure.enums.QuizStatus.DRAFT
+              and (quiz.recipientScoped = false or :userId member of quiz.recipientUserIds)
+            """)
+    Optional<Quiz> findForRecipient(String id, String userId);
+
+    @Query("""
             select quiz from Quiz quiz where quiz.classId = :classId
               and quiz.status <> edu.algoventure.enums.QuizStatus.DRAFT
               and (:archivedClass = true or (quiz.status = edu.algoventure.enums.QuizStatus.PUBLISHED

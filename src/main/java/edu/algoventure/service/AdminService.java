@@ -8,6 +8,7 @@ import edu.algoventure.dto.response.FeatureResponse;
 import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
+import edu.algoventure.dto.response.AdminClassroomPage;
 import edu.algoventure.dto.response.AuditLogPage;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
@@ -60,6 +61,8 @@ public interface AdminService {
     AdminExportResponse export();
 
     List<ClassroomResponse> classes();
+
+    AdminClassroomPage classPage(int page, int size);
 
     ClassroomResponse setClassLocked(Authentication a, String id, boolean locked);
 

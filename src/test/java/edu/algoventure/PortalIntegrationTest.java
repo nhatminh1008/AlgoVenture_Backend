@@ -247,6 +247,32 @@ class PortalIntegrationTest {
   }
 
   @Test
+  void adminClassPagesIncludeOnlyTheInstructorNameAndRespectPageBoundaries() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+    classroom(instructor, "Admin pagination A");
+    classroom(instructor, "Admin pagination B");
+    var expected = jdbc.queryForList("""
+        select c.id, u.name as instructor from classrooms c left join app_users u on u.id=c.instructor_id
+        order by c.created_at desc, c.id
+        """);
+    for (int page = 0; page < 2; page++) {
+      mvc.perform(get("/api/admin/classes").session(admin).param("page", "" + page).param("size", "1"))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.total").value(expected.size()))
+          .andExpect(jsonPath("$.page").value(page))
+          .andExpect(jsonPath("$.pages").value(expected.size()))
+          .andExpect(jsonPath("$.items.length()").value(1))
+          .andExpect(jsonPath("$.items[0].id").value(expected.get(page).get("id")))
+          .andExpect(jsonPath("$.items[0].instructorName").value(expected.get(page).get("instructor")))
+          .andExpect(jsonPath("$.items[0].email").doesNotExist());
+    }
+    mvc.perform(get("/api/admin/classes?page=0&size=51").session(admin)).andExpect(status().isBadRequest());
+    mvc.perform(get("/api/admin/classes?page=-1").session(admin)).andExpect(status().isBadRequest());
+    mvc.perform(get("/api/admin/classes?page=0").session(instructor)).andExpect(status().isForbidden());
+  }
+
+  @Test
   void adminCanViewClassesAndMembersButCannotManageMembership() throws Exception {
     var admin = login("admin");
     var instructor = login("instructor");

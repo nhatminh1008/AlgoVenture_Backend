@@ -42,6 +42,28 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     @Query("select account from Account account where account.id = :id")
     Optional<Account> lockById(String id);
 
+    // Preserve the exclusive writer lock through receipt creation and the returned snapshot.
+    @Query(value = "select id from app_users where email=:email and game_id is not null for update", nativeQuery = true)
+    Optional<String> lockInitializedGameWriter(String email);
+
+    // Read the game snapshot alongside other readers, still excluding concurrent game writes.
+    // An uninitialized account must go straight to the write lock, never upgrade a shared lock.
+    @Query(value = """
+            select u.id,
+                   (select revision from shared_cache_versions where domain='algorithms') as "rulesRevision",
+                   coalesce((select enabled from feature_toggles where id='leaderboard'),true) as "leaderboard"
+              from app_users u
+             where u.email=:email and u.game_id is not null
+               for share of u
+            """, nativeQuery = true)
+    Optional<GameReader> lockInitializedGameReader(String email);
+
+    interface GameReader {
+        String getId();
+        Long getRulesRevision();
+        boolean isLeaderboard();
+    }
+
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select account from Account account where account.id = :id and account.role = :role and account.status = :status")
     Optional<Account> lockByIdWithRoleAndStatus(String id, UserRole role, UserStatus status);

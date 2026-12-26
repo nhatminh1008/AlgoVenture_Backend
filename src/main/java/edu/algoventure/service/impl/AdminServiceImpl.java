@@ -15,6 +15,7 @@ import edu.algoventure.dto.request.UpdateAdminProfileRequest;
 import edu.algoventure.dto.request.UpdateSettingsRequest;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
+import edu.algoventure.dto.response.AdminClassroomPage;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
 import edu.algoventure.dto.response.AnalyticsCountsResponse;
@@ -438,6 +439,15 @@ public class AdminServiceImpl implements AdminService {
         return classrooms.findAllByOrderByCreatedAtDesc().stream().map(store::classroom).toList();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public AdminClassroomPage classPage(int page, int size) {
+        var rows = classrooms.findAdminClasses(PageRequest.of(page, size));
+        var items = rows.stream()
+                .map(row -> new AdminClassroomPage.Item(store.classroom(row.getClassroom()), row.getInstructorName()))
+                .toList();
+        return new AdminClassroomPage(items, rows.getNumber(), rows.getTotalPages(), rows.getTotalElements());
+    }
 
     @Override
     public ClassroomResponse setClassLocked(Authentication a, String id, boolean locked) {

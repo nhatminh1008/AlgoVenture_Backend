@@ -1,0 +1,238 @@
+{
+  "players" : 2000,
+  "firstGameLogin" : false,
+  "burstEntry" : true,
+  "spreadMs" : 60000,
+  "playWaveMs" : 20000,
+  "checkpointSchedule" : "15-30s",
+  "burst" : {
+    "elapsedMs" : 5720,
+    "peakWaitingForDatabase" : 148,
+    "sqlCalls" : 4000,
+    "peakClientRequests" : 1761
+  },
+  "initialBurstConnectionErrors" : 72,
+  "resume" : {
+    "elapsedMs" : 4012,
+    "peakWaitingForDatabase" : 0,
+    "sqlCalls" : 4000,
+    "peakClientRequests" : 24
+  },
+  "idle" : {
+    "elapsedMs" : 59985,
+    "peakWaitingForDatabase" : 0,
+    "sqlCalls" : 4000,
+    "peakClientRequests" : 3
+  },
+  "play" : {
+    "elapsedMs" : 69974,
+    "peakWaitingForDatabase" : 54,
+    "sqlCalls" : 176677,
+    "peakClientRequests" : 66
+  },
+  "simultaneousOpenAttempts" : 2000,
+  "returning" : {
+    "elapsedMs" : 20012,
+    "peakWaitingForDatabase" : 0,
+    "sqlCalls" : 36000,
+    "peakClientRequests" : 3
+  },
+  "stateBurst" : {
+    "elapsedMs" : 1791,
+    "peakWaitingForDatabase" : 5,
+    "sqlCalls" : 36000,
+    "peakClientRequests" : 2000
+  },
+  "stateBurstInitialConnectionErrors" : 0,
+  "challengeBurst" : {
+    "elapsedMs" : 726,
+    "peakWaitingForDatabase" : 0,
+    "sqlCalls" : 6000,
+    "peakClientRequests" : 2000
+  },
+  "challengeBurstInitialConnectionErrors" : 0,
+  "playersWithExpectedDeckCount" : 2000,
+  "stored" : {
+    "attempts" : 2000,
+    "learners" : 2000,
+    "completed" : 2000,
+    "receipts" : 2000,
+    "practice_events" : 2000,
+    "stage_scores" : 2000
+  },
+  "http" : {
+    "burst" : {
+      "p50Ms" : 1239,
+      "p95Ms" : 1704,
+      "requests" : 2000,
+      "maxMs" : 1754,
+      "p99Ms" : 1742
+    },
+    "challenge" : {
+      "p50Ms" : 3,
+      "p95Ms" : 8,
+      "requests" : 2000,
+      "maxMs" : 438,
+      "p99Ms" : 333
+    },
+    "challengeBurst" : {
+      "p50Ms" : 430,
+      "p95Ms" : 703,
+      "requests" : 2000,
+      "maxMs" : 722,
+      "p99Ms" : 720
+    },
+    "checkpoint" : {
+      "p50Ms" : 7,
+      "p95Ms" : 12,
+      "requests" : 2000,
+      "maxMs" : 603,
+      "p99Ms" : 22
+    },
+    "completion" : {
+      "p50Ms" : 10,
+      "p95Ms" : 136,
+      "requests" : 2000,
+      "maxMs" : 765,
+      "p99Ms" : 405
+    },
+    "final" : {
+      "p50Ms" : 7,
+      "p95Ms" : 124,
+      "requests" : 2000,
+      "maxMs" : 912,
+      "p99Ms" : 393
+    },
+    "idle" : {
+      "p50Ms" : 6,
+      "p95Ms" : 10,
+      "requests" : 2000,
+      "maxMs" : 67,
+      "p99Ms" : 11
+    },
+    "notifications" : {
+      "p50Ms" : 2,
+      "p95Ms" : 9,
+      "requests" : 2000,
+      "maxMs" : 256,
+      "p99Ms" : 58
+    },
+    "resume" : {
+      "p50Ms" : 3,
+      "p95Ms" : 6,
+      "requests" : 2000,
+      "maxMs" : 73,
+      "p99Ms" : 13
+    },
+    "retryBurst" : {
+      "p50Ms" : 4,
+      "p95Ms" : 11,
+      "requests" : 72,
+      "maxMs" : 17,
+      "p99Ms" : 17
+    },
+    "retryCompletion" : {
+      "p50Ms" : 6,
+      "p95Ms" : 45,
+      "requests" : 200,
+      "maxMs" : 223,
+      "p99Ms" : 166
+    },
+    "retryFinal" : {
+      "p50Ms" : 5,
+      "p95Ms" : 77,
+      "requests" : 200,
+      "maxMs" : 474,
+      "p99Ms" : 264
+    },
+    "returningState" : {
+      "p50Ms" : 6,
+      "p95Ms" : 9,
+      "requests" : 2000,
+      "maxMs" : 20,
+      "p99Ms" : 11
+    },
+    "state" : {
+      "p50Ms" : 4,
+      "p95Ms" : 12,
+      "requests" : 2000,
+      "maxMs" : 467,
+      "p99Ms" : 147
+    },
+    "stateBurst" : {
+      "p50Ms" : 1456,
+      "p95Ms" : 1721,
+      "requests" : 2000,
+      "maxMs" : 1785,
+      "p99Ms" : 1726
+    },
+    "warm" : {
+      "p50Ms" : 4,
+      "p95Ms" : 8,
+      "requests" : 50,
+      "maxMs" : 227,
+      "p99Ms" : 227
+    }
+  },
+  "server" : {
+    "/api/game/me/completions" : {
+      "p50Ms" : 10,
+      "p95Ms" : 57,
+      "requests" : 2200,
+      "maxMs" : 721,
+      "p99Ms" : 365
+    },
+    "/api/game/me/search-challenges" : {
+      "p50Ms" : 2,
+      "p95Ms" : 7,
+      "requests" : 4000,
+      "maxMs" : 432,
+      "p99Ms" : 61
+    },
+    "/api/game/me/state" : {
+      "p50Ms" : 5,
+      "p95Ms" : 23,
+      "requests" : 6000,
+      "maxMs" : 465,
+      "p99Ms" : 92
+    },
+    "/api/learner/game-notifications" : {
+      "p50Ms" : 2,
+      "p95Ms" : 6,
+      "requests" : 2000,
+      "maxMs" : 249,
+      "p99Ms" : 53
+    }
+  },
+  "byArrival" : {
+    "first10pct/challenge" : {
+      "p50Ms" : 7,
+      "p95Ms" : 357,
+      "requests" : 200,
+      "maxMs" : 439,
+      "p99Ms" : 392
+    },
+    "first10pct/state" : {
+      "p50Ms" : 8,
+      "p95Ms" : 241,
+      "requests" : 200,
+      "maxMs" : 467,
+      "p99Ms" : 286
+    },
+    "remaining90pct/challenge" : {
+      "p50Ms" : 3,
+      "p95Ms" : 5,
+      "requests" : 1800,
+      "maxMs" : 41,
+      "p99Ms" : 7
+    },
+    "remaining90pct/state" : {
+      "p50Ms" : 4,
+      "p95Ms" : 7,
+      "requests" : 1800,
+      "maxMs" : 52,
+      "p99Ms" : 18
+    }
+  },
+  "failures" : { }
+}

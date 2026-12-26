@@ -15,6 +15,9 @@ import edu.algoventure.dto.response.CollectionChallengeResponse;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.UpdateGameProfileRequest;
 import edu.algoventure.enums.GameDifficulty;
+import edu.algoventure.exception.ApplicationException;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import edu.algoventure.service.GameService;
 import edu.algoventure.service.GameFeatures;
@@ -36,7 +39,6 @@ import edu.algoventure.service.TreeWorkChallengeService;
 import edu.algoventure.service.MatrixChallengeService;
 import edu.algoventure.service.MapCourseService;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Pattern;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -148,14 +150,25 @@ public class GameController {
         return ResponseEntity.ok(bubbleNextActions.latest(user));
     }
 
+    // Validate once using the wire enum. MVC enum conversion can also accept Java names
+    // such as EASY, which are not part of this API's case-sensitive contract.
+    private static GameDifficulty parseDifficulty(String difficulty) {
+        try {
+            return GameDifficulty.fromValue(difficulty);
+        } catch (IllegalArgumentException invalid) {
+            throw ApplicationException.validationFailed("Dữ liệu yêu cầu không hợp lệ.");
+        }
+    }
+
     // Cấp đề thử thách tìm kiếm cho người chơi.
     @PostMapping("/me/search-challenges")
     public ResponseEntity<SearchChallengeResponse> issueSearchChallenge(Authentication authentication,
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
-            @RequestParam(defaultValue = "hard") @Pattern(regexp = "easy|medium|hard") String difficulty,
+            @Parameter(schema = @Schema(implementation = GameDifficulty.class))
+            @RequestParam(defaultValue = "hard") String difficulty,
             @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(searchChallenges.issue(authentication, lessonId, assignmentId, GameDifficulty.fromValue(difficulty), exerciseId));
+                .body(searchChallenges.issue(authentication, lessonId, assignmentId, parseDifficulty(difficulty), exerciseId));
     }
 
     @GetMapping("/me/next-play")
@@ -197,10 +210,11 @@ public class GameController {
     @PostMapping("/me/sort-challenges")
     public ResponseEntity<SortChallengeService.IssuedSortChallenge> issueSortChallenge(Authentication authentication,
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
-            @RequestParam(defaultValue = "hard") @Pattern(regexp = "easy|medium|hard") String difficulty,
+            @Parameter(schema = @Schema(implementation = GameDifficulty.class))
+            @RequestParam(defaultValue = "hard") String difficulty,
             @RequestParam(required = false) String exerciseId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(sortChallenges.issue(authentication, lessonId, assignmentId, GameDifficulty.fromValue(difficulty), exerciseId));
+                .body(sortChallenges.issue(authentication, lessonId, assignmentId, parseDifficulty(difficulty), exerciseId));
     }
 
     // Cấp đề thử thách tuyến đường trên danh sách liên kết.

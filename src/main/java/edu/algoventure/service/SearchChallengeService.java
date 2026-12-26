@@ -15,6 +15,7 @@ import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
+import jakarta.persistence.EntityManager;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +39,7 @@ public class SearchChallengeService {
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
     private final MapExerciseCatalog mapExercises;
+    private final EntityManager entityManager;
 
     public boolean supports(String lessonId) {
         return "linear".equals(lessonId) || "binary".equals(lessonId);
@@ -48,7 +51,7 @@ public class SearchChallengeService {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
-        String userId = accounts.idByEmail(auth.getName());
+        String userId = issuingUser(auth);
         var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
                 .getLessonConfigs().get(lessonId);
 
@@ -62,8 +65,19 @@ public class SearchChallengeService {
                 : "linear".equals(lessonId) ? linearDeck(difficulty) : binaryDeck(difficulty);
         int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig)
                 .orElse(lessonConfig.timeLimitFor(difficulty.value()));
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(deck), limit, exerciseId));
+        // A server-generated UUID always names a new deck. Avoid merge's lookup before the insert.
+        entityManager.persist(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(deck), limit, exerciseId));
         return new SearchChallengeResponse(id, deck.values(), deck.target(), limit, difficulty.value());
+    }
+
+    private String issuingUser(Authentication auth) {
+        // ClassroomSecurity already matched the signed user ID, subject, role and auth version to the live account.
+        if (auth instanceof JwtAuthenticationToken jwt && jwt.isAuthenticated()) {
+            String userId = jwt.getToken().getClaimAsString("userId");
+            if (userId == null || userId.isBlank()) throw new ResourceNotFoundException();
+            return userId;
+        }
+        return accounts.idByEmail(auth.getName());
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {

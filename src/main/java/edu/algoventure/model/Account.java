@@ -13,6 +13,7 @@ import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -144,6 +145,7 @@ public class Account {
 
     @PrePersist
     void assignJoinedAt() {
-        if (joined == null) joined = OffsetDateTime.now(ZoneOffset.UTC);
+        // Match PostgreSQL's precision even before a newly created account is reloaded.
+        if (joined == null) joined = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
     }
 }

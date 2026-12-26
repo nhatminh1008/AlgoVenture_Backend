@@ -8,6 +8,7 @@ import edu.algoventure.model.LessonProgressId;
 import edu.algoventure.repository.LearnerActivityDayRepository;
 import edu.algoventure.repository.LessonProgressRepository;
 import edu.algoventure.service.GameProgressService;
+import jakarta.persistence.EntityManager;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -26,6 +27,7 @@ public class GameProgressServiceImpl implements GameProgressService {
 
   private final LessonProgressRepository lessons;
   private final LearnerActivityDayRepository activityDays;
+  private final EntityManager entityManager;
 
   @Override
   public void recordAcceptedAttempt(String userId, String lessonId, int stage, boolean completed, Instant now) {
@@ -38,8 +40,11 @@ public class GameProgressServiceImpl implements GameProgressService {
       if (firstCompleted == null) firstCompleted = now;
       lastCompleted = now;
     }
-    lessons.save(new LessonProgress(userId, lessonId, highestStage,
-        lessonCompleted ? "completed" : "in_progress", firstCompleted, lastCompleted));
+    var row = new LessonProgress(userId, lessonId, highestStage,
+        lessonCompleted ? "completed" : "in_progress", firstCompleted, lastCompleted);
+    // Completion holds the account write lock, so a missing key is a new row.
+    if (previous == null) entityManager.persist(row);
+    else lessons.save(row);
     recordActivityDay(userId, now);
   }
 
@@ -52,8 +57,8 @@ public class GameProgressServiceImpl implements GameProgressService {
 
   private void recordActivityDay(String userId, Instant now) {
     var date = LocalDate.ofInstant(now, ACTIVITY_ZONE);
-    var first = activityDays.findById(new LearnerActivityDayId(userId, date))
-        .map(LearnerActivityDay::getFirstActivityAt).orElse(now);
-    activityDays.save(new LearnerActivityDay(userId, date, first, now));
+    var previous = activityDays.findById(new LearnerActivityDayId(userId, date)).orElse(null);
+    if (previous == null) entityManager.persist(new LearnerActivityDay(userId, date, now, now));
+    else activityDays.save(new LearnerActivityDay(userId, date, previous.getFirstActivityAt(), now));
   }
 }

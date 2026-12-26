@@ -1,0 +1,129 @@
+{
+  "players" : 2000,
+  "spreadMs" : 60000,
+  "playWaveMs" : 20000,
+  "burst" : {
+    "elapsedMs" : 6400,
+    "sqlCalls" : 4000,
+    "peakClientRequests" : 1999
+  },
+  "initialBurstConnectionErrors" : 21,
+  "resume" : {
+    "elapsedMs" : 4023,
+    "sqlCalls" : 4000,
+    "peakClientRequests" : 13
+  },
+  "idle" : {
+    "elapsedMs" : 59985,
+    "sqlCalls" : 4000,
+    "peakClientRequests" : 3
+  },
+  "play" : {
+    "elapsedMs" : 40161,
+    "sqlCalls" : 233881,
+    "peakClientRequests" : 435
+  },
+  "simultaneousOpenAttempts" : 2000,
+  "stored" : {
+    "attempts" : 2000,
+    "learners" : 2000,
+    "completed" : 2000,
+    "receipts" : 2000,
+    "practice_events" : 2000,
+    "stage_scores" : 2000
+  },
+  "http" : {
+    "burst" : {
+      "maxMs" : 2336,
+      "p99Ms" : 2324,
+      "p50Ms" : 2046,
+      "p95Ms" : 2267,
+      "requests" : 2000
+    },
+    "challenge" : {
+      "maxMs" : 4632,
+      "p99Ms" : 3785,
+      "p50Ms" : 162,
+      "p95Ms" : 1818,
+      "requests" : 2000
+    },
+    "checkpoint" : {
+      "maxMs" : 4685,
+      "p99Ms" : 3283,
+      "p50Ms" : 169,
+      "p95Ms" : 2292,
+      "requests" : 2000
+    },
+    "completion" : {
+      "maxMs" : 146,
+      "p99Ms" : 34,
+      "p50Ms" : 11,
+      "p95Ms" : 17,
+      "requests" : 2000
+    },
+    "final" : {
+      "maxMs" : 128,
+      "p99Ms" : 23,
+      "p50Ms" : 7,
+      "p95Ms" : 11,
+      "requests" : 2000
+    },
+    "idle" : {
+      "maxMs" : 85,
+      "p99Ms" : 12,
+      "p50Ms" : 4,
+      "p95Ms" : 10,
+      "requests" : 2000
+    },
+    "notifications" : {
+      "maxMs" : 4631,
+      "p99Ms" : 3266,
+      "p50Ms" : 133,
+      "p95Ms" : 1233,
+      "requests" : 2000
+    },
+    "resume" : {
+      "maxMs" : 64,
+      "p99Ms" : 19,
+      "p50Ms" : 5,
+      "p95Ms" : 10,
+      "requests" : 2000
+    },
+    "retryBurst" : {
+      "maxMs" : 12,
+      "p99Ms" : 12,
+      "p50Ms" : 5,
+      "p95Ms" : 10,
+      "requests" : 21
+    },
+    "retryCompletion" : {
+      "maxMs" : 38,
+      "p99Ms" : 23,
+      "p50Ms" : 7,
+      "p95Ms" : 13,
+      "requests" : 200
+    },
+    "retryFinal" : {
+      "maxMs" : 19,
+      "p99Ms" : 16,
+      "p50Ms" : 5,
+      "p95Ms" : 8,
+      "requests" : 200
+    },
+    "state" : {
+      "maxMs" : 4523,
+      "p99Ms" : 2381,
+      "p50Ms" : 192,
+      "p95Ms" : 1211,
+      "requests" : 2000
+    },
+    "warm" : {
+      "maxMs" : 229,
+      "p99Ms" : 229,
+      "p50Ms" : 8,
+      "p95Ms" : 15,
+      "requests" : 50
+    }
+  },
+  "failures" : { }
+}

@@ -38,6 +38,13 @@ public interface AssignmentRepository extends JpaRepository<Assignment, String> 
 
   @Query("""
       select assignment from Assignment assignment join fetch assignment.assignmentTemplate
+      where assignment.id = :id and assignment.status <> edu.algoventure.enums.AssignmentStatus.DRAFT
+        and :userId member of assignment.recipientUserIds
+      """)
+  Optional<Assignment> findForRecipient(String id, String userId);
+
+  @Query("""
+      select assignment from Assignment assignment join fetch assignment.assignmentTemplate
       where assignment.id = :id and assignment.classId = :classId
         and assignment.status <> edu.algoventure.enums.AssignmentStatus.DRAFT
         and :userId member of assignment.recipientUserIds
