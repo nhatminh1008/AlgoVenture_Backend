@@ -20,6 +20,24 @@ public interface QuizRepository extends JpaRepository<Quiz, String> {
     @EntityGraph(attributePaths = "recipientUserIds")
     List<Quiz> findAllByClassIdInOrderByCreatedAt(List<String> classIds);
 
+    interface DeadlineRow {
+        String getId();
+        String getClassId();
+        java.time.LocalDate getDue();
+        java.time.LocalTime getDueTime();
+        boolean getRecipientScoped();
+        String getRecipientId();
+    }
+
+    @Query("""
+            select q.id as id, q.classId as classId, q.due as due, q.dueTime as dueTime,
+                   q.recipientScoped as recipientScoped, recipient as recipientId
+            from Quiz q left join q.recipientUserIds recipient
+            where q.classId in :classIds and q.due is not null and q.archivedAt is null
+              and q.status = edu.algoventure.enums.QuizStatus.PUBLISHED
+            """)
+    List<DeadlineRow> findPublishedDeadlines(List<String> classIds);
+
     Optional<Quiz> findByPublishRequestId(UUID publishRequestId);
 
     Optional<Quiz> findByClassIdAndIdAndStatusNot(String classId, String id, QuizStatus status);

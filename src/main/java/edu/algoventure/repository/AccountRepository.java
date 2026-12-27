@@ -3,6 +3,8 @@ package edu.algoventure.repository;
 import edu.algoventure.enums.UserStatus;
 
 import edu.algoventure.enums.UserRole;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
 
 import edu.algoventure.model.Account;
@@ -32,6 +34,24 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     boolean existsByGoogleSubjectAndIdNot(String googleSubject, String id);
 
     List<Account> findAllByOrderByJoinedDesc();
+
+    // Local PostgreSQL uses locale C. Apply Unicode case conversion to both sides
+    // before filtering, keeping '%' and '_' literal and paginating the matches.
+    String ACCOUNT_SEARCH = """
+            from app_users a
+            where (:role is null or a.role = :role) and (:query = '' or
+                strpos(lower(concat(a.name, ' ', a.email, ' ', coalesce(a.username, '')) collate "und-x-icu"),
+                       lower(cast(:query as text) collate "und-x-icu")) > 0)
+            """;
+
+    // A native wildcard would transfer avatar_image even though Account leaves it unmapped.
+    @Query(value = """
+            select a.id, a.email, a.name, a.password_hash, a.google_subject, a.username,
+                   a.role, a.status, a.auth_version, a.joined, a.date_of_birth, a.phone,
+                   a.address, a.game_id, a.display_name, a.avatar
+            """ + ACCOUNT_SEARCH + " order by a.joined desc, a.id",
+            countQuery = "select count(*) " + ACCOUNT_SEARCH, nativeQuery = true)
+    Page<Account> search(String query, Integer role, Pageable pageable);
 
     long countByRoleAndStatus(UserRole role, UserStatus status);
 

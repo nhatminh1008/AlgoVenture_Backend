@@ -25,8 +25,7 @@ import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
-import edu.algoventure.model.LearningAttemptId;
-import edu.algoventure.repository.LearningAttemptRepository;
+import edu.algoventure.service.ChallengeIssuance;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.service.GameFeatures;
@@ -39,9 +38,6 @@ import edu.algoventure.service.LessonCompletionService;
 import edu.algoventure.service.PortalService;
 
 import java.security.SecureRandom;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -82,7 +78,7 @@ public class GameServiceImpl implements GameService {
     private final AlgorithmRepository algorithms;
     private final AccountRepository accounts;
     private final GameChallengeRepository challenges;
-    private final LearningAttemptRepository learningAttempts;
+    private final ChallengeIssuance issuance;
     private final GameFeatures features;
     private final MapDifficultyAccess difficultyAccess;
     private final LeaderboardService leaderboards;
@@ -178,25 +174,13 @@ public class GameServiceImpl implements GameService {
                 .orElseThrow(ResourceNotFoundException::new);
         if (clientRequestId != null && (assignmentId == null || requestedDifficulty != null))
             throw ApplicationException.validationFailed("Mã yêu cầu này chỉ dùng để nhận đề Bubble của lớp.");
-        // user(auth) holds the account lock through commit, including concurrent retries and log uploads.
-        String id = clientRequestId == null ? s.id() : UUID.nameUUIDFromBytes(
-                ("assigned-bubble:" + uid + ":" + clientRequestId).getBytes(StandardCharsets.UTF_8)).toString();
-        if (clientRequestId != null) {
-            var previous = challenges.findById(id);
-            if (previous.isPresent()) {
-                var challenge = previous.get();
-                var assignment = s.learnerAssignment(uid, assignmentId, "bubble");
-                if (!assignmentId.equals(challenge.getAssignmentId()) || !uid.equals(challenge.getUserId())
-                        || !"bubble".equals(challenge.getLessonId()))
-                    throw ApplicationException.resourceConflict("Mã yêu cầu đã dùng cho đề khác.");
-                s.requireAssignmentAttemptUncompleted(assignment, uid, "bubble", 1);
-                var now = Instant.now();
-                if (!challenge.acceptsSubmissionAt(now) || learningAttempts.existsById(new LearningAttemptId(uid, id)))
-                    throw ApplicationException.resourceConflict("Lượt chơi đã bắt đầu hoặc đã hết thời gian.");
-                var deck = s.decode(challenge.getInputJson(), JsonNode.class);
-                return new BubbleChallengeResponse(id, SortOrder.values(deck), challenge.getDifficulty(), challenge.getTimeLimitSeconds(),
-                        SortOrder.issued(deck), Duration.between(challenge.getIssuedAt(), now).toMillis());
-            }
+        var request = issuance.open(uid, "bubble", assignmentId, 1, null, clientRequestId);
+        String id = request.id();
+        var challenge = request.previous();
+        if (challenge != null) {
+            var deck = s.decode(challenge.getInputJson(), JsonNode.class);
+            return new BubbleChallengeResponse(id, SortOrder.values(deck), challenge.getDifficulty(), challenge.getTimeLimitSeconds(),
+                    SortOrder.issued(deck), request.elapsedSinceIssueMs());
         }
         var configuration = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class));
         var pool = new ArrayList<>(IntStream.rangeClosed(1, 19).boxed().toList());
@@ -211,8 +195,7 @@ public class GameServiceImpl implements GameService {
         List<Integer> input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
         Map<?, ?> custom = null;
         if (assignmentId != null) {
-            var assignment = s.learnerAssignmentForAttempt(uid, assignmentId, "bubble", 1);
-            custom = assignment.getLessonConfigs().get("bubble");
+            custom = request.config();
             if (custom != null) {
                 if (custom.get("input") instanceof List<?> values)
                     input = values.stream().map(n -> ((Number) n).intValue()).toList();

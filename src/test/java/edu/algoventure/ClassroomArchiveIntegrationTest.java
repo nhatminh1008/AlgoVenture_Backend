@@ -197,6 +197,36 @@ class ClassroomArchiveIntegrationTest {
     }
   }
 
+  @Test void studentResultsScopeMatchesProgressWithoutExportingQuestions() throws Exception {
+    var owner = login("instructor@algoventure.edu");
+    String cid = read(write(post("/api/instructor/classes"), owner, classBody("Export A")), 201).path("id").asText();
+    String other = read(write(post("/api/instructor/classes"), owner, classBody("Export B")), 201).path("id").asText();
+    String student = register("scoped-export@example.test");
+    for (String room : List.of(cid, other)) {
+      String code = issueJoinCode(mvc, json, owner, room);
+      read(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", student), 201);
+    }
+    String uid = idOf("scoped-export@example.test");
+    read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Only in A", uid)), 201);
+    String path = "/api/instructor/student-results";
+    var scoped = read(get(path).param("classId", cid).session(owner), 200);
+    assertEquals(1, scoped.path("classes").size());
+    assertEquals(cid, scoped.at("/classes/0/id").asText());
+    assertEquals(1, scoped.path("students").size());
+    assertEquals(cid, scoped.at("/students/0/classId").asText());
+    assertTrue(scoped.at("/students/0/nextDue").isTextual());
+    assertFalse(scoped.has("quizzes") || scoped.has("assignments") || scoped.has("sortPolicies"));
+    var summary = read(get("/api/instructor/state").session(owner), 200);
+    var all = read(get(path).session(owner), 200);
+    assertEquals(summary.path("students"), all.path("students"));
+    assertTrue(all.path("students").findValuesAsText("classId").contains(other));
+    mvc.perform(get(path).param("classId", "unknown").session(owner)).andExpect(status().isNotFound());
+    archive("/api/instructor/classes/" + cid, owner).andExpect(status().isNoContent());
+    var archived = read(get(path).param("classId", cid).session(owner), 200);
+    assertTrue(archived.at("/classes/0/archivedAt").isTextual());
+    assertFalse(archived.at("/students/0/nextDue").isTextual());
+  }
+
   @Test void archivedAssignmentsAndClassPreserveResultsAndStopNewWrites() throws Exception {
     var owner = login("instructor@algoventure.edu");
     var admin = login("admin@algoventure.edu");
@@ -357,8 +387,8 @@ class ClassroomArchiveIntegrationTest {
     }
     fixtures.update("update assignments set due = current_date + 2, due_time = null where id=?", assignment);
     fixtures.update("""
-        insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status)
-        values (?, ?, 'graph-basics', ?, current_timestamp + interval '1 second', 'abandoned')
+        insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, received_at, status)
+        values (?, ?, 'graph-basics', ?, current_timestamp - interval '6 hours', current_timestamp + interval '1 minute', 'abandoned')
         """, studentId, UUID.randomUUID().toString(), metadata);
     assertEquals(0, read(get(path).header("Authorization", token), 200).size());
 
@@ -390,6 +420,16 @@ class ClassroomArchiveIntegrationTest {
     var issued = read(issue.header("Authorization", token), 201);
     String id = issued.path("clientAttemptId").asText();
     String meta = json.writeValueAsString(Map.of("source", "map", "mode", "play", "serverChallengeId", id));
+    // A late upload from a device set a day ahead must not hide a newer server-issued board.
+    String older = UUID.randomUUID().toString();
+    fixtures.update("""
+        insert into game_challenges(id,user_id,lesson_id,difficulty,input_json,issued_at)
+        values (?,?,?,'easy','{}',current_timestamp - interval '1 hour')
+        """, older, user, lesson);
+    fixtures.update("""
+        insert into learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,received_at,status)
+        values (?,?,?, ?,current_timestamp + interval '1 day', current_timestamp + interval '1 second','abandoned')
+        """, user, older, lesson, json.writeValueAsString(Map.of("source", "map", "mode", "play")));
     fixtures.update("""
         insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status, event_count)
         values (?, ?, ?, ?, current_timestamp, 'completed', 1)
@@ -408,8 +448,8 @@ class ClassroomArchiveIntegrationTest {
     assertEquals(0, result.get(0).path("level").asInt(-1));
     assertFalse(result.get(0).hasNonNull("assignmentId"));
     fixtures.update("""
-        insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status)
-        values (?, ?, ?, ?, current_timestamp + interval '1 second', 'abandoned')
+        insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, received_at, status)
+        values (?, ?, ?, ?, current_timestamp - interval '6 hours', current_timestamp + interval '1 minute', 'abandoned')
         """, user, UUID.randomUUID().toString(), lesson, meta);
     assertEquals(0, read(get(path).header("Authorization", token), 200).size());
   }

@@ -332,7 +332,8 @@ class TreeIntegrationTest {
     var customSort = new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, List.of(2, 1));
     customSort.setSortOrder("ascending");
     String custom = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Custom", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("selection"), Map.of("selection", customSort))).getId();
-    String expired = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Expired", "", AssignmentStatus.ACTIVE, LocalDate.now().minusDays(1), List.of("selection"))).getId();
+    String expired = assignments.save(owner, null, new SaveAssignmentRequest(cid, "Expired", "", AssignmentStatus.ACTIVE, LocalDate.now().plusDays(1), List.of("selection"))).getId();
+    fixtures.update("UPDATE assignments SET due = DATE '2000-01-01' WHERE id = ?", expired);
     selectionCompletion(token, null).andExpect(status().isOk());
     assertEquals(0, assignedCount(regular)); assertEquals(0, assignedCount(custom)); assertEquals(0, assignedCount(expired));
     selectionCompletion(token, regular).andExpect(status().isOk());

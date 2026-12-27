@@ -9,13 +9,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 
 import lombok.RequiredArgsConstructor;
 
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.*;
@@ -37,7 +35,7 @@ public class LeaderboardService {
     private record Snapshot(String week, long until, List<LeaderboardSource.Player> players) {}
 
     public LeaderboardResponse get(String user, String period) {
-        if (inWriteTransaction()) return response(source.all(Instant.now()), user, period);
+        if (inWriteTransaction()) return databaseResponse(user, period, Instant.now(), true);
         // Empty SUPPORTS scopes can retain a JDBC connection. Suspend them before Redis and
         // REQUIRES_NEW.
         var tx = new TransactionTemplate(transactions);
@@ -74,10 +72,30 @@ public class LeaderboardService {
         }
         meters.counter("algoventure.cache.requests", "domain", "leaderboard", "result", "miss")
                 .increment();
-        return response(fallback(now, pending), user, period);
+        return databaseResponse(user, period, now, pending);
     }
 
-    private LeaderboardResponse response(
+    private LeaderboardResponse databaseResponse(
+            String user, String period, Instant now, boolean forceFresh) {
+        // A pending award must bypass the snapshot. If another request is rebuilding
+        // it, answer directly from PostgreSQL without blocking or dropping the read.
+        var players = properties.isEnabled() && !forceFresh ? trySnapshot(now) : null;
+        var standings = players == null ? source.standings(user, period, now)
+                : snapshotStandings(players, user, period);
+        var entries = new ArrayList<LeaderboardEntryResponse>();
+        LeaderboardEntryResponse player = null;
+        for (var p : standings) {
+            var entry =
+                    new LeaderboardEntryResponse(
+                            p.id(), p.name(), p.avatar(), p.avatarImage(), "#a6e6d1", 0,
+                            p.id().equals(user), p.score(), p.rank());
+            if (p.rank() <= LeaderboardSource.PAGE_SIZE) entries.add(entry);
+            if (entry.isPlayer()) player = entry;
+        }
+        return new LeaderboardResponse(List.copyOf(entries), player, period);
+    }
+
+    private List<LeaderboardSource.Standing> snapshotStandings(
             List<LeaderboardSource.Player> players, String user, String period) {
         var ordered =
                 players.stream()
@@ -90,25 +108,16 @@ public class LeaderboardService {
                                         .reversed()
                                         .thenComparing(LeaderboardSource.Player::id))
                         .toList();
-        var entries = new ArrayList<LeaderboardEntryResponse>();
-        LeaderboardEntryResponse player = null;
+        var standings = new ArrayList<LeaderboardSource.Standing>();
         for (int i = 0; i < ordered.size(); i++) {
             var p = ordered.get(i);
-            var entry =
-                    new LeaderboardEntryResponse(
-                            p.id(),
-                            p.name(),
-                            p.avatar(),
-                            p.avatarImage(),
-                            "#a6e6d1",
-                            0,
-                            p.id().equals(user),
-                            "weekly".equals(period) ? p.weekly() : p.allTime(),
-                            i + 1);
-            if (i < 100) entries.add(entry);
-            if (entry.isPlayer()) player = entry;
+            if (i < LeaderboardSource.PAGE_SIZE || p.id().equals(user))
+                standings.add(
+                        new LeaderboardSource.Standing(
+                                p.id(), p.name(), p.avatar(), p.avatarImage(),
+                                "weekly".equals(period) ? p.weekly() : p.allTime(), i + 1));
         }
-        return new LeaderboardResponse(List.copyOf(entries), player, period);
+        return standings;
     }
 
     private static boolean inWriteTransaction() {
@@ -116,21 +125,16 @@ public class LeaderboardService {
                 && !TransactionSynchronizationManager.isCurrentTransactionReadOnly();
     }
 
-    private List<LeaderboardSource.Player> fallback(Instant now, boolean forceFresh) {
-        if (!properties.isEnabled() || inWriteTransaction()) return source.all(now);
+    private List<LeaderboardSource.Player> trySnapshot(Instant now) {
         Snapshot old = snapshot;
         String week = LeaderboardPeriod.week(now);
-        if (!forceFresh
-                && old != null
+        if (old != null
                 && old.week().equals(week)
                 && old.until() > System.nanoTime()) return old.players();
-        if (!fallbackLock.tryLock())
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "Leaderboard is refreshing; retry shortly");
+        if (!fallbackLock.tryLock()) return null;
         try {
             old = snapshot;
-            if (!forceFresh
-                    && old != null
+            if (old != null
                     && old.week().equals(week)
                     && old.until() > System.nanoTime()) return old.players();
             var data = source.all(now);

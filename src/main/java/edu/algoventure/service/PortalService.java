@@ -6,6 +6,7 @@ import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.QuizResponse;
 import edu.algoventure.dto.response.StudentProgressResponse;
 import edu.algoventure.dto.response.InstructorStateResponse;
+import edu.algoventure.dto.response.StudentResultsResponse;
 
 import java.util.List;
 import java.util.Map;
@@ -52,6 +53,8 @@ public interface PortalService {
     List<QuizResponse> quizResponses(List<Quiz> quizzes);
 
     InstructorStateResponse state(String owner);
+
+    StudentResultsResponse studentResults(String owner, String classId);
 
     StudentProgressResponse student(String enrollmentId, String uid, String cid, String name, String email);
 

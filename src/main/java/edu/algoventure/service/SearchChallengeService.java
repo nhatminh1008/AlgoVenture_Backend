@@ -21,6 +21,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
@@ -38,6 +39,7 @@ public class SearchChallengeService {
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final ChallengeIssuance issuance;
     private final MapExerciseCatalog mapExercises;
     private final EntityManager entityManager;
 
@@ -47,27 +49,32 @@ public class SearchChallengeService {
 
     @Transactional
     public SearchChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, GameDifficulty requestedDifficulty,
-                                         String exerciseId) {
+                                         String exerciseId, UUID clientRequestId, boolean acceptAssignedDifficulty) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = issuingUser(auth);
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
-                .getLessonConfigs().get(lessonId);
-
-        GameDifficulty difficulty = assignmentId == null ? requestedDifficulty : GameDifficulty.HARD;
+        var request = issuance.open(userId, lessonId, assignmentId, 1, exerciseId, clientRequestId);
+        GameDifficulty difficulty = assignmentId == null ? requestedDifficulty
+                : request.difficultyForClient(lessonId, requestedDifficulty, acceptAssignedDifficulty);
+        String id = request.id();
+        var previous = request.previous();
+        if (previous != null) {
+            var deck = portal.decode(previous.getInputJson(), SearchDeck.class);
+            return new SearchChallengeResponse(id, deck.values(), deck.target(), previous.getTimeLimitSeconds(),
+                    previous.getDifficulty(), request.elapsedSinceIssueMs());
+        }
         if (assignmentId == null) difficultyAccess.require(userId, algorithm, difficulty);
-        String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         var selected = exerciseId == null ? null :
                 mapExercises.require(userId, lessonId, difficulty.ordinal(), assignmentId, exerciseId, lessonConfig);
         SearchDeck deck = selected != null ? portal.decode(selected.toString(), SearchDeck.class)
                 : "linear".equals(lessonId) ? linearDeck(difficulty) : binaryDeck(difficulty);
-        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig)
+        int limit = LessonConfiguration.assignmentTimeLimit(request.config())
                 .orElse(lessonConfig.timeLimitFor(difficulty.value()));
-        // A server-generated UUID always names a new deck. Avoid merge's lookup before the insert.
+        // New decks use persist so the map path needs no extra lookup.
         entityManager.persist(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(deck), limit, exerciseId));
-        return new SearchChallengeResponse(id, deck.values(), deck.target(), limit, difficulty.value());
+        return new SearchChallengeResponse(id, deck.values(), deck.target(), limit, difficulty.value(), null);
     }
 
     private String issuingUser(Authentication auth) {

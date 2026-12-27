@@ -62,6 +62,8 @@ public class ChallengeSetFeedbackService {
     }
 
     private static String assignedDifficulty(LearnerAssignmentResponse assignment, String lesson, String fallback) {
+        // The submitted board may predate a difficulty rule change. Prefer its recorded level.
+        if (fallback != null) return fallback;
         var configs = assignment.getLessonConfigs();
         var config = configs == null ? Map.<String, Object>of() : configs.getOrDefault(lesson, Map.of());
         return Objects.toString(config.get("difficulty"), fallback);

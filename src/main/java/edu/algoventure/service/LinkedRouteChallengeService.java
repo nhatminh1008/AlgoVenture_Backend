@@ -19,6 +19,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import java.util.Objects;
 import java.util.stream.IntStream;
 
@@ -36,6 +37,7 @@ public class LinkedRouteChallengeService {
             List.of(8, 3, 6, 1, 2), List.of(8, 3, 5, 6, 1, 2), List.of(8, 3, 5, 9, 6, 1, 2));
     private static final int LEGACY_TARGET = 6;
     private final AccountService accounts;
+    private final ChallengeIssuance issuance;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
@@ -44,7 +46,7 @@ public class LinkedRouteChallengeService {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record IssuedLinkedRoute(String clientAttemptId, int timeLimitSeconds, List<Integer> input, Integer target,
-                                    List<Integer> supply) {
+                                    List<Integer> supply, Long elapsedSinceIssueMs) {
     }
 
     public record Route(int stage, List<Integer> values, Integer target,
@@ -57,15 +59,22 @@ public class LinkedRouteChallengeService {
 
     @Transactional
     public IssuedLinkedRoute issue(Authentication auth, String lessonId, int stage, String assignmentId, boolean randomInput,
-                                  String exerciseId) {
+                                  String exerciseId, UUID clientRequestId) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         if (stage < 1 || stage > 3)
             throw ApplicationException.validationFailed("Chặng danh sách liên kết không hợp lệ.");
         String userId = accounts.idByEmail(auth.getName());
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, stage)
-                .getLessonConfigs().get(lessonId);
+        var request = issuance.open(userId, lessonId, assignmentId, stage, exerciseId, clientRequestId);
+        String id = request.id();
+        var previous = request.previous();
+        if (previous != null) {
+            var route = portal.decode(previous.getInputJson(), Route.class);
+            if (route.stage() != stage)
+                throw ApplicationException.resourceConflict("Mã yêu cầu đã dùng cho chặng khác.");
+            return response(id, previous.getTimeLimitSeconds(), route, randomInput, request.elapsedSinceIssueMs());
+        }
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
         var selected = exerciseId == null ? null : mapExercises.require(userId, lessonId, stage - 1, assignmentId, exerciseId, lessonConfig);
         if (selected != null && (!randomInput || (stage > 1 && completions.findAllByUserIdOrderByLessonIdAscStageAsc(userId)
@@ -77,16 +86,19 @@ public class LinkedRouteChallengeService {
             case "linked-traversal" -> new Route(stage, VALUES.subList(0, stage + 4), null, null);
             default -> new Route(stage, List.of(), null, null);
         };
-        String id = portal.id();
         String difficulty = switch (stage) {
             case 1 -> "easy";
             case 2 -> "medium";
             default -> "hard";
         };
-        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimitFor(difficulty));
+        int limit = LessonConfiguration.assignmentTimeLimit(request.config()).orElse(lessonConfig.timeLimitFor(difficulty));
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route), limit, exerciseId));
+        return response(id, limit, route, randomInput, null);
+    }
+
+    private IssuedLinkedRoute response(String id, int limit, Route route, boolean randomInput, Long elapsed) {
         return new IssuedLinkedRoute(id, limit, randomInput ? route.values() : null,
-                randomInput ? route.target() : null, randomInput ? route.supply() : null);
+                randomInput ? route.target() : null, randomInput ? route.supply() : null, elapsed);
     }
 
     private Route randomRoute(String lessonId, int stage) {

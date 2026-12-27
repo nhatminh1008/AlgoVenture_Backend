@@ -9,6 +9,7 @@ import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.service.*;
 import jakarta.persistence.EntityManager;
 import java.util.*;
+import org.hibernate.Hibernate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,9 +23,31 @@ class NormalizedAssignmentIntegrationTest {
   @Autowired AssignmentRepository repository;
   @Autowired ClassroomService classrooms;
   @Autowired AccountService accounts;
+  @Autowired PortalService portal;
   @Autowired ObjectMapper json;
   @Autowired EntityManager entities;
   @Autowired PersistenceFixture db;
+
+  @Test void learnerAssignmentReturnsTheRecipientCountWithoutLoadingOtherLearners() {
+    String owner = accounts.idByEmail("instructor@algoventure.edu");
+    String classroom = classrooms.save(owner, null,
+        new SaveClassroomRequest("Recipient count", "", ClassroomLevel.BASIC)).getId();
+    var learners = List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString());
+    for (String id : learners) {
+      accounts.create(id, id + "@example.test", "Learner", "fixture", UserRole.LEARNER, UserStatus.ACTIVE);
+      db.update("INSERT INTO enrollments(id, class_id, user_id) VALUES (?, ?, ?)",
+          UUID.randomUUID().toString(), classroom, id);
+    }
+    var saved = assignments.save(owner, null, new SaveAssignmentRequest(classroom, "Assignment", "",
+        AssignmentStatus.ACTIVE, java.time.LocalDate.now().plusDays(2), List.of("bubble")));
+    entities.flush();
+    entities.clear();
+
+    var response = portal.learnerAssignment(learners.getFirst(), saved.getId(), "bubble");
+    assertEquals(2, response.getRecipientCount());
+    assertEquals(saved.getLessonIds(), response.getLessonIds());
+    assertFalse(Hibernate.isInitialized(entities.find(Assignment.class, saved.getId()).getRecipientUserIds()));
+  }
 
   @Test void assignmentsSortByTheTemplateTitleVisibleToTheInstructorAndRecipient() {
     String owner = accounts.idByEmail("instructor@algoventure.edu");

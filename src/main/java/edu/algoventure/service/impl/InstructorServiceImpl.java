@@ -12,6 +12,7 @@ import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
 import edu.algoventure.dto.response.InstructorStateResponse;
+import edu.algoventure.dto.response.StudentResultsResponse;
 import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.PracticeReportStudentResponse;
 import edu.algoventure.dto.response.QuizResponse;
@@ -80,6 +81,12 @@ public class InstructorServiceImpl implements InstructorService {
             .collect(Collectors.toMap(Algorithm::getId, lesson -> SortOrder.policy(
                 LessonConfiguration.from(store.decode(lesson.getConfig(), JsonNode.class)).sortOrder())));
         return store.state(owner(a)).withSortPolicies(policies);
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public StudentResultsResponse studentResults(Authentication auth, String classId) {
+        return store.studentResults(owner(auth), classId);
     }
 
     @Transactional(readOnly = true)

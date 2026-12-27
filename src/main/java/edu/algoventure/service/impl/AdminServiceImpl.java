@@ -18,6 +18,7 @@ import edu.algoventure.dto.request.UpdateSettingsRequest;
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
 import edu.algoventure.dto.response.AdminClassroomPage;
+import edu.algoventure.dto.response.AdminUserPage;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.AlgorithmResponse;
 import edu.algoventure.dto.response.AnalyticsCountsResponse;
@@ -111,6 +112,12 @@ public class AdminServiceImpl implements AdminService {
         return users.all();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public AdminUserPage userPage(int page, int size, String query, UserRole role) {
+        var result = users.search(query, role, PageRequest.of(page, size));
+        return new AdminUserPage(result.getContent(), page, size, result.getTotalElements(), result.getTotalPages());
+    }
 
     public AccountResponse createUser(Authentication a, CreateUserRequest v) {
         PasswordPolicy.requireBcryptLength(v.getPassword());

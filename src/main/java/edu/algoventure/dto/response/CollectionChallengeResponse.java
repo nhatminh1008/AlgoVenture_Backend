@@ -8,5 +8,6 @@ public record CollectionChallengeResponse(String clientAttemptId, List<Integer> 
                                           int timeLimitSeconds,
                                           @JsonInclude(JsonInclude.Include.NON_NULL) CollectionMixedTrace.Goal goal,
                                           @JsonInclude(JsonInclude.Include.NON_NULL) String sortOrder,
-                                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer collectionRulesVersion) {
+                                          @JsonInclude(JsonInclude.Include.NON_NULL) Integer collectionRulesVersion,
+                                          @JsonInclude(JsonInclude.Include.NON_NULL) Long elapsedSinceIssueMs) {
 }
