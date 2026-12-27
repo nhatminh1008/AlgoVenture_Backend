@@ -1,5 +1,6 @@
 package edu.algoventure.dto.request;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -23,6 +24,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+@JsonIgnoreProperties("difficultyRecommendationId")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -65,6 +67,4 @@ public class UploadGameplayAttemptRequest {
     @NotNull
     @Size(max = 10000)
     private List<@NotNull @Valid GameplayEventRequest> events;
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    private UUID difficultyRecommendationId;
 }

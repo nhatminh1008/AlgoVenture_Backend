@@ -61,7 +61,6 @@ public class NextPlayService {
     private final CompletionRecordRepository completions;
     private final AlgorithmRepository algorithms;
     private final MapDifficultyAccess difficulties;
-    private final CompletionRecommendationService completionAdvice;
     private final BubbleNextActionService bubbleAdvice;
     private final CollectionPracticeService practice;
     private final GameFeatures features;
@@ -122,12 +121,6 @@ public class NextPlayService {
         for (String lesson : eligible) {
             if (isStaged(lesson) && !entries.completedLessons().contains(lesson))
                 return play(published.get(lesson), stageLevel(user, lesson, entries), "continue_stage", observations);
-        }
-        for (var offer : completionAdvice.pending(user)) {
-            if (!eligible.contains(offer.lessonId())) continue;
-            GameDifficulty level = GameDifficulty.fromValue(offer.recommendedDifficulty());
-            if (!cleared(entries, offer.lessonId(), level) && difficulties.allows(user, published.get(offer.lessonId()), level))
-                return play(published.get(offer.lessonId()), level.ordinal(), "increase_difficulty", observations);
         }
         for (String lesson : eligible) {
             if (!LessonConfiguration.DIFFICULTY_PRESETS.contains(lesson)) continue;

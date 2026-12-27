@@ -65,7 +65,7 @@ class AdaptiveSimpleKtLiveIntegrationTest {
 
     @Test
     void serverGradedHistoryReachesRealSimpleKtAndRecommendationIsClosestToPointSeven() throws Exception {
-        fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id IN ('practice','adaptive')");
+        fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id = 'practice'");
         String email = "qa.simplekt-live." + UUID.randomUUID() + "@example.test";
         JsonNode account = json.readTree(mvc.perform(post("/api/game/auth/register").contentType("application/json")
                         .content(json.writeValueAsString(Map.of("email", email, "password", "Fixture@12345", "fullName", "AI integration fixture"))))
@@ -140,7 +140,7 @@ class AdaptiveSimpleKtLiveIntegrationTest {
 
     @Test
     void gradedChallengeOffersPersonalBubbleReplayWithoutTouchingTheOfficialResult() throws Exception {
-        fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id IN ('practice','adaptive')");
+        fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id = 'practice'");
         var learner = registerLearner();
         String token = "Bearer " + learner.path("token").asText();
         String userId = learner.path("userId").asText();

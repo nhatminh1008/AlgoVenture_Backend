@@ -59,6 +59,7 @@ class BubbleInteractionIntegrationTest {
   @Autowired ClassroomService classrooms; @Autowired AssignmentService assignments;
   @Autowired AccountService accounts;
   @Autowired JdbcTemplate jdbc;
+  @Autowired jakarta.persistence.EntityManager entityManager;
   @Autowired LearningAttemptRepository attempts;
   @Autowired BubbleNextActionService nextActions;
   @Autowired CompletionRecordRepository lessonCompletions;
@@ -126,6 +127,14 @@ class BubbleInteractionIntegrationTest {
         "startedAt", "2026-11-02T00:00:00Z", "events", List.of(action)));
     mvc.perform(put(path).param("format", "gameplay-v1").header("Authorization", token).contentType("application/json")
         .content(json.writeValueAsString(payload))).andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedSequence").value(1));
+    // A client upgrade can resume an upload created before difficulty advice was retired.
+    entityManager.flush();
+    entityManager.clear();
+    assertEquals(1, jdbc.update("""
+        update learning_attempts set metadata=(metadata::jsonb ||
+           jsonb_build_object('difficultyRecommendationId', ?::text))::text
+        where client_attempt_id=?
+        """, UUID.randomUUID().toString(), id.toString()));
     String prefix = json.writeValueAsString(payload);
     var complete = event(2, "completed", 200);
     payload.put("events", List.of(action, complete));
@@ -330,7 +339,7 @@ class BubbleInteractionIntegrationTest {
 
   @Test void easyUnlocksSelectionAndKeepsSimpleKtReplaySeparateFromDifficultyProgression() throws Exception {
     String token = register("bubble.adaptive-unlock");
-    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id IN ('practice','adaptive')");
+    fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id = 'practice'");
     var issued = json.readTree(mvc.perform(post("/api/game/me/bubble-challenges").param("difficulty", "easy").param("adaptiveWarmup", "true")
         .header("Authorization", token)).andExpect(status().isCreated())
         .andExpect(jsonPath("$.difficulty").value("easy")).andExpect(jsonPath("$.input.length()").value(5))

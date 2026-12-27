@@ -69,7 +69,6 @@ public class SeedData implements ApplicationRunner {
                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
                 """, missingLessons);
         String[][] featureRows = {
-                {"adaptive", "Learning", "Next difficulty suggestions", "Gợi ý độ khó sau khi hoàn thành màn"},
                 {"sandbox", "Learning", "Visualizer Sandbox", "Thực hành với dữ liệu tùy chỉnh"},
                 {"xp", "Learning", "Show leaderboard scores", "Hiển thị điểm trên bảng xếp hạng"},
                 {"practice", "Learning", "AI practice suggestions", "Luyện tập theo đề xuất AI"},

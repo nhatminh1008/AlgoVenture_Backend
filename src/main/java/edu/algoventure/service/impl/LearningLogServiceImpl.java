@@ -8,6 +8,7 @@ import edu.algoventure.domain.game.LessonTiming;
 import edu.algoventure.domain.game.SortOrder;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.algoventure.domain.game.bubble.BubbleAttemptMetadata;
 import edu.algoventure.domain.game.bubble.BubbleTrace;
 import edu.algoventure.domain.game.MatrixTrace;
@@ -78,7 +79,6 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final GameStageScores stageScores;
     private final PendingAttemptGrading pendingScores;
     private final AdminInteractionLog adminInteractionLog;
-    private final CompletionRecommendationService completionRecommendations;
     private final TopicEntryService topicEntries;
 
     public String owner(Authentication auth) {
@@ -88,6 +88,16 @@ public class LearningLogServiceImpl implements LearningLogService {
     private String lockOwner(Authentication auth) {
         return attempts.lockUploadOwner(auth.getName().toLowerCase(Locale.ROOT))
                 .orElseThrow(ResourceNotFoundException::new);
+    }
+
+    private boolean sameMetadata(String saved, String incoming) {
+        if (saved.equals(incoming)) return true;
+        // Older clients attached a difficulty suggestion ID before the first upload.
+        // Allow a resumed attempt to omit it, retaining all other immutable fields.
+        if (!saved.contains("\"difficultyRecommendationId\"")) return false;
+        var legacy = s.decode(saved, ObjectNode.class);
+        legacy.remove("difficultyRecommendationId");
+        return legacy.equals(s.decode(incoming, JsonNode.class));
     }
 
     private List<SavedEvent> prefix(String uid, String aid, Optional<LearningAttempt> previous) {
@@ -119,12 +129,8 @@ public class LearningLogServiceImpl implements LearningLogService {
         if ((v.getActivity() != null) != (v.getExerciseId() != null) || (v.getRecommendationId() != null && v.getExerciseId() == null))
             throw ApplicationException.validationFailed("Thông tin bài luyện bổ trợ chưa đầy đủ.");
         var previous = attempts.findById(new LearningAttemptId(uid, aid));
-        UUID requestedChoice = v.getDifficultyRecommendationId();
-        var bubbleMetadata = new BubbleAttemptMetadata(v);
-        bubbleMetadata.setDifficultyRecommendationId(completionRecommendations.attributionId(uid, aid, requestedChoice,
-                previous.orElse(null), issued.orElse(null), v.getSource(), v.getActivity(), v.getMode()));
-        String metadata = s.encode(bubbleMetadata);
-        if (previous.isPresent() && !previous.get().getMetadata().equals(metadata))
+        String metadata = s.encode(new BubbleAttemptMetadata(v));
+        if (previous.isPresent() && !sameMetadata(previous.get().getMetadata(), metadata))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng với cấu hình khác.");
         if (previous.isEmpty() && v.getExerciseId() != null) {
             var exercise = catalog.get(v.getExerciseId());
@@ -253,8 +259,6 @@ public class LearningLogServiceImpl implements LearningLogService {
         }
         eventWriter.append(additions);
         if (addsEvents) {
-            if (old.isEmpty() && !v.getEvents().isEmpty())
-                completionRecommendations.recordChoice(uid, aid, requestedChoice, issued.orElse(null), v.getSource(), v.getActivity());
             adminInteractionLog.registerPlayer(uid);
             attempt.acknowledge(status, v.getEvents().size(), clientTimeScore);
             if (status == AttemptStatus.COMPLETED && chargedTiming && !paused && v.getActivity() == null
@@ -296,16 +300,13 @@ public class LearningLogServiceImpl implements LearningLogService {
         issued.filter(challenge -> uid.equals(challenge.getUserId())).map(GameChallenge::getMapExerciseId)
                 .ifPresent(exercise -> metadataValues.put("mapExerciseId", exercise));
         if (upload.getRecommendationId() != null) metadataValues.put("recommendationId", upload.getRecommendationId());
-        var choice = completionRecommendations.attributionId(uid, aid, upload.getDifficultyRecommendationId(), previous.orElse(null),
-                issued.orElse(null), upload.getSource(), upload.getActivity(), upload.getMode());
-        if (choice != null) metadataValues.put("difficultyRecommendationId", choice);
         if (upload.getTimingRulesVersion() != null) metadataValues.put("timingRulesVersion", upload.getTimingRulesVersion());
         validateSnapshot(upload.getInputSnapshot());
         if (upload.getInputSnapshot() != null) metadataValues.put("inputSnapshot", upload.getInputSnapshot());
         if (upload.getServerChallengeId() != null)
             metadataValues.put("serverChallengeId", upload.getServerChallengeId());
         String metadata = s.encode(metadataValues);
-        if (previous.isPresent() && !previous.get().getMetadata().equals(metadata))
+        if (previous.isPresent() && !sameMetadata(previous.get().getMetadata(), metadata))
             throw ApplicationException.resourceConflict("Mã lượt chơi đã dùng với cấu hình khác.");
         if (previous.isEmpty() && upload.getExerciseId() != null) {
             var exercise = catalog.get(upload.getExerciseId());
@@ -418,8 +419,6 @@ public class LearningLogServiceImpl implements LearningLogService {
         }
         eventWriter.append(additions);
         if (addsEvents) {
-            if (old.isEmpty() && !encoded.isEmpty())
-                completionRecommendations.recordChoice(uid, aid, upload.getDifficultyRecommendationId(), issued.orElse(null), upload.getSource(), upload.getActivity());
             adminInteractionLog.registerPlayer(uid);
             attempt.acknowledge(status, encoded.size(), clientTimeScore);
             if (stageReplay != null && aid.equals(replayChallenge.getId()) && !currentInsertion) {

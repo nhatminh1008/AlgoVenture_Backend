@@ -20,7 +20,7 @@ class SeedDataIntegrationTest {
     @Test
     void repeatedStartPreservesEditsAndInvalidatesOnlyWhenAnEntryIsMissing() {
         jdbc.update("UPDATE algorithms SET config = ? WHERE id = 'bubble'", "{\"timeLimit\":72}");
-        jdbc.update("UPDATE feature_toggles SET enabled = true WHERE id = 'adaptive'");
+        jdbc.update("UPDATE feature_toggles SET enabled = true WHERE id = 'practice'");
         jdbc.update("DELETE FROM feature_toggles WHERE id = 'offline'");
         var algorithmRevision = revision("algorithms");
         var featureRevision = revision("features");
@@ -32,7 +32,7 @@ class SeedDataIntegrationTest {
         assertEquals(featureRevision + 1, revision("features"));
         assertEquals(algorithmRevision, revision("algorithms"));
         assertEquals("{\"timeLimit\":72}", jdbc.queryForObject("SELECT config FROM algorithms WHERE id = 'bubble'", String.class));
-        assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT enabled FROM feature_toggles WHERE id = 'adaptive'", Boolean.class));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT enabled FROM feature_toggles WHERE id = 'practice'", Boolean.class));
     }
 
     private long revision(String domain) {

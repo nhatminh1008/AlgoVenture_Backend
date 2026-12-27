@@ -55,7 +55,6 @@ public class ClassroomSecurity {
                         .requestMatchers(HttpMethod.GET, "/api/game/features", "/api/game/lesson-rules", "/api/game/settings",
                                 "/api/game/sync-status", "/api/game/auth/google", "/api/game/auth/google/web").permitAll()
                         .requestMatchers("/api/game/instructor-preview/**").hasRole(UserRole.INSTRUCTOR.name())
-                        .requestMatchers("/api/game/me/completion-recommendations/**").hasRole(UserRole.LEARNER.name())
                         .requestMatchers(HttpMethod.GET, "/api/learner/game-notifications")
                             .hasAnyRole(UserRole.ADMIN.name(), UserRole.INSTRUCTOR.name(), UserRole.LEARNER.name())
                         .requestMatchers("/api/learner/**").hasRole(UserRole.LEARNER.name())

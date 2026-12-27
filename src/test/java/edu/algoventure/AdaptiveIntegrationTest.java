@@ -66,7 +66,7 @@ class AdaptiveIntegrationTest {
 
     @BeforeEach
     void enablePracticeForRecommendationTests() {
-        fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id IN ('practice', 'adaptive')");
+        fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id = 'practice'");
     }
 
     String register(String name) throws Exception {
@@ -132,7 +132,6 @@ class AdaptiveIntegrationTest {
 
     @Test
     void experimentalRecommendationKeepsHistoryDisclosureAndRetryProvenance() throws Exception {
-        fixtures.update("UPDATE feature_toggles SET enabled=false WHERE id='adaptive'");
         String token = register("practice.experimental");
         var trace = new BubbleTrace(List.of(3, 1, 2));
         upload(token, UUID.randomUUID(), uploadValue(List.of(3, 1, 2), List.of(move(trace, 1, 1, 0))));

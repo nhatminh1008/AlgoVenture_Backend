@@ -365,15 +365,20 @@ class PortalIntegrationTest {
   @Test
   void featureAuditIdentifiesTheSwitchAndIgnoresRepeatedWrites() throws Exception {
     var admin = login("admin");
-    jdbc.update("update feature_toggles set enabled=true where id in ('practice','adaptive')");
+    jdbc.update("update feature_toggles set enabled=true where id = 'practice'");
     for (int i = 0; i < 2; i++) {
       mvc.perform(put("/api/admin/features/practice").session(admin).with(csrf())
               .contentType("application/json").content("{\"enabled\":false}"))
           .andExpect(status().isOk());
     }
     mvc.perform(get("/api/admin/features").session(admin))
-        .andExpect(jsonPath("$[?(@.id == 'adaptive')].enabled").value(Matchers.contains(true)))
+        .andExpect(jsonPath("$[?(@.id == 'adaptive')]").isEmpty())
         .andExpect(jsonPath("$[?(@.id == 'practice')].enabled").value(Matchers.contains(false)));
+    mvc.perform(put("/api/admin/features/adaptive").session(admin).with(csrf())
+            .contentType("application/json").content("{\"enabled\":true}"))
+        .andExpect(status().isNotFound());
+    mvc.perform(get("/api/game/features"))
+        .andExpect(jsonPath("$[?(@.id == 'adaptive')]").isEmpty());
     mvc.perform(get("/api/admin/audit-logs").session(admin).param("kind", "feature.configure")
             .param("q", "id=practice"))
         .andExpect(status().isOk())

@@ -171,7 +171,7 @@ abstract class AdaptiveBubbleContractFixture {
 
     @BeforeEach
     void enableFeatures() {
-        fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id IN ('practice','adaptive')");
+        fixtures.update("UPDATE feature_toggles SET enabled=true WHERE id = 'practice'");
     }
 
     Learner register() throws Exception {
