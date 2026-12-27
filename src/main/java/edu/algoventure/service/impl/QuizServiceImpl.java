@@ -14,7 +14,6 @@ import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.Quiz;
 import edu.algoventure.model.QuizTemplate;
-import edu.algoventure.model.Enrollment;
 import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.QuizTemplateRepository;
@@ -25,7 +24,6 @@ import jakarta.validation.Validator;
 
 import java.util.*;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -323,8 +321,7 @@ public class QuizServiceImpl implements QuizService {
     }
 
     private void requireCurrentLearners(String classId, Set<String> recipients) {
-        if (!enrollments.findLearnerEnrollmentsByClassIdIn(List.of(classId)).stream()
-                .map(Enrollment::getUserId).collect(Collectors.toSet()).containsAll(recipients))
+        if (!enrollments.findLearnerIds(classId).containsAll(recipients))
             throw ApplicationException.resourceConflict("Some selected students are no longer in this class. Review the recipient list.");
     }
 

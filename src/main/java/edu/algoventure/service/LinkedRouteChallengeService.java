@@ -1,18 +1,13 @@
 package edu.algoventure.service;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.service.impl.MapExerciseCatalog;
-import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.LinkedStructureTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.request.GameplayActionRequest;
-import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
-import edu.algoventure.repository.AlgorithmRepository;
-import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
 
 import java.security.SecureRandom;
@@ -39,8 +34,6 @@ public class LinkedRouteChallengeService {
     private final AccountService accounts;
     private final ChallengeIssuance issuance;
     private final PortalService portal;
-    private final AlgorithmRepository algorithms;
-    private final GameChallengeRepository challenges;
     private final MapExerciseCatalog mapExercises;
     private final CompletionRecordRepository completions;
 
@@ -61,8 +54,7 @@ public class LinkedRouteChallengeService {
     public IssuedLinkedRoute issue(Authentication auth, String lessonId, int stage, String assignmentId, boolean randomInput,
                                   String exerciseId, UUID clientRequestId) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
-                .orElseThrow(ResourceNotFoundException::new);
+        var algorithm = issuance.publishedLesson(lessonId);
         if (stage < 1 || stage > 3)
             throw ApplicationException.validationFailed("Chặng danh sách liên kết không hợp lệ.");
         String userId = accounts.idByEmail(auth.getName());
@@ -75,7 +67,7 @@ public class LinkedRouteChallengeService {
                 throw ApplicationException.resourceConflict("Mã yêu cầu đã dùng cho chặng khác.");
             return response(id, previous.getTimeLimitSeconds(), route, randomInput, request.elapsedSinceIssueMs());
         }
-        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        var lessonConfig = issuance.configuration(algorithm);
         var selected = exerciseId == null ? null : mapExercises.require(userId, lessonId, stage - 1, assignmentId, exerciseId, lessonConfig);
         if (selected != null && (!randomInput || (stage > 1 && completions.findAllByUserIdOrderByLessonIdAscStageAsc(userId)
                 .stream().noneMatch(win -> lessonId.equals(win.getLessonId()) && win.getAssignmentId() == null
@@ -91,8 +83,8 @@ public class LinkedRouteChallengeService {
             case 2 -> "medium";
             default -> "hard";
         };
-        int limit = LessonConfiguration.assignmentTimeLimit(request.config()).orElse(lessonConfig.timeLimitFor(difficulty));
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route), limit, exerciseId));
+        int limit = request.timeLimitOr(lessonConfig.timeLimitFor(difficulty));
+        issuance.persist(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(route), limit, exerciseId));
         return response(id, limit, route, randomInput, null);
     }
 
@@ -113,9 +105,7 @@ public class LinkedRouteChallengeService {
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
-        var row = challenges.findIssued(request.getClientAttemptId().toString(), userId,
-                        request.getLessonId(), request.getAssignmentId())
-                .orElseThrow(() -> ApplicationException.validationFailed("Lượt chơi không khớp đề danh sách liên kết."));
+        var row = issuance.requireIssued(userId, request, "Lượt chơi không khớp đề danh sách liên kết.");
         Route route = portal.decode(row.getInputJson(), Route.class);
         boolean won = LinkedStructureTrace.supports(row.getLessonId())
                 ? LinkedStructureTrace.verifies(row.getLessonId(), route.stage(),

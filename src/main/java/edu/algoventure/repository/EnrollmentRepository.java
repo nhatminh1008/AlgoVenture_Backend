@@ -17,8 +17,20 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, String> 
 
     Optional<Enrollment> findByUserIdAndClassId(String userId, String classId);
 
-    @Query("select enrollment from Enrollment enrollment join Account account on account.id = enrollment.userId where enrollment.classId in :classIds and account.role = edu.algoventure.enums.UserRole.LEARNER")
-    List<Enrollment> findLearnerEnrollmentsByClassIdIn(List<String> classIds);
+    @Query("""
+            select e.userId from Enrollment e join Account a on a.id = e.userId
+            where e.classId = :classId and a.role = edu.algoventure.enums.UserRole.LEARNER
+            """)
+    java.util.Set<String> findLearnerIds(String classId);
+
+    record RosterEntry(String id, String userId, String classId, String name, String email) {}
+
+    @Query("""
+            select e.id, e.userId, e.classId, a.name, a.email
+            from Enrollment e join Account a on a.id = e.userId
+            where e.classId in :classIds and a.role = edu.algoventure.enums.UserRole.LEARNER
+            """)
+    List<RosterEntry> findRoster(List<String> classIds);
 
     @Query("""
             select e.id as enrollmentId, e.userId as userId, a.name as name, a.email as email

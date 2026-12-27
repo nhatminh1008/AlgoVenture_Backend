@@ -92,8 +92,7 @@ public class InstructorProgressService {
             assignmentItems.put(assignment.getId(), lessons.stream()
                     .map(id -> practiceCompletion(student.getUserId(), assignment.getId(), id, completed.get(id), practiceMarks)).toList());
         }
-        var classQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream()
-                .filter(quiz -> quiz.getStatus() != QuizStatus.DRAFT && quiz.includesRecipient(student.getUserId())).toList();
+        var classQuizzes = quizzes.findLearnerQuizzes(classId, student.getUserId(), true);
         var stats = statistics(classQuizzes.stream().map(Quiz::getId).toList(), List.of(student.getUserId()),
                 QuizStatisticsRow::getQuizId);
         var results = classQuizzes.stream().map(quiz -> quizProgress(quiz, quizScale(quiz),

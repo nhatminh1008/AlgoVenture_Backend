@@ -3,6 +3,7 @@ package edu.algoventure.service.impl;
 import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.repository.AcceptedAttemptRepository;
+import edu.algoventure.repository.GameStateReadRepository.Overview;
 import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.CatalogService;
 import java.io.IOException;
@@ -14,6 +15,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -61,11 +63,29 @@ public class TopicEntryService {
         }
     }
 
-    public boolean canSelectDifficulty(String userId, String lessonId, GameDifficulty requested, GameDifficulty initiallyOpen) {
+    private List<Proof> loadProofs(String userId) {
+        return jdbc.sql(proofs).param("userId", userId).param("selectable", LessonConfiguration.DIFFICULTY_PRESETS)
+                .query((r, i) -> new Proof(r.getString(1), r.getString(2), r.getString(3), r.getTimestamp(4).toInstant(), r.getString(5)))
+                .list();
+    }
+
+    boolean canSelectDifficulty(String userId, String lessonId, GameDifficulty requested,
+                                GameDifficulty initiallyOpen, Entries snapshot) {
         if (requested.ordinal() <= initiallyOpen.ordinal()) return true;
-        var wins = new HashSet<>(entries(userId, null).passedDifficulties().getOrDefault(lessonId, List.of()));
-        if ("bubble".equals(lessonId))
+        // Suggestions already loaded this player's proofs. Issuance always reads them afresh,
+        // without rebuilding the map's prerequisites, publication rules and completion dates.
+        var wins = new HashSet<String>();
+        if (snapshot != null) {
+            wins.addAll(snapshot.passedDifficulties().getOrDefault(lessonId, List.of()));
+        } else {
+            for (var proof : loadProofs(userId)) {
+                if (lessonId.equals(proof.lesson())) wins.add(proof.difficulty());
+            }
+        }
+        if ("bubble".equals(lessonId)) {
+            if (snapshot == null) guestBubble.find(userId).ifPresent(transfer -> wins.addAll(transfer.difficulties()));
             wins.addAll(accepted.findCompletedBubbleDifficulties(userId));
+        }
         var levels = GameDifficulty.values();
         for (int level = initiallyOpen.ordinal(); level < requested.ordinal(); level++)
             if (!wins.contains(levels[level].value())) return false;
@@ -77,24 +97,22 @@ public class TopicEntryService {
     }
 
     Entries entries(String userId, String attempt) {
-        return entries(userId, attempt, guestBubble.find(userId).orElse(null));
+        return entries(userId, attempt, null, null);
     }
 
-    Entries entries(String userId, String attempt, GuestBubbleTransferService.Transfer transfer) {
-        return entries(userId, attempt, transfer, true, true);
-    }
-
-    Entries entries(String userId, String attempt, GuestBubbleTransferService.Transfer transfer,
-                    boolean hasProofSources, boolean hasAwards) {
+    Entries entries(String userId, String attempt, GuestBubbleTransferService.Transfer guest,
+                    Overview overview) {
+        boolean hasProofSources = overview == null || overview.isPracticeRecorded()
+                || overview.isLogRecorded() || overview.isScoreRecorded();
         var passed = new LinkedHashMap<String, Proof>();
         var passedDifficulties = new LinkedHashMap<String, List<String>>();
-        if (hasProofSources) jdbc.sql(proofs).param("userId", userId).param("selectable", LessonConfiguration.DIFFICULTY_PRESETS)
-                .query((r, i) -> new Proof(r.getString(1), r.getString(2), r.getString(3), r.getTimestamp(4).toInstant(), r.getString(5)))
-                .list().forEach(proof -> {
-                    if ("easy".equals(proof.difficulty())) passed.put(proof.lesson(), proof);
-                    if (LessonConfiguration.DIFFICULTY_PRESETS.contains(proof.lesson()))
-                        passedDifficulties.computeIfAbsent(proof.lesson(), ignored -> new ArrayList<>()).add(proof.difficulty());
-                });
+        if (hasProofSources) loadProofs(userId).forEach(proof -> {
+            if ("easy".equals(proof.difficulty())) passed.put(proof.lesson(), proof);
+            if (LessonConfiguration.DIFFICULTY_PRESETS.contains(proof.lesson()))
+                passedDifficulties.computeIfAbsent(proof.lesson(), ignored -> new ArrayList<>()).add(proof.difficulty());
+        });
+        var state = accessState(userId, guest, overview);
+        var transfer = state.guest();
         var guestDifficulties = transfer == null ? List.<String>of() : transfer.difficulties();
         for (String difficulty : guestDifficulties) {
             var bubbleDifficulties = passedDifficulties.computeIfAbsent("bubble", ignored -> new ArrayList<>());
@@ -107,8 +125,8 @@ public class TopicEntryService {
             // The transfer already opened the next lesson, so a later Bubble win cannot claim that unlock.
             passed.remove("bubble");
         }
-        var requirements = publishedLessons();
-        Map<String, Instant> completed = hasAwards ? completedAt(userId) : Map.of();
+        var requirements = publishedLessons(state.revision());
+        var completed = state.completed();
         var satisfiedPrerequisites = new HashSet<>(completed.keySet());
         if (transferredEasy) satisfiedPrerequisites.add("bubble");
         var passedLessons = new ArrayList<String>();
@@ -157,14 +175,14 @@ public class TopicEntryService {
     }
 
     public java.util.Set<String> publishedLessonIds() {
-        return publishedLessons().keySet();
+        return publishedLessons(null).keySet();
     }
 
-    private Map<String, List<String>> publishedLessons() {
+    private Map<String, List<String>> publishedLessons(Long overviewRevision) {
         // Both the terminal log and the completion response need these public prerequisites.
         // Read the V49 revision on each request, but avoid parsing every lesson's JSON again.
         if (!TransactionSynchronizationManager.isSynchronizationActive()) return loadPublishedLessons();
-        long revision = catalogRevision();
+        long revision = overviewRevision == null ? catalogRevision() : overviewRevision;
         var current = published;
         if (current != null && current.revision() == revision) return current.rules();
         var rules = loadPublishedLessons();
@@ -191,20 +209,43 @@ public class TopicEntryService {
         return Map.copyOf(rules);
     }
 
-    private Map<String, Instant> completedAt(String userId) {
-        var completed = new LinkedHashMap<String, Instant>();
-        jdbc.sql("""
+    private record AccessState(GuestBubbleTransferService.Transfer guest, long revision, Map<String, Instant> completed) {}
+
+    private static final String AWARDS = """
                 select lesson_id,case when lesson_id like 'linked-%' then max(completed_at) else min(completed_at) end
                 from completion_records where user_id=:userId and assignment_id is null and award_recorded
                   and (lesson_id not like 'linked-%' or stage in (1,2,3))
                 group by lesson_id having lesson_id not like 'linked-%' or count(distinct stage)=3
-                """).param("userId", userId)
-                .query((r, i) -> Map.entry(r.getString(1), r.getTimestamp(2).toInstant())).list()
-                .forEach(row -> completed.put(row.getKey(), row.getValue()));
-        if (completed.containsKey("tree-traversal")) {
-            completed.putIfAbsent("tree-bfs", completed.get("tree-traversal"));
-            completed.putIfAbsent("tree-dfs", completed.get("tree-traversal"));
-        }
-        return completed;
+                """;
+
+    // A terminal log has no profile overview. Return the catalog revision even without awards or a guest trial.
+    private static final String ACCESS = """
+            select a.*, v.revision, g.trial_id, g.completed_levels
+            from shared_cache_versions v
+            left join guest_bubble_transfers g on g.user_id=:userId
+            left join (%s) a on true
+            where v.domain='algorithms'
+            """.formatted(AWARDS);
+
+    private AccessState accessState(String userId, GuestBubbleTransferService.Transfer guest, Overview overview) {
+        if (overview != null && !overview.isAwardRecorded())
+            return new AccessState(guest, overview.getRulesRevision(), Map.of());
+        return jdbc.sql(overview == null ? ACCESS : AWARDS).param("userId", userId).query(rows -> {
+            var completed = new LinkedHashMap<String, Instant>();
+            AccessState state = overview == null ? null : new AccessState(guest, overview.getRulesRevision(), completed);
+            while (rows.next()) {
+                if (state == null) {
+                    var trial = rows.getObject("trial_id", UUID.class);
+                    var transfer = trial == null ? null : new GuestBubbleTransferService.Transfer(trial, rows.getInt("completed_levels"));
+                    state = new AccessState(transfer, rows.getLong("revision"), completed);
+                }
+                if (rows.getString(1) != null) completed.put(rows.getString(1), rows.getTimestamp(2).toInstant());
+            }
+            if (completed.containsKey("tree-traversal")) {
+                completed.putIfAbsent("tree-bfs", completed.get("tree-traversal"));
+                completed.putIfAbsent("tree-dfs", completed.get("tree-traversal"));
+            }
+            return java.util.Objects.requireNonNull(state, "Missing algorithms revision");
+        });
     }
 }

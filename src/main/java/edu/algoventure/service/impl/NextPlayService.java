@@ -125,7 +125,7 @@ public class NextPlayService {
         for (String lesson : eligible) {
             if (!LessonConfiguration.DIFFICULTY_PRESETS.contains(lesson)) continue;
             for (GameDifficulty level : List.of(GameDifficulty.MEDIUM, GameDifficulty.HARD)) {
-                if (!cleared(entries, lesson, level) && difficulties.allows(user, published.get(lesson), level))
+                if (!cleared(entries, lesson, level) && difficulties.allows(user, published.get(lesson), level, entries))
                     return play(published.get(lesson), level.ordinal(), "increase_difficulty", observations);
             }
         }
@@ -165,7 +165,7 @@ public class NextPlayService {
         int level = stageLevel(user, id, entries);
         if (LessonConfiguration.DIFFICULTY_PRESETS.contains(id) && history.latest().difficulty() != null) {
             var last = GameDifficulty.fromValue(history.latest().difficulty());
-            if (difficulties.allows(user, lesson, last)) level = last.ordinal();
+            if (difficulties.allows(user, lesson, last, entries)) level = last.ordinal();
         }
         return play(lesson, level, "review_history", observations);
     }

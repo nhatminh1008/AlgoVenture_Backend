@@ -8,13 +8,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.function.Supplier;
 
 @Service
@@ -83,18 +84,22 @@ public class LeaderboardProjection {
                                                 + " user_id=?",
                                             (rs, n) -> new Event(rs.getLong(1), rs.getString(2)),
                                             user);
+                    if (events.isEmpty()) return true;
+                    var ids = events.stream().map(Event::userId).toList();
+                    var players = new LinkedHashMap<String, LeaderboardSource.Player>();
+                    // Missing or disabled accounts must be removed from both boards.
+                    ids.forEach(id -> players.put(id, null));
+                    source.load(now, ids).forEach(p -> players.put(p.id(), p));
                     long revision = revision();
-                    var users = new LinkedHashSet<String>();
-                    events.forEach(e -> users.add(e.userId()));
-                    for (String id : users)
-                        store.apply(id, source.player(id, now), now, generation, revision);
-                    // Concurrent writes advance the revision: acknowledge only the version we
-                    // actually read.
-                    for (var e : events)
-                        jdbc.update(
-                                "DELETE FROM leaderboard_outbox WHERE user_id=? AND revision=?",
-                                e.userId(),
-                                e.id());
+                    if (ids.size() == 1) store.apply(ids.getFirst(), players.get(ids.getFirst()), now, generation, revision);
+                    else store.applyBatch(players, now, generation, revision);
+                    // A newer event for the same player must survive the acknowledgement.
+                    jdbc.update("""
+                            delete from leaderboard_outbox o
+                            using unnest(?, ?) as ack(user_id, revision)
+                            where o.user_id = ack.user_id and o.revision = ack.revision
+                            """, new SqlArrayValue("varchar", ids.toArray()),
+                            new SqlArrayValue("bigint", events.stream().map(Event::id).toArray()));
                     meters.counter("algoventure.leaderboard.events").increment(events.size());
                     return true;
                 });

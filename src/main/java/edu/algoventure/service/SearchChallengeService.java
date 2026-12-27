@@ -2,20 +2,14 @@ package edu.algoventure.service;
 
 import edu.algoventure.service.impl.MapDifficultyAccess;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.service.impl.MapExerciseCatalog;
-import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SearchTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.SearchChallengeResponse;
-import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
-import edu.algoventure.repository.AlgorithmRepository;
-import edu.algoventure.repository.GameChallengeRepository;
-import jakarta.persistence.EntityManager;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -37,11 +31,8 @@ public class SearchChallengeService {
     private final AccountService accounts;
     private final MapDifficultyAccess difficultyAccess;
     private final PortalService portal;
-    private final AlgorithmRepository algorithms;
-    private final GameChallengeRepository challenges;
     private final ChallengeIssuance issuance;
     private final MapExerciseCatalog mapExercises;
-    private final EntityManager entityManager;
 
     public boolean supports(String lessonId) {
         return "linear".equals(lessonId) || "binary".equals(lessonId);
@@ -51,8 +42,7 @@ public class SearchChallengeService {
     public SearchChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, GameDifficulty requestedDifficulty,
                                          String exerciseId, UUID clientRequestId, boolean acceptAssignedDifficulty) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
-                .orElseThrow(ResourceNotFoundException::new);
+        var algorithm = issuance.publishedLesson(lessonId);
         String userId = issuingUser(auth);
         var request = issuance.open(userId, lessonId, assignmentId, 1, exerciseId, clientRequestId);
         GameDifficulty difficulty = assignmentId == null ? requestedDifficulty
@@ -65,15 +55,13 @@ public class SearchChallengeService {
                     previous.getDifficulty(), request.elapsedSinceIssueMs());
         }
         if (assignmentId == null) difficultyAccess.require(userId, algorithm, difficulty);
-        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+        var lessonConfig = issuance.configuration(algorithm);
         var selected = exerciseId == null ? null :
                 mapExercises.require(userId, lessonId, difficulty.ordinal(), assignmentId, exerciseId, lessonConfig);
         SearchDeck deck = selected != null ? portal.decode(selected.toString(), SearchDeck.class)
                 : "linear".equals(lessonId) ? linearDeck(difficulty) : binaryDeck(difficulty);
-        int limit = LessonConfiguration.assignmentTimeLimit(request.config())
-                .orElse(lessonConfig.timeLimitFor(difficulty.value()));
-        // New decks use persist so the map path needs no extra lookup.
-        entityManager.persist(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(deck), limit, exerciseId));
+        int limit = request.timeLimitOr(lessonConfig.timeLimitFor(difficulty.value()));
+        issuance.persist(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(deck), limit, exerciseId));
         return new SearchChallengeResponse(id, deck.values(), deck.target(), limit, difficulty.value(), null);
     }
 
@@ -88,9 +76,7 @@ public class SearchChallengeService {
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {
-        var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId,
-                        request.getLessonId(), request.getAssignmentId())
-                .orElseThrow(() -> ApplicationException.validationFailed("Lượt tìm kiếm không khớp đề máy chủ đã cấp."));
+        var challenge = issuance.requireIssued(userId, request, "Lượt tìm kiếm không khớp đề máy chủ đã cấp.");
         var actions = request.getActions();
         if (actions == null || actions.isEmpty()) {
             throw ApplicationException.validationFailed("Thiếu thao tác xác minh kết quả tìm kiếm.");

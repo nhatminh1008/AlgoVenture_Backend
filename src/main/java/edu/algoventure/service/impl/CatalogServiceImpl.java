@@ -19,6 +19,7 @@ public class CatalogServiceImpl implements CatalogService {
     private final ObjectMapper json;
     private final AlgorithmRepository algorithms;
     private final JsonNode topics;
+    private final Set<String> currentIds;
     private final VersionedCache cache;
 
     public CatalogServiceImpl(ObjectMapper json, AlgorithmRepository algorithms, VersionedCache cache) throws IOException {
@@ -28,6 +29,9 @@ public class CatalogServiceImpl implements CatalogService {
         try (var input = new ClassPathResource("curriculum.json").getInputStream()) {
             this.topics = json.readTree(input);
         }
+        var ids = new HashSet<String>();
+        topics.forEach(topic -> topic.path("lessons").forEach(lesson -> ids.add(lesson.get(0).asText())));
+        currentIds = Set.copyOf(ids);
     }
 
     /**
@@ -63,11 +67,9 @@ public class CatalogServiceImpl implements CatalogService {
         return json.createArrayNode().addAll(groups.values());
     }
 
+    @Override
     public boolean isCurrent(String id) {
-        for (JsonNode topic : topics)
-            for (JsonNode lesson : topic.path("lessons"))
-                if (lesson.get(0).asText().equals(id)) return true;
-        return false;
+        return id != null && currentIds.contains(id);
     }
 
 }

@@ -22,7 +22,6 @@ import edu.algoventure.model.Assignment;
 import edu.algoventure.model.Algorithm;
 import edu.algoventure.model.AssignmentTemplate;
 import edu.algoventure.model.AssignmentTemplateAlgorithm;
-import edu.algoventure.model.Enrollment;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.AssignmentTemplateRepository;
@@ -89,7 +88,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     if (request.getStatus() == AssignmentStatus.CLOSED) throw ApplicationException.validationFailed("Chỉ có thể lưu bản nháp hoặc giao bài.");
     var lessonRows = delivering ? requirePublished(request.getLessonIds()) : algorithms.findAllById(configs.keySet());
     validateStartingOrder(configs, lessonRows, false);
-    var recipientUserIds = delivering ? enrolledUserIds(request.getClassId()) : List.<String>of();
+    var recipientUserIds = delivering ? enrollments.findLearnerIds(request.getClassId()) : Set.<String>of();
     Assignment assignment;
     if (assignmentId != null) {
       assignment = assignments.findByIdAndClassId(assignmentId, request.getClassId()).orElseThrow(ResourceNotFoundException::new);
@@ -189,7 +188,7 @@ public class AssignmentServiceImpl implements AssignmentService {
       throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
     requireFutureDeadline(request.due(), request.dueTime());
     if (recipientUserIds.isEmpty() || recipientUserIds.size() != request.recipientUserIds().size()
-        || !new HashSet<>(enrolledUserIds(classroomId)).containsAll(recipientUserIds)) {
+        || !enrollments.findLearnerIds(classroomId).containsAll(recipientUserIds)) {
       throw ApplicationException.validationFailed("Hãy chọn sinh viên hiện thuộc lớp để giao bài.");
     }
     if (template.getAlgorithms().isEmpty())
@@ -273,10 +272,6 @@ public class AssignmentServiceImpl implements AssignmentService {
       throw ApplicationException.validationFailed("Hãy sửa chuỗi số ban đầu của bộ thử thách.", errors);
     }
     return changed;
-  }
-
-  private List<String> enrolledUserIds(String classroomId) {
-    return enrollments.findLearnerEnrollmentsByClassIdIn(List.of(classroomId)).stream().map(Enrollment::getUserId).toList();
   }
 
   private AssignmentTemplate ownedTemplate(String instructorId, String assignmentTemplateId) {

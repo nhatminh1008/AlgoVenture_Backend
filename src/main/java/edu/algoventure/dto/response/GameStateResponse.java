@@ -15,8 +15,10 @@ public class GameStateResponse {
     Map<String, Boolean> completed;
     Map<String, List<Integer>> linkedLevels;
     List<LessonProgressResponse> lessonProgress;
+    @With
     @JsonInclude(JsonInclude.Include.NON_NULL)
     List<LessonRuleResponse> lessonRules;
+    @With
     @JsonInclude(JsonInclude.Include.NON_NULL)
     Boolean leaderboardEnabled;
     List<String> bubbleDifficulties;

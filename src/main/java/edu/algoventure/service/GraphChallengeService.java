@@ -3,18 +3,13 @@ package edu.algoventure.service;
 import edu.algoventure.service.impl.MapDifficultyAccess;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.service.impl.MapExerciseCatalog;
-import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.GraphTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
-import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
-import edu.algoventure.repository.AlgorithmRepository;
-import edu.algoventure.repository.GameChallengeRepository;
 
 
 import java.util.UUID;
@@ -30,8 +25,6 @@ public class GraphChallengeService {
     private final ChallengeIssuance issuance;
     private final MapDifficultyAccess difficultyAccess;
     private final PortalService portal;
-    private final AlgorithmRepository algorithms;
-    private final GameChallengeRepository challenges;
     private final MapExerciseCatalog mapExercises;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -45,8 +38,7 @@ public class GraphChallengeService {
                                       boolean dijkstraNumberLine, boolean dijkstraTraceBack, String exerciseId, UUID clientRequestId,
                                       boolean acceptAssignedDifficulty) {
         if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
-                .orElseThrow(ResourceNotFoundException::new);
+        var algorithm = issuance.publishedLesson(lessonId);
         boolean web = "web".equals(client);
         boolean generated = randomInput && "unity".equals(client);
         boolean stackDfs = dfsStack && generated && "dfs".equals(lessonId);
@@ -74,8 +66,8 @@ public class GraphChallengeService {
         if (assignmentId == null) difficultyAccess.require(userId, algorithm, effective);
         level = effective.ordinal();
         String difficulty = effective.value();
-        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = LessonConfiguration.assignmentTimeLimit(request.config()).orElse(lessonConfig.timeLimitFor(difficulty));
+        var lessonConfig = issuance.configuration(algorithm);
+        int limit = request.timeLimitOr(lessonConfig.timeLimitFor(difficulty));
         boolean manual = generated && GraphTrace.supportsManualDiscovery(lessonId) && level > 0 && (stackDfs || manualDiscovery);
         var selected = exerciseId == null ? null : mapExercises.require(userId, lessonId, level, assignmentId, exerciseId, lessonConfig);
         if (selected != null && (!generated || selected.path("manualDiscovery").asBoolean() != manual))
@@ -92,15 +84,13 @@ public class GraphChallengeService {
                 throw ApplicationException.validationFailed("Đề Dijkstra phải có trọng số cạnh từ 1 đến 9.");
             board = dijkstraNumberLine && generated ? numberLineBoard : new GraphTrace.Board(board.edges(), board.budget());
         }
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit, exerciseId));
+        issuance.persist(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit, exerciseId));
         boolean includeDifficulty = clientRequestId != null || assignmentId != null && acceptAssignedDifficulty;
         return new IssuedGraphChallenge(id, limit, generated ? board : null, includeDifficulty ? difficulty : null, null);
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {
-        var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId,
-                        request.getLessonId(), request.getAssignmentId())
-                .orElseThrow(() -> ApplicationException.validationFailed("Lượt đồ thị không khớp đề máy chủ đã cấp."));
+        var challenge = issuance.requireIssued(userId, request, "Lượt đồ thị không khớp đề máy chủ đã cấp.");
         var board = portal.decode(challenge.getInputJson(), GraphTrace.Board.class);
         if (!GraphTrace.verifies(challenge.getLessonId(), board, request.getActions())) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành bài đồ thị.");

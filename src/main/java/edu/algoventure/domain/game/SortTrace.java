@@ -21,7 +21,7 @@ public final class SortTrace {
 
     public static boolean verifies(String lesson, List<Integer> input, List<GameplayActionRequest> actions) {
         if (actions == null) return false;
-        return replay(lesson, input, new Trace(actions));
+        return replay(lesson, input, new ActionCursor(actions, false));
     }
 
     public static boolean verifies(String lesson, List<Integer> input, List<GameplayActionRequest> actions, String order) {
@@ -45,17 +45,16 @@ public final class SortTrace {
                 || input.stream().anyMatch(Objects::isNull) || actions == null
                 || actions.stream().anyMatch(a -> a == null || a.index() == null || a.index() < 0
                 || a.target() != null && a.target() < 0)) return false;
-        var trace = new Trace(actions, true);
         try {
-            return replay(lesson, input, trace);
-        } catch (IncompletePrefix expected) {
+            return replay(lesson, input, new ActionCursor(actions, true));
+        } catch (ActionCursor.IncompletePrefix expected) {
             return true;
         } catch (IndexOutOfBoundsException | IllegalArgumentException malformed) {
             return false;
         }
     }
 
-    private static boolean replay(String lesson, List<Integer> input, Trace trace) {
+    private static boolean replay(String lesson, List<Integer> input, ActionCursor trace) {
         boolean won = switch (lesson) {
             case "selection" -> selection(input, trace);
             case "insertion" -> insertion(input, trace);
@@ -66,37 +65,32 @@ public final class SortTrace {
         return won && !trace.remaining();
     }
 
-    private static final class IncompletePrefix extends RuntimeException {
-        IncompletePrefix() {
-            super(null, null, false, false);
-        }
-    }
-
     private static ArrayList<Integer> ids(int size) {
         return new ArrayList<>(IntStream.range(0, size).boxed().toList());
     }
 
-    private static boolean selection(List<Integer> input, Trace trace) {
+    private static boolean selection(List<Integer> input, ActionCursor trace) {
         var cards = ids(input.size());
         for (int first = 0; first < cards.size() - 1; first++) {
             var suffix = cards.subList(first, cards.size());
             int minimum = suffix.stream().mapToInt(input::get).min().orElseThrow();
             if (input.get(cards.get(first)) == minimum) continue;
             int picked = trace.take("select");
-            if (!suffix.contains(picked) || input.get(picked) != minimum) return false;
-            Collections.swap(cards, first, cards.indexOf(picked));
+            int offset = suffix.indexOf(picked);
+            if (offset < 0 || input.get(picked) != minimum) return false;
+            Collections.swap(cards, first, first + offset);
         }
         return true;
     }
 
-    private static boolean insertion(List<Integer> input, Trace trace) {
+    private static boolean insertion(List<Integer> input, ActionCursor trace) {
         for (var move : InsertionTrace.plan(input)) {
             if (trace.take(move.action()) != move.card()) return false;
         }
         return true;
     }
 
-    private static boolean quick(List<Integer> input, Trace trace) {
+    private static boolean quick(List<Integer> input, ActionCursor trace) {
         var pending = new ArrayList<List<Integer>>();
         pending.add(ids(input.size()));
         while (!pending.isEmpty()) {
@@ -124,17 +118,16 @@ public final class SortTrace {
         return true;
     }
 
-    private static boolean merge(List<Integer> input, Trace trace) {
+    private static boolean merge(List<Integer> input, ActionCursor trace) {
         var groups = new ArrayList<Group>();
         build(groups, 0, input.size(), 0);
         int[] owners = new int[input.size()];
         int maxDepth = groups.stream().mapToInt(group -> group.depth).max().orElseThrow();
+        int[] movesByDepth = new int[maxDepth];
+        for (var group : groups) if (!group.leaf()) movesByDepth[group.depth] += group.count;
         for (int depth = 0; depth < maxDepth; depth++) {
             // Groups in the same row can interleave. Finish the row before descending.
-            final int row = depth;
-            int moves = groups.stream().filter(group -> group.depth == row && !group.leaf())
-                    .mapToInt(group -> group.count).sum();
-            for (int move = 0; move < moves; move++) {
+            for (int move = 0; move < movesByDepth[depth]; move++) {
                 var action = trace.next();
                 if (!validMergeAction(action, "split", input.size(), groups.size())) return false;
                 int id = action.index();
@@ -146,10 +139,7 @@ public final class SortTrace {
             }
         }
         for (int depth = maxDepth - 1; depth >= 0; depth--) {
-            final int row = depth;
-            int moves = groups.stream().filter(group -> group.depth == row && !group.leaf())
-                    .mapToInt(group -> group.count).sum();
-            for (int move = 0; move < moves; move++) {
+            for (int move = 0; move < movesByDepth[depth]; move++) {
                 var action = trace.next();
                 if (!validMergeAction(action, "merge", input.size(), groups.size())) return false;
                 int id = action.index();
@@ -229,36 +219,6 @@ public final class SortTrace {
 
         int head() {
             return taken < output.size() ? output.get(taken) : -1;
-        }
-    }
-
-    private static final class Trace {
-        private final List<GameplayActionRequest> actions;
-        private int cursor;
-        private final boolean prefix;
-
-        Trace(List<GameplayActionRequest> actions) {
-            this(actions, false);
-        }
-
-        Trace(List<GameplayActionRequest> actions, boolean prefix) {
-            this.actions = actions;
-            this.prefix = prefix;
-        }
-
-        boolean remaining() {
-            return cursor < actions.size();
-        }
-
-        GameplayActionRequest next() {
-            if (remaining()) return actions.get(cursor++);
-            if (prefix) throw new IncompletePrefix();
-            return null;
-        }
-
-        int take(String kind) {
-            var action = next();
-            return action != null && kind.equals(action.action()) && action.target() == null ? action.index() : -1;
         }
     }
 }

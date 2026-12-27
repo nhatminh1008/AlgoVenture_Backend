@@ -34,7 +34,7 @@ public interface AssignmentRepository extends JpaRepository<Assignment, String> 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   Optional<Assignment> findByIdAndClassId(String id, String classId);
 
-  @EntityGraph(attributePaths = {"assignmentTemplate", "recipientUserIds"})
+  @EntityGraph(attributePaths = "assignmentTemplate")
   @Query("""
       select assignment from Assignment assignment
       where assignment.classId in :classIds order by assignment.assignmentTemplate.title, assignment.id

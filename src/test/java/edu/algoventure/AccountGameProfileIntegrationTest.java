@@ -3,6 +3,7 @@ package edu.algoventure;
 import static org.junit.jupiter.api.Assertions.*;
 
 import edu.algoventure.dto.request.CompleteLessonRequest;
+import edu.algoventure.domain.game.LessonCompletionSnapshot;
 import edu.algoventure.dto.request.GameplayActionRequest;
 import edu.algoventure.dto.request.UpdateGameProfileRequest;
 import edu.algoventure.dto.request.UpdatePersonalProfileRequest;
@@ -19,6 +20,7 @@ import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AchievementService;
 import edu.algoventure.service.AuthService;
 import edu.algoventure.service.GameService;
+import edu.algoventure.service.GameProgressService;
 import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.LearnerProfileService;
 import edu.algoventure.service.SearchChallengeService;
@@ -52,6 +54,7 @@ class AccountGameProfileIntegrationTest {
   @Autowired LearnerProfileService profiles;
   @Autowired AuthService auth;
   @Autowired GameService game;
+  @Autowired GameProgressService progress;
   @Autowired GameStateService snapshots;
   @Autowired SearchChallengeService challenges;
   @Autowired AchievementService achievements;
@@ -148,6 +151,27 @@ class AccountGameProfileIntegrationTest {
     assertEquals(state.getAchievements(), retry.getAchievements());
     assertEquals(state.getNewAchievements(), retry.getNewAchievements());
     assertTrue(sql.statements().stream().noneMatch(s -> s.toLowerCase().contains("insert into")));
+  }
+
+  @Test void progressWriteKeepsFirstWinAndGroupsActivityByVietnameseDay() {
+    String uid = create("Repeat player");
+    profiles.ensureProfile(uid, "Repeat player");
+    var completion = new LessonCompletionSnapshot(id -> true);
+    var first = Instant.parse("2026-01-01T16:59:59Z");
+    var last = first.plusSeconds(1);
+    progress.recordAcceptedAttempt(uid, "linear", 1, completion, first.minusSeconds(1));
+    var initial = snapshots.state(uid).getLessonProgress().getFirst();
+    assertEquals("in_progress", initial.getStatus());
+    assertNull(initial.getFirstCompletedAt());
+    completion.add("linear", 1, first);
+    progress.recordAcceptedAttempt(uid, "linear", 1, completion, first);
+    progress.recordAcceptedAttempt(uid, "linear", 1, completion, last);
+    var state = snapshots.state(uid);
+    var lesson = state.getLessonProgress().getFirst();
+    assertEquals("completed", lesson.getStatus());
+    assertEquals(first.toString(), lesson.getFirstCompletedAt());
+    assertEquals(last.toString(), lesson.getLastCompletedAt());
+    assertEquals(List.of("2026-01-01", "2026-01-02"), state.getProfile().getPracticeDays());
   }
 
   @Test void firstSubmissionCanInitializeProfileAndLaterWinsPreserveEarlierHistory() {

@@ -128,6 +128,24 @@ values (?,?,?,'unused',2,0,0,now(),nextval('app_users_game_id_seq'),?,'fox')
     }
 
     @Test
+    void oneBatchLoadsScoresOnceAndRemovesInactivePlayers() {
+        String first = player("first"), second = player("second"), removed = player("removed");
+        assertTrue(projection.reconcile());
+        drain();
+        complete(first, "linear", 1, Instant.now());
+        complete(second, "bubble", 1, Instant.now());
+        jdbc.update("update app_users set status=3 where id=?", removed);
+        var reads = meters.counter("algoventure.leaderboard.source.queries", "scope", "player");
+        double before = reads.count();
+        assertTrue(projection.drain());
+        assertEquals(before + 1, reads.count());
+        assertEquals(0, projection.pending());
+        assertEquals(100, store.read(first, "all-time", Instant.now()).getPlayer().getScore());
+        assertEquals(100, store.read(second, "weekly", Instant.now()).getPlayer().getScore());
+        assertNull(store.read(removed, "all-time", Instant.now()).getPlayer());
+    }
+
+    @Test
     void top100PersonalOutsideTopAndTiesKeepAscendingId() {
         var ids = new ArrayList<String>();
         for (int i = 0; i < 125; i++) ids.add(player(String.format("%03d", i)));

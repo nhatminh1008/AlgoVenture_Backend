@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import lombok.Getter;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -60,6 +61,8 @@ public class Quiz {
     @ElementCollection
     @CollectionTable(name = "quiz_recipients", joinColumns = @JoinColumn(name = "quiz_id"))
     @Column(name = "user_id", nullable = false, length = 36)
+    // Keep the questions and publication snapshot out of per-recipient rows.
+    @BatchSize(size = 50)
     private Set<String> recipientUserIds = new HashSet<>();
 
     public boolean includesRecipient(String userId) {

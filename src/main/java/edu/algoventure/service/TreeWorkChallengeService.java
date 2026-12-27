@@ -1,16 +1,11 @@
 package edu.algoventure.service;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.JsonNode;
-import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.dto.request.CompleteLessonRequest;
-import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
-import edu.algoventure.repository.AlgorithmRepository;
-import edu.algoventure.repository.GameChallengeRepository;
 
 import java.util.List;
 import java.util.UUID;
@@ -26,8 +21,6 @@ public class TreeWorkChallengeService {
     private final AccountService accounts;
     private final ChallengeIssuance issuance;
     private final PortalService portal;
-    private final AlgorithmRepository algorithms;
-    private final GameChallengeRepository challenges;
 
     public record IssuedTreeWork(String clientAttemptId, List<TreeWorkTrace.Round> rounds, int timeLimitSeconds,
                                  @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits,
@@ -41,8 +34,7 @@ public class TreeWorkChallengeService {
     @Transactional
     public IssuedTreeWork issue(Authentication auth, String lessonId, String assignmentId, boolean stageTimers, UUID clientRequestId) {
         if (!TreeWorkTrace.supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
-                .orElseThrow(ResourceNotFoundException::new);
+        var algorithm = issuance.publishedLesson(lessonId);
         String userId = accounts.idByEmail(auth.getName());
         var request = issuance.open(userId, lessonId, assignmentId, 1, null, clientRequestId);
         String id = request.id();
@@ -53,18 +45,16 @@ public class TreeWorkChallengeService {
                     deck.stageTimeLimits(), request.elapsedSinceIssueMs());
         }
         var rounds = TreeWorkTrace.issue(lessonId);
-        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = LessonConfiguration.assignmentTimeLimit(request.config()).orElse(lessonConfig.timeLimit());
+        var lessonConfig = issuance.configuration(algorithm);
+        int limit = request.timeLimitOr(lessonConfig.timeLimit());
         var stageTimeLimits = lessonConfig.mapStageTimeLimits(stageTimers, assignmentId);
-        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard",
+        issuance.persist(new GameChallenge(id, userId, lessonId, assignmentId, "hard",
                 portal.encode(new TreeWorkDeck(rounds, stageTimeLimits)), limit));
         return new IssuedTreeWork(id, rounds, limit, stageTimeLimits, null);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
-        var row = challenges.findIssued(request.getClientAttemptId().toString(), userId,
-                        request.getLessonId(), request.getAssignmentId())
-                .orElseThrow(() -> ApplicationException.validationFailed("Lượt cây không khớp đề máy chủ đã cấp."));
+        var row = issuance.requireIssued(userId, request, "Lượt cây không khớp đề máy chủ đã cấp.");
         var deck = portal.decode(row.getInputJson(), TreeWorkDeck.class);
         if (!TreeWorkTrace.verifies(row.getLessonId(), deck.rounds(), request.getActions())) {
             throw ApplicationException.validationFailed("Chuỗi thao tác chưa hoàn thành các vòng của bài cây.");

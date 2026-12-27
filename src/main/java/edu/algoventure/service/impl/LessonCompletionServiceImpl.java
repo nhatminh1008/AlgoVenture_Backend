@@ -310,10 +310,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
       entityManager.persist(new CompletionRecord(portal.id(), userId, lessonId, stage, completedAt));
       completion.add(lessonId, stage, completedAt);
     }
-    boolean finished = completion.isComplete(lessonId);
-        if (linked)
-            progress.recordAcceptedLinkedAttempt(userId, lessonId, completion.linkedProgress(lessonId), completedAt);
-    else progress.recordAcceptedAttempt(userId, lessonId, stage, finished, completedAt);
+    progress.recordAcceptedAttempt(userId, lessonId, stage, completion, completedAt);
     return completedAt;
   }
 

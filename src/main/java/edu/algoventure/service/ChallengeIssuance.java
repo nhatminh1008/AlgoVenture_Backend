@@ -1,11 +1,18 @@
 package edu.algoventure.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.domain.game.LessonConfiguration;
+import edu.algoventure.dto.request.CompleteLessonRequest;
+import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.exception.ApplicationException;
+import edu.algoventure.exception.ResourceNotFoundException;
+import edu.algoventure.model.Algorithm;
 import edu.algoventure.model.GameChallenge;
+import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
+import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
@@ -19,11 +26,42 @@ import org.springframework.stereotype.Component;
 public class ChallengeIssuance {
     private final AccountService accounts;
     private final PortalService portal;
+    private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
+    private final EntityManager entityManager;
     private final LearningAttemptRepository attempts;
     private final GameDatabaseClock clock;
 
+    Algorithm publishedLesson(String lessonId) {
+        return algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
+                .orElseThrow(ResourceNotFoundException::new);
+    }
+
+    LessonConfiguration configuration(Algorithm algorithm) {
+        return LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
+    }
+
+    GameChallenge requireIssued(String userId, CompleteLessonRequest request, String mismatchMessage) {
+        return challenges.findIssued(request.getClientAttemptId().toString(), userId,
+                        request.getLessonId(), request.getAssignmentId())
+                .orElseThrow(() -> ApplicationException.validationFailed(mismatchMessage));
+    }
+
+    // open() has already handled retries. A new board with an assigned UUID needs no merge lookup.
+    void persist(GameChallenge challenge) {
+        entityManager.persist(challenge);
+    }
+
+    void persistAndFlush(GameChallenge challenge) {
+        persist(challenge);
+        challenges.flush();
+    }
+
     public record Request(String id, Map<String, Object> config, GameChallenge previous, Long elapsedSinceIssueMs) {
+        int timeLimitOr(int fallback) {
+            return LessonConfiguration.assignmentTimeLimit(config).orElse(fallback);
+        }
+
         public GameDifficulty difficultyOr(GameDifficulty fallback) {
             return config != null && config.get("difficulty") instanceof String value
                     ? GameDifficulty.fromValue(value) : fallback;

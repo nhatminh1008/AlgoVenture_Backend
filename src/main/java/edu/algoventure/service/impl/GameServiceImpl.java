@@ -96,14 +96,9 @@ public class GameServiceImpl implements GameService {
     public GameStateResponse state(Authentication auth) {
         var reader = accounts.lockInitializedGameReader(auth.getName().toLowerCase(Locale.ROOT)).orElse(null);
         var uid = reader == null ? user(auth) : reader.getId();
-        var result = stateWithAchievements(uid);
-        return new GameStateResponse(result.getProfile(), result.getCompleted(), result.getLinkedLevels(),
-                result.getLessonProgress(), stateRules(reader == null ? algorithms.currentRevision() : reader.getRulesRevision()),
-                reader == null ? leaderboardEnabled() : reader.isLeaderboard(), result.getBubbleDifficulties(),
-                result.getBubbleNextAction(), result.getSelectionStarted(), result.getGuestBubbleTrialId(), null,
-                result.getAchievements(), null, result.getMixedDifficulties(), result.getMapCourseStages(),
-                result.getMapEasyPassedLessonIds(), result.getMapPassedDifficulties(), result.getMapBestStars(), result.getUnlockedLessonIds(),
-                result.getUnlockedTopicIds(), null, null);
+        return stateWithAchievements(uid)
+                .withLessonRules(stateRules(reader == null ? algorithms.currentRevision() : reader.getRulesRevision()))
+                .withLeaderboardEnabled(reader == null ? leaderboardEnabled() : reader.isLeaderboard());
     }
 
     @EventListener(ApplicationReadyEvent.class)

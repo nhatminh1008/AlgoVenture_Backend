@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
@@ -87,21 +88,16 @@ WHERE u.role=2 AND u.status=0 AND u.game_id IS NOT NULL %s
     }
 
     public Player player(String id, Instant now) {
-        return load(now, id).stream().findFirst().orElse(null);
+        return load(now, List.of(id)).stream().findFirst().orElse(null);
     }
 
-    private List<Player> load(Instant now, String id) {
-        meters.counter(
-                        "algoventure.leaderboard.source.queries",
-                        "scope",
-                        id == null ? "all" : "player")
-                .increment();
-        Object[] args =
-                id == null
-                        ? new Object[] {Timestamp.from(LeaderboardPeriod.start(now))}
-                        : new Object[] {Timestamp.from(LeaderboardPeriod.start(now)), id, id};
+    List<Player> load(Instant now, List<String> ids) {
+        meters.counter("algoventure.leaderboard.source.queries", "scope", ids == null ? "all" : "player").increment();
+        var start = Timestamp.from(LeaderboardPeriod.start(now));
+        Object[] args = ids == null ? new Object[] {start} :
+                new Object[] {start, new SqlArrayValue("varchar", ids.toArray()), new SqlArrayValue("varchar", ids.toArray())};
         return jdbc.query(
-                QUERY.formatted(id == null ? "" : "AND user_id=?", id == null ? "" : "AND u.id=?"),
+                QUERY.formatted(ids == null ? "" : "AND user_id=any(?)", ids == null ? "" : "AND u.id=any(?)"),
                 (rs, n) ->
                         new Player(
                                 rs.getString(1),

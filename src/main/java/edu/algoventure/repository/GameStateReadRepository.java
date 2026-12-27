@@ -2,7 +2,6 @@ package edu.algoventure.repository;
 
 import edu.algoventure.model.Account;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,7 +16,12 @@ public interface GameStateReadRepository extends Repository<Account, String> {
     @Query(value = """
             select u.display_name as "displayName", u.avatar, u.avatar_image as "avatarImage", u.joined,
                    g.trial_id as "trialId", g.completed_levels as "guestLevels",
-                   exists (select 1 from learner_activity_days where user_id=u.id) as "activityRecorded",
+                   (select revision from shared_cache_versions where domain='algorithms') as "rulesRevision",
+                   array(select to_char(activity_date, 'YYYY-MM-DD') from learner_activity_days
+                         where user_id=u.id order by activity_date) as "activityDates",
+                   (select bubble_next_action_json from learning_attempts
+                    where user_id=u.id and bubble_next_action_json is not null
+                    order by received_at desc, client_attempt_id desc limit 1) as "bubbleNextAction",
                    exists (select 1 from accepted_attempts where user_id=u.id and assignment_id is null) as "practiceRecorded",
                    exists (select 1 from accepted_attempts where user_id=u.id and assignment_id is null
                            and receipt_recorded and lesson_id='bubble') as "bubbleReceipt",
@@ -25,7 +29,7 @@ public interface GameStateReadRepository extends Repository<Account, String> {
                            and receipt_recorded and lesson_id in ('stack-mixed','queue-mixed')) as "mixedReceipt",
                    exists (select 1 from completion_records where user_id=u.id and assignment_id is null
                            and award_recorded) as "awardRecorded",
-                   exists (select 1 from lesson_progress where user_id=u.id) as "progressRecorded",
+                   exists (select 1 from lesson_progress where user_id=u.id and lesson_id not like 'linked-%') as "progressRecorded",
                    exists (select 1 from learning_attempts where user_id=u.id) as "logRecorded",
                    exists (select 1 from game_stage_scores where user_id=u.id) as "scoreRecorded",
                    (exists (select 1 from game_map_courses where user_id=u.id)
@@ -49,7 +53,9 @@ public interface GameStateReadRepository extends Repository<Account, String> {
         Instant getJoined();
         UUID getTrialId();
         Integer getGuestLevels();
-        boolean isActivityRecorded();
+        Long getRulesRevision();
+        String[] getActivityDates();
+        String getBubbleNextAction();
         boolean isPracticeRecorded();
         boolean isBubbleReceipt();
         boolean isMixedReceipt();
@@ -70,6 +76,19 @@ public interface GameStateReadRepository extends Repository<Account, String> {
             """)
     List<Practice> recentPractice(String userId, Limit limit);
 
-    @Query("select d.activityDate from LearnerActivityDay d where d.userId=:userId order by d.activityDate")
-    List<LocalDate> activityDates(String userId);
+    // Linked progress comes from the three verified stage records in LessonCompletionSnapshot.
+    @Query(value = """
+            select lesson_id as "lessonId", highest_stage as "highestStage", status,
+                   first_completed_at as "firstCompletedAt", last_completed_at as "lastCompletedAt"
+            from lesson_progress where user_id=:userId and lesson_id not like 'linked-%'
+            """, nativeQuery = true)
+    List<Progress> progress(String userId);
+
+    interface Progress {
+        String getLessonId();
+        int getHighestStage();
+        String getStatus();
+        Instant getFirstCompletedAt();
+        Instant getLastCompletedAt();
+    }
 }

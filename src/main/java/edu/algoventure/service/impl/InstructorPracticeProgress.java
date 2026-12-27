@@ -12,10 +12,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -51,25 +49,35 @@ class InstructorPracticeProgress {
 
     static PracticeCompletion practiceCompletion(String userId, String assignmentId, String lessonId,
             Instant completedAt, PracticeMarks marks) {
-        var keys = practiceLessonIds(lessonId).stream().map(id -> new PracticeKey(userId, assignmentId, id)).toList();
-        var accepted = keys.stream().map(marks.scores()::get).filter(Objects::nonNull).toList();
-        var starts = keys.stream().map(marks.starts()::get).filter(Objects::nonNull).toList();
-        var recorded = keys.stream().map(marks.attempts()::get).filter(Objects::nonNull).toList();
-        var latest = recorded.stream().max(Comparator.comparing(AssignedPracticeAttempt::getLatestAttemptAt)).orElse(null);
-        Integer score = accepted.stream().map(AssignmentLessonScore::getScore).max(Integer::compareTo).orElse(null);
-        if (score == null) {
-            score = Stream.concat(starts.stream().map(AssignedPracticeStart::getScore),
-                            recorded.stream().map(AssignedPracticeAttempt::getLegacyScore))
-                    .filter(Objects::nonNull).max(Integer::compareTo).orElse(null);
+        AssignedPracticeAttempt latest = null;
+        Integer score = null, fallbackScore = null;
+        Instant latestAttemptAt = completedAt;
+        boolean started = false;
+        for (String id : practiceLessonIds(lessonId)) {
+            var key = new PracticeKey(userId, assignmentId, id);
+            var accepted = marks.scores().get(key);
+            var start = marks.starts().get(key);
+            var attempt = marks.attempts().get(key);
+            if (accepted != null) {
+                score = max(score, accepted.getScore());
+                latestAttemptAt = max(latestAttemptAt, accepted.getLatestGradedAt());
+            }
+            if (start != null) {
+                started = true;
+                fallbackScore = max(fallbackScore, start.getScore());
+                latestAttemptAt = max(latestAttemptAt, max(start.getLatestIssuedAt(), start.getLatestGradedAt()));
+            }
+            if (attempt != null) {
+                fallbackScore = max(fallbackScore, attempt.getLegacyScore());
+                if (latest == null || attempt.getLatestAttemptAt().isAfter(latest.getLatestAttemptAt())) latest = attempt;
+            }
         }
-        Instant latestAttemptAt = Stream.of(Stream.of(completedAt, latest == null ? null : latest.getLatestAttemptAt()),
-                        accepted.stream().map(AssignmentLessonScore::getLatestGradedAt),
-                        starts.stream().flatMap(row -> Stream.of(row.getLatestIssuedAt(), row.getLatestGradedAt())))
-                .flatMap(Function.identity()).filter(Objects::nonNull).max(Instant::compareTo).orElse(null);
+        if (score == null) score = fallbackScore;
+        if (latest != null) latestAttemptAt = max(latestAttemptAt, latest.getLatestAttemptAt());
         PracticeStatus status;
         if (completedAt != null) status = PracticeStatus.COMPLETED;
         else if (score != null) status = PracticeStatus.GRADED;
-        else if (latest == null) status = starts.isEmpty() ? PracticeStatus.NOT_STARTED : PracticeStatus.STARTED;
+        else if (latest == null) status = started ? PracticeStatus.STARTED : PracticeStatus.NOT_STARTED;
         else status = switch (AttemptStatus.fromValue(latest.getStatus())) {
             case COMPLETED -> PracticeStatus.ATTEMPTED;
             case TIMED_OUT -> PracticeStatus.TIMED_OUT;
@@ -79,7 +87,12 @@ class InstructorPracticeProgress {
         return new PracticeCompletion(lessonId, completedAt, score, status, latestAttemptAt, latest != null);
     }
 
+    private static <T extends Comparable<T>> T max(T a, T b) {
+        return a == null || b != null && b.compareTo(a) > 0 ? b : a;
+    }
+
     static List<String> practiceLessonIds(String lessonId) {
-        return Stream.concat(Stream.of(lessonId), CatalogService.currentLessons(lessonId).stream()).distinct().toList();
+        var ids = CatalogService.currentLessons(lessonId);
+        return ids.size() == 1 ? ids : Stream.concat(Stream.of(lessonId), ids.stream()).toList();
     }
 }

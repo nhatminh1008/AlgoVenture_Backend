@@ -34,7 +34,9 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Stream;
 
-@SpringBootTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
+// The benchmark reconciles explicitly. A cached scheduler can otherwise take the projection lock
+// while the next Redis integration test is running.
+@SpringBootTest(properties = {"spring.jpa.properties.hibernate.generate_statistics=true", "app.redis.scheduling-enabled=false"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @EnabledIfEnvironmentVariable(named = "ALGOVENTURE_BENCHMARK", matches = "true")

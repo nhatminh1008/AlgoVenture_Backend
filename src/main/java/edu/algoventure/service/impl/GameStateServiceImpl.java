@@ -1,15 +1,14 @@
 package edu.algoventure.service.impl;
 
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
+import edu.algoventure.dto.response.BubbleNextActionResponse;
 import edu.algoventure.dto.response.GameProfileResponse;
 import edu.algoventure.dto.response.GameStateResponse;
 import edu.algoventure.dto.response.LessonProgressResponse;
 import edu.algoventure.dto.response.PracticeHistoryEntryResponse;
 import edu.algoventure.exception.ResourceNotFoundException;
-import edu.algoventure.model.LessonProgress;
 import edu.algoventure.repository.GameStateReadRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
-import edu.algoventure.repository.LessonProgressRepository;
 import edu.algoventure.repository.AcceptedAttemptRepository;
 import edu.algoventure.service.GameStateService;
 import edu.algoventure.service.GameStageScores;
@@ -17,7 +16,6 @@ import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
 import edu.algoventure.service.MapCourseService;
 
-import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -37,10 +35,8 @@ public class GameStateServiceImpl implements GameStateService {
   private final MapCourseService mapCourses;
   private final PortalService portal;
   private final GameStateReadRepository snapshots;
-  private final LessonProgressRepository lessonProgress;
   private final CompletionRecordRepository lessonCompletions;
   private final AcceptedAttemptRepository acceptedAttempts;
-  private final BubbleNextActionService bubbleNextActions;
   private final TopicEntryService topicEntries;
   private final GameStageScores stageScores;
 
@@ -51,8 +47,8 @@ public class GameStateServiceImpl implements GameStateService {
   public void prepareResultQueries() {
     String unused = java.util.UUID.randomUUID().toString();
     snapshots.recentPractice(unused, Limit.of(50));
-    snapshots.activityDates(unused);
-    lessonProgress.findAllByUserIdOrderByLessonId(unused);
+    snapshots.overview(unused);
+    snapshots.progress(unused);
     lessonCompletions.findAllByUserIdOrderByLessonIdAscStageAsc(unused);
     topicEntries.entries(unused, null);
     stageScores.mapBestStars(unused, null);
@@ -62,24 +58,21 @@ public class GameStateServiceImpl implements GameStateService {
   public GameStateResponse state(String uid, String completedAttempt, String ratingLessonId) {
     var learner = snapshots.overview(uid).orElseThrow(ResourceNotFoundException::new);
     boolean practice = learner.isPracticeRecorded();
-    boolean logs = learner.isLogRecorded();
     boolean scores = learner.isScoreRecorded();
     boolean awards = learner.isAwardRecorded();
     List<PracticeHistoryEntryResponse> history = practice ? snapshots.recentPractice(uid, Limit.of(50)).stream()
         .map(event -> new PracticeHistoryEntryResponse(event.lessonId(), event.completedAt().toString())).toList() : List.of();
-    List<String> dates = learner.isActivityRecorded() ? snapshots.activityDates(uid).stream()
-        .map(LocalDate::toString).toList() : List.of();
+    String nextAction = learner.getBubbleNextAction();
     var profile = new GameProfileResponse(learner.getDisplayName(), learner.getAvatar(), learner.getAvatarImage(),
-        learner.getJoined().toString(), history, dates);
+        learner.getJoined().toString(), history, List.of(learner.getActivityDates()));
     var completion = new LessonCompletionSnapshot(portal.catalog()::isCurrent);
     if (awards) lessonCompletions.findAllByUserIdOrderByLessonIdAscStageAsc(uid)
         .forEach(row -> completion.add(row.getLessonId(), row.getStage(), row.getCompletedAt()));
     var guestTrial = learner.getTrialId() == null ? null
         : new GuestBubbleTransferService.Transfer(learner.getTrialId(), learner.getGuestLevels());
     if (guestTrial != null && guestTrial.passedEasy()) completion.add("bubble", 1, null);
-    List<LessonProgress> progress = learner.isProgressRecorded() ? lessonProgress.findAllByUserIdOrderByLessonId(uid) : List.of();
+    var progress = learner.isProgressRecorded() ? snapshots.progress(uid) : List.<GameStateReadRepository.Progress>of();
     var otherProgress = progress.stream()
-        .filter(row -> !row.getLessonId().startsWith("linked-"))
         .map(row -> new LessonProgressResponse(row.getLessonId(), row.getHighestStage(), row.getStatus(),
             Objects.toString(row.getFirstCompletedAt(), null), Objects.toString(row.getLastCompletedAt(), null)));
     var linkedLevels = completion.linkedLevels();
@@ -98,12 +91,12 @@ public class GameStateServiceImpl implements GameStateService {
     Map<String, List<String>> mixedDifficulties = learner.isMixedReceipt() ? acceptedAttempts.findCompletedMapMixedDifficulties(uid).stream()
         .collect(Collectors.groupingBy(AcceptedAttemptRepository.MixedDifficulty::getLessonId,
             Collectors.mapping(AcceptedAttemptRepository.MixedDifficulty::getDifficulty, Collectors.toList()))) : Map.of();
-    var entries = topicEntries.entries(uid, completedAttempt, guestTrial, practice || logs || scores, awards);
+    var entries = topicEntries.entries(uid, completedAttempt, guestTrial, learner);
     // The overview also probes legacy non-terminal stage scores used by MapCourseService.
     var stages = learner.isCourseRecorded() ? mapCourses.stages(uid) : mapCourses.initialStages();
     boolean selectionStarted = completion.isComplete("selection") || learner.isSelectionStarted();
     return new GameStateResponse(profile, completion.completed(), linkedLevels, progressRows, null, null,
-        bubbleDifficulties, logs ? bubbleNextActions.latest(uid) : null, selectionStarted,
+        bubbleDifficulties, nextAction == null ? null : portal.decode(nextAction, BubbleNextActionResponse.class), selectionStarted,
         guestTrial == null ? null : guestTrial.trialId(), null, null, null,
         mixedDifficulties, stages, entries.passedLessons(), entries.passedDifficulties(),
         scores || practice ? stageScores.mapBestStars(uid, ratingLessonId) : Map.of(), entries.unlockedLessons(),

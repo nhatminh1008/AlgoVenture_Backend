@@ -15,17 +15,16 @@ import edu.algoventure.enums.AssignmentStatus;
 import edu.algoventure.enums.QuizStatus;
 import edu.algoventure.exception.ApplicationException;
 import edu.algoventure.exception.ResourceNotFoundException;
-import edu.algoventure.model.Account;
 import edu.algoventure.model.Assignment;
 import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.Classroom;
-import edu.algoventure.model.Enrollment;
 import edu.algoventure.model.Quiz;
 import edu.algoventure.repository.AccountRepository;
 import edu.algoventure.repository.CompletionRecordRepository;
 import edu.algoventure.repository.AssignmentRepository;
 import edu.algoventure.repository.ClassroomRepository;
 import edu.algoventure.repository.EnrollmentRepository;
+import edu.algoventure.repository.EnrollmentRepository.RosterEntry;
 import edu.algoventure.repository.QuizAttemptRepository;
 import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.service.CatalogService;
@@ -48,7 +47,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.time.OffsetDateTime;
 
-import lombok.Value;
+import lombok.RequiredArgsConstructor;
 import org.hibernate.Hibernate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,6 +59,7 @@ import static edu.algoventure.service.impl.InstructorProgressRules.*;
 
 @Service
 @Transactional
+@RequiredArgsConstructor
 public class PortalServiceImpl implements PortalService {
   private final ClassroomRepository classrooms;
   private final AssignmentRepository assignments;
@@ -73,26 +73,6 @@ public class PortalServiceImpl implements PortalService {
   private final ObjectMapper json;
   private final CatalogService catalog;
   private final InstructorPracticeProgress practiceProgress;
-
-  public PortalServiceImpl(ClassroomRepository classrooms, AssignmentRepository assignments,
-      QuizRepository quizzes, EnrollmentRepository enrollments,
-      AccountRepository accounts, QuizAttemptRepository quizAttempts,
-      CompletionRecordRepository assignmentCompletions, AcceptedAttemptRepository acceptedAttempts,
-      GameChallengeRepository gameChallenges, ObjectMapper json, CatalogService catalog,
-      InstructorPracticeProgress practiceProgress) {
-    this.classrooms = classrooms;
-    this.assignments = assignments;
-    this.quizzes = quizzes;
-    this.enrollments = enrollments;
-    this.accounts = accounts;
-    this.quizAttempts = quizAttempts;
-    this.assignmentCompletions = assignmentCompletions;
-    this.acceptedAttempts = acceptedAttempts;
-    this.gameChallenges = gameChallenges;
-    this.json = json;
-    this.catalog = catalog;
-    this.practiceProgress = practiceProgress;
-  }
 
     @Override
     public CatalogService catalog() {
@@ -278,16 +258,15 @@ public class PortalServiceImpl implements PortalService {
 
   private List<StudentProgressResponse> studentRows(List<Classroom> owned, List<String> classIds,
       List<Assignment> assigned, List<QuizDeadline> deadlines) {
-    var enrolled = enrollments.findLearnerEnrollmentsByClassIdIn(classIds);
-    var userIds = enrolled.stream().map(Enrollment::getUserId).distinct().toList();
-    var accountById = accounts.findAllById(userIds).stream().collect(Collectors.toMap(Account::getId, account -> account));
+    var enrolled = enrollments.findRoster(classIds);
+    if (enrolled.isEmpty()) return List.of();
+    var userIds = enrolled.stream().map(RosterEntry::userId).distinct().toList();
     var now = Instant.now();
     var archivedClasses = owned.stream().filter(row -> row.getArchivedAt() != null)
         .map(Classroom::getId).collect(Collectors.toSet());
     var datedQuizzesByClass = deadlines.stream().filter(quiz -> !archivedClasses.contains(quiz.classId()))
         .collect(Collectors.groupingBy(QuizDeadline::classId));
-    var scores = (userIds.isEmpty() ? List.<QuizAttemptRepository.BestScore>of()
-        : quizAttempts.findBestScores(classIds, userIds)).stream()
+    var scores = quizAttempts.findBestScores(classIds, userIds).stream()
         .collect(Collectors.groupingBy(score -> new StudentClass(score.getUserId(), score.getClassId())));
     var delivered = assigned.stream().filter(assignment -> assignment.getStatus() != AssignmentStatus.DRAFT).toList();
     var byRecipient = new HashMap<StudentClass, List<Assignment>>();
@@ -299,30 +278,24 @@ public class PortalServiceImpl implements PortalService {
             .add(assignment);
       }
     }
-    var completed = (delivered.isEmpty() || userIds.isEmpty() ? List.<CompletionRecord>of()
+    var completed = (delivered.isEmpty() ? List.<CompletionRecord>of()
         : assignmentCompletions.findAllByAssignmentIdInAndUserIdIn(delivered.stream().map(Assignment::getId).toList(), userIds))
         .stream().collect(Collectors.groupingBy(CompletionRecord::getUserId, Collectors.collectingAndThen(
             Collectors.toList(), PortalServiceImpl::completedLessonIds)));
     var practiceMarks = practiceProgress.marks(userIds, delivered.stream()
         .filter(assignment -> reception(assignment, archivedClasses.contains(assignment.getClassId()), now) == Reception.EXPIRED)
         .map(Assignment::getId).toList());
-    return enrolled.stream().sorted(Comparator.comparing((Enrollment row) -> accountById.get(row.getUserId()).getName())
-            .thenComparing(Enrollment::getId))
+    return enrolled.stream().sorted(Comparator.comparing(RosterEntry::name).thenComparing(RosterEntry::id))
         .map(row -> {
-          var account = accountById.get(row.getUserId());
-          var key = new StudentClass(row.getUserId(), row.getClassId());
-          return studentResponse(row.getId(), row.getUserId(), row.getClassId(), account.getName(), account.getEmail(),
+          var key = new StudentClass(row.userId(), row.classId());
+          return studentResponse(row.id(), row.userId(), row.classId(), row.name(), row.email(),
               scores.getOrDefault(key, List.of()), byRecipient.getOrDefault(key, List.of()), assignedLessons,
-              completed.getOrDefault(row.getUserId(), Map.of()), datedQuizzesByClass.getOrDefault(row.getClassId(), List.of()),
-              archivedClasses.contains(row.getClassId()), now, practiceMarks);
+              completed.getOrDefault(row.userId(), Map.of()), datedQuizzesByClass.getOrDefault(row.classId(), List.of()),
+              archivedClasses.contains(row.classId()), now, practiceMarks);
         }).toList();
   }
 
-  @Value
-  private static class StudentClass {
-    String userId;
-    String classId;
-  }
+  private record StudentClass(String userId, String classId) {}
 
   @Override
   public StudentProgressResponse student(String enrollmentId, String userId, String classId, String name, String email) {
@@ -332,8 +305,9 @@ public class PortalServiceImpl implements PortalService {
     var lessons = assigned.stream().collect(Collectors.toMap(Assignment::getId, assignment -> lessonIds(this, assignment)));
     var completions = lessons.isEmpty() ? List.<CompletionRecord>of()
         : assignmentCompletions.findAllByAssignmentIdInAndUserIdIn(List.copyOf(lessons.keySet()), List.of(userId));
-    var datedQuizzes = quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream()
-        .filter(quiz -> quiz.getDue() != null && applies(quiz, archived)).map(QuizDeadline::from).toList();
+    var datedQuizzes = archived ? List.<QuizDeadline>of() : quizzes.findLearnerQuizzes(classId, userId, false).stream()
+        .filter(quiz -> quiz.getDue() != null)
+        .map(q -> new QuizDeadline(q.getId(), q.getClassId(), q.getDue(), q.getDueTime(), null)).toList();
     var practiceMarks = practiceProgress.marks(List.of(userId), assigned.stream()
         .filter(assignment -> reception(assignment, archived, now) == Reception.EXPIRED)
         .map(Assignment::getId).toList());
@@ -357,17 +331,21 @@ public class PortalServiceImpl implements PortalService {
     for (var assignment : assigned) {
       var lessons = lessonIds.get(assignment.getId());
       var completed = completedIds.getOrDefault(assignment.getId(), Set.of());
-      int finishedInAssignment = (int) lessons.stream().filter(completed::contains).count();
+      int finishedInAssignment = 0;
+      for (String lesson : lessons) if (completed.contains(lesson)) finishedInAssignment++;
       required += lessons.size();
       finished += finishedInAssignment;
       if (finishedInAssignment == lessons.size()) continue;
       var reception = reception(assignment, archived, now);
       if (reception == Reception.EXPIRED) {
         overdueAssignments++;
-        overduePracticeItems += (int) lessons.stream().filter(lesson -> !completed.contains(lesson))
-            .filter(lesson -> practiceCompletion(userId, assignment.getId(), lesson, null, practiceMarks)
-                .status() != PracticeStatus.TIMED_OUT)
-            .count();
+        overduePracticeItems += lessons.size() - finishedInAssignment;
+        if (!practiceMarks.attempts().isEmpty()) {
+          for (String lesson : lessons) {
+            if (!completed.contains(lesson) && practiceCompletion(userId, assignment.getId(), lesson, null, practiceMarks)
+                .status() == PracticeStatus.TIMED_OUT) overduePracticeItems--;
+          }
+        }
       }
       var due = assignment.getDue();
       if (reception == Reception.OPEN && due != null && (nextDue == null || due.isBefore(nextDue))) nextDue = due;

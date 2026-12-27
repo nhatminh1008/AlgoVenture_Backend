@@ -7,11 +7,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.service.impl.MapExerciseCatalog;
 import edu.algoventure.domain.game.CollectionMixedTrace;
 import edu.algoventure.domain.game.CollectionTrace;
-import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.game.SortOrder;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.CollectionChallengeResponse;
-import edu.algoventure.enums.AlgorithmStatus;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.enums.AttemptStatus;
 import edu.algoventure.exception.ApplicationException;
@@ -19,8 +17,6 @@ import edu.algoventure.exception.ResourceNotFoundException;
 import edu.algoventure.model.GameChallenge;
 import edu.algoventure.model.LearningAttemptId;
 import edu.algoventure.model.LearningInteractionId;
-import edu.algoventure.repository.AlgorithmRepository;
-import edu.algoventure.repository.GameChallengeRepository;
 import edu.algoventure.repository.LearningAttemptRepository;
 import edu.algoventure.repository.LearningInteractionRepository;
 
@@ -48,8 +44,6 @@ public class CollectionChallengeService {
     private final MapDifficultyAccess difficultyAccess;
     private final CollectionPracticeService practice;
     private final PortalService portal;
-    private final AlgorithmRepository algorithms;
-    private final GameChallengeRepository challenges;
     private final MapExerciseCatalog mapExercises;
     private final LearningAttemptRepository attempts;
     private final LearningInteractionRepository interactions;
@@ -60,8 +54,7 @@ public class CollectionChallengeService {
         if (!CollectionTrace.supports(lessonId)) throw new ResourceNotFoundException();
         if (rulesVersion != CollectionTrace.SINGLE_PEEK_VERSION && rulesVersion != CollectionTrace.DRAIN_PEEK_VERSION)
             throw ApplicationException.validationFailed("Phiên bản bài Stack/Queue không được hỗ trợ.");
-        var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
-                .orElseThrow(ResourceNotFoundException::new);
+        var algorithm = issuance.publishedLesson(lessonId);
         String userId = accounts.idByEmail(auth.getName());
         var request = issuance.open(userId, lessonId, assignmentId, 1, exerciseId, clientRequestId);
         String id = request.id();
@@ -79,12 +72,11 @@ public class CollectionChallengeService {
         else if (CollectionTrace.singleOperation(lessonId)) difficulty = GameDifficulty.EASY;
         else {
             var minimum = GameDifficulty.valueOf(algorithm.getDifficulty().name());
-            var requested = requestedDifficulty == null ? minimum : GameDifficulty.fromValue(requestedDifficulty);
-            difficulty = requested;
+            difficulty = requestedDifficulty == null ? minimum : GameDifficulty.fromValue(requestedDifficulty);
             difficultyAccess.require(userId, algorithm, difficulty);
         }
-        var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int timeLimit = LessonConfiguration.assignmentTimeLimit(config).orElse(lessonConfig.timeLimitFor(difficulty.value()));
+        var lessonConfig = issuance.configuration(algorithm);
+        int timeLimit = request.timeLimitOr(lessonConfig.timeLimitFor(difficulty.value()));
         boolean mixed = CollectionMixedTrace.supports(lessonId);
         var selected = MapExerciseCatalog.isMapExercise(exerciseId)
                 ? mapExercises.require(userId, lessonId, difficulty.ordinal(), assignmentId, exerciseId, lessonConfig) : null;
@@ -115,7 +107,7 @@ public class CollectionChallengeService {
         }
         if (goal != null) snapshot.put("goal", goal);
         if (sortOrder != null) snapshot.put("sortOrder", sortOrder);
-        challenges.saveAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit,
+        issuance.persistAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit,
                 selected == null ? null : exerciseId));
         return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit, goal, sortOrder, collectionVersion, null);
     }
@@ -143,9 +135,7 @@ public class CollectionChallengeService {
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {
-        var challenge = challenges.findIssued(request.getClientAttemptId().toString(), userId,
-                        request.getLessonId(), request.getAssignmentId())
-                .orElseThrow(() -> ApplicationException.validationFailed("Lượt Stack/Queue không khớp đề máy chủ đã cấp."));
+        var challenge = issuance.requireIssued(userId, request, "Lượt Stack/Queue không khớp đề máy chủ đã cấp.");
         var actions = request.getActions();
         var difficulty = GameDifficulty.fromValue(challenge.getDifficulty());
         var snapshot = portal.decode(challenge.getInputJson(), JsonNode.class);

@@ -56,17 +56,22 @@ return result
             new DefaultRedisScript<>(
                     """
 if redis.call('EXISTS',KEYS[4])==0 then return 0 end
-local last=tonumber(redis.call('HGET',KEYS[5],ARGV[1]) or ARGV[6])
-if tonumber(ARGV[5])<=last then return 1 end
-if ARGV[2]=='' then
-  redis.call('ZREM',KEYS[1],ARGV[1]); redis.call('ZREM',KEYS[2],ARGV[1]); redis.call('HDEL',KEYS[3],ARGV[1])
-else
-  redis.call('ZADD',KEYS[1],-tonumber(ARGV[3]),ARGV[1])
-  redis.call('ZADD',KEYS[2],-tonumber(ARGV[4]),ARGV[1])
-  redis.call('HSET',KEYS[3],ARGV[1],ARGV[2])
+local revision=tonumber(ARGV[1])
+for i=4,#ARGV,4 do
+  local id,card=ARGV[i],ARGV[i+1]
+  local last=tonumber(redis.call('HGET',KEYS[5],id) or ARGV[2])
+  if revision>last then
+    if card=='' then
+      redis.call('ZREM',KEYS[1],id); redis.call('ZREM',KEYS[2],id); redis.call('HDEL',KEYS[3],id)
+    else
+      redis.call('ZADD',KEYS[1],-tonumber(ARGV[i+2]),id)
+      redis.call('ZADD',KEYS[2],-tonumber(ARGV[i+3]),id)
+      redis.call('HSET',KEYS[3],id,card)
+    end
+    redis.call('HSET',KEYS[5],id,ARGV[1])
+  end
 end
-redis.call('HSET',KEYS[5],ARGV[1],ARGV[5])
-redis.call('PEXPIRE',KEYS[5],ARGV[7])
+redis.call('PEXPIRE',KEYS[5],ARGV[3])
 return 1
 """,
                     Long.class);
@@ -75,12 +80,10 @@ return 1
                     """
                     for i=2,#ARGV,4 do
                       redis.call('ZADD',KEYS[1],-tonumber(ARGV[i+2]),ARGV[i])
-                      redis.call('PEXPIRE',KEYS[1],ARGV[1])
                       redis.call('ZADD',KEYS[2],-tonumber(ARGV[i+3]),ARGV[i])
-                      redis.call('PEXPIRE',KEYS[2],ARGV[1])
                       redis.call('HSET',KEYS[3],ARGV[i],ARGV[i+1])
-                      redis.call('PEXPIRE',KEYS[3],ARGV[1])
                     end
+                    for i=1,3 do redis.call('PEXPIRE',KEYS[i],ARGV[1]) end
                     return 1
                     """,
                     Long.class);
@@ -126,10 +129,7 @@ return 1
             var arguments = new ArrayList<String>();
             arguments.add("120000");
             for (var p : players.subList(start, Math.min(start + 100, players.size()))) {
-                arguments.add(p.id());
-                arguments.add(encode(new Card(p.id(), p.name(), p.avatar(), p.avatarImage())));
-                arguments.add(Long.toString(p.allTime()));
-                arguments.add(Long.toString(p.weekly()));
+                appendPlayer(arguments, p.id(), p);
             }
             redis.execute(BUILD, keys.subList(0, 3), arguments.toArray());
         }
@@ -189,19 +189,23 @@ return 1
 
     public void apply(
             String id, LeaderboardSource.Player p, Instant now, String generation, long revision) {
-        Long result =
-                redis.execute(
-                        APPLY,
-                        keys(now, generation),
-                        id,
-                        p == null
-                                ? ""
-                                : encode(new Card(p.id(), p.name(), p.avatar(), p.avatarImage())),
-                        Long.toString(p == null ? 0 : p.allTime()),
-                        Long.toString(p == null ? 0 : p.weekly()),
-                        Long.toString(revision),
-                        generation.substring(0, generation.indexOf(':')),
-                        Long.toString(properties.getRetention().toMillis()));
+        applyBatch(Collections.singletonMap(id, p), now, generation, revision);
+    }
+
+    private void appendPlayer(List<String> args, String id, LeaderboardSource.Player player) {
+        args.add(id);
+        args.add(player == null ? "" : encode(new Card(player.id(), player.name(), player.avatar(), player.avatarImage())));
+        args.add(Long.toString(player == null ? 0 : player.allTime()));
+        args.add(Long.toString(player == null ? 0 : player.weekly()));
+    }
+
+    void applyBatch(Map<String, LeaderboardSource.Player> players, Instant now, String generation, long revision) {
+        var args = new ArrayList<String>(3 + 4 * players.size());
+        args.add(Long.toString(revision));
+        args.add(generation.substring(0, generation.indexOf(':')));
+        args.add(Long.toString(properties.getRetention().toMillis()));
+        players.forEach((id, player) -> appendPlayer(args, id, player));
+        Long result = redis.execute(APPLY, keys(now, generation), args.toArray());
         if (!Long.valueOf(1).equals(result))
             throw new IllegalStateException("Leaderboard needs rebuild");
     }

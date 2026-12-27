@@ -89,6 +89,29 @@ class InstructorProgressIntegrationTest {
     }
 
     @Test
+    void studentReportFiltersRecipientsWithoutLoadingTheirRosters() throws Exception {
+        session = login(INSTRUCTOR, "Instructor@Test123");
+        String owner = accounts.byEmail(INSTRUCTOR).id();
+        String room = classroom(owner, "Selective delivery");
+        String first = createAccount("scoped-first@example.test", UserRole.LEARNER);
+        String second = createAccount("scoped-second@example.test", UserRole.LEARNER);
+        String enrollment = enroll(room, first);
+        enroll(room, second);
+        String included = quiz(room, "Closed", QuizStatus.CLOSED, PAST_DUE);
+        String other = quiz(room, "Other", QuizStatus.PUBLISHED, PAST_DUE);
+        em.find(Quiz.class, included).setPublicationRecipients(List.of(first, second), UUID.randomUUID(), json.writeValueAsString(List.of(first, second)));
+        em.find(Quiz.class, other).setPublicationRecipients(List.of(second), UUID.randomUUID(), json.writeValueAsString(List.of(second)));
+        em.flush();
+        em.clear();
+        report(student(room, enrollment) + "/progress").andExpect(status().isOk())
+                .andExpect(jsonPath("$.quizzes.length()").value(1))
+                .andExpect(jsonPath("$.quizzes[0].id").value(included))
+                .andExpect(jsonPath("$.overdueQuizzes").value(0));
+        org.junit.jupiter.api.Assertions.assertFalse(org.hibernate.Hibernate.isInitialized(
+                em.find(Quiz.class, included).getRecipientUserIds()));
+    }
+
+    @Test
     void countsOverduePracticeItemsPerStudentUsingReportedStatuses() throws Exception {
         session = login(INSTRUCTOR, "Instructor@Test123");
         String owner = accounts.byEmail(INSTRUCTOR).id();
