@@ -13,6 +13,7 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 import java.util.List;
+import java.util.UUID;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -23,12 +24,14 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class TreeWorkChallengeService {
     private final AccountService accounts;
+    private final ChallengeIssuance issuance;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
     public record IssuedTreeWork(String clientAttemptId, List<TreeWorkTrace.Round> rounds, int timeLimitSeconds,
-                                 @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits,
+                                  @JsonInclude(JsonInclude.Include.NON_NULL) Long elapsedSinceIssueMs) {
     }
 
     public record TreeWorkDeck(List<TreeWorkTrace.Round> rounds,
@@ -36,21 +39,26 @@ public class TreeWorkChallengeService {
     }
 
     @Transactional
-    public IssuedTreeWork issue(Authentication auth, String lessonId, String assignmentId, boolean stageTimers) {
+    public IssuedTreeWork issue(Authentication auth, String lessonId, String assignmentId, boolean stageTimers, UUID clientRequestId) {
         if (!TreeWorkTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.idByEmail(auth.getName());
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
-                .getLessonConfigs().get(lessonId);
+        var request = issuance.open(userId, lessonId, assignmentId, 1, null, clientRequestId);
+        String id = request.id();
+        var previous = request.previous();
+        if (previous != null) {
+            var deck = portal.decode(previous.getInputJson(), TreeWorkDeck.class);
+            return new IssuedTreeWork(id, deck.rounds(), previous.getTimeLimitSeconds(),
+                    deck.stageTimeLimits(), request.elapsedSinceIssueMs());
+        }
         var rounds = TreeWorkTrace.issue(lessonId);
-        String id = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimit());
+        int limit = LessonConfiguration.assignmentTimeLimit(request.config()).orElse(lessonConfig.timeLimit());
         var stageTimeLimits = lessonConfig.mapStageTimeLimits(stageTimers, assignmentId);
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, "hard",
                 portal.encode(new TreeWorkDeck(rounds, stageTimeLimits)), limit));
-        return new IssuedTreeWork(id, rounds, limit, stageTimeLimits);
+        return new IssuedTreeWork(id, rounds, limit, stageTimeLimits, null);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

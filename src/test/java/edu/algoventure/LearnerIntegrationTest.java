@@ -739,6 +739,199 @@ class LearnerIntegrationTest {
     }
   }
 
+  @Test void directDeliveryRejectsPastDatesWithoutATimeButAllowsDraftsAndToday() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var room = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Deadline class", "description", "", "level", "basic"));
+    var today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+    var payload = new HashMap<String, Object>(Map.of("classId", room.path("id").asText(),
+        "title", "Deadline", "description", "", "lessonIds", List.of("linear"),
+        "status", "Active", "due", today.minusDays(1)));
+    var endpoint = "/api/instructor/assignments";
+    mvc.perform(post(endpoint).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.due").isString());
+    payload.put("status", "Draft");
+    var draft = postJson(endpoint, teacher, payload);
+    payload.put("status", "Active");
+    String update = endpoint + "/" + draft.path("id").asText();
+    mvc.perform(put(update).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.due").isString());
+    payload.put("due", today);
+    mvc.perform(put(update).session(teacher).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(payload))).andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("Active"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"linear", "binary"})
+  void replayOnlyRecoversTheSameUnstartedSearchWithinItsOriginalDeadline(String lesson) throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Search retry", "description", "", "level", "basic"));
+    String cid = classroom.path("id").asText();
+    String token = learner("retry-" + lesson + "@example.test");
+    postJson("/api/learner/classes/join", token, Map.of("code", issueJoinCode(mvc, json, teacher, cid)));
+    String aid = postJson("/api/instructor/assignments", teacher, Map.of("classId", cid, "title", "Search",
+        "description", "", "status", "Active", "due", "2099-12-01", "lessonIds", List.of("linear", "binary"))).path("id").asText();
+    String path = "/api/game/me/search-challenges", key = UUID.randomUUID().toString();
+    var request = post(path).header("Authorization", token).param("lessonId", lesson)
+        .param("assignmentId", aid).param("clientRequestId", key);
+    var original = json.readTree(mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    String id = original.path("clientAttemptId").asText();
+    fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '5 seconds' WHERE id=?", id);
+    var replay = json.readTree(mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    for (String field : List.of("clientAttemptId", "input", "target", "difficulty", "timeLimitSeconds"))
+      assertEquals(original.get(field), replay.get(field), field);
+    assertTrue(replay.path("elapsedSinceIssueMs").asLong() >= 4900);
+    mvc.perform(post(path).header("Authorization", token).param("lessonId", lesson)
+        .param("clientRequestId", key)).andExpect(status().isBadRequest());
+    mvc.perform(post(path).header("Authorization", token).param("lessonId", lesson)
+        .param("assignmentId", aid).param("clientRequestId", UUID.randomUUID().toString())).andExpect(status().isConflict());
+    mvc.perform(post(path).header("Authorization", token).param("lessonId", lesson.equals("linear") ? "binary" : "linear")
+        .param("assignmentId", aid).param("clientRequestId", key)).andExpect(status().isConflict());
+    assertEquals(1, fixtures.scalar("SELECT count(*) FROM game_challenges WHERE assignment_id=?", Integer.class, aid));
+    fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '2 days' WHERE id=?", id);
+    mvc.perform(request).andExpect(status().isConflict());
+    fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '5 seconds' WHERE id=?", id);
+    boolean separateLog = lesson.equals("linear");
+    fixtures.update("""
+        INSERT INTO learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status)
+        SELECT user_id, ?, lesson_id, ?, issued_at, 'in_progress' FROM game_challenges WHERE id=?
+        """, separateLog ? UUID.randomUUID().toString() : id,
+        separateLog ? json.writeValueAsString(Map.of("serverChallengeId", id)) : "{}", id);
+    mvc.perform(request).andExpect(status().isConflict());
+  }
+
+  @Test void incompatibleClientsCannotConsumeAnAssignedSearchOrGraphAttempt() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    String cid = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Client compatibility", "description", "", "level", "basic")).path("id").asText();
+    String token = learner("assigned-compatibility@example.test");
+    postJson("/api/learner/classes/join", token, Map.of("code", issueJoinCode(mvc, json, teacher, cid)));
+    var levels = Map.of("linear", "easy", "binary", "medium", "graph-basics", "hard");
+    var configs = new HashMap<String, Object>();
+    levels.forEach((id, difficulty) -> configs.put(id, Map.of("difficulty", difficulty)));
+    String aid = postJson("/api/instructor/assignments", teacher, Map.of(
+        "classId", cid, "title", "Assigned levels", "description", "", "status", "Active",
+        "due", "2099-12-01", "lessonIds", levels.keySet(), "lessonConfigs", configs)).path("id").asText();
+    for (String lesson : levels.keySet()) {
+      boolean graph = lesson.equals("graph-basics");
+      var request = post("/api/game/me/" + (graph ? "graph" : "search") + "-challenges")
+          .header("Authorization", token).param("assignmentId", aid).param("lessonId", lesson);
+      if (graph) request.param("client", "unity").param("randomInput", "true").param("level", "0");
+      else request.param("difficulty", "hard");
+      mvc.perform(request).andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.message").value("Hãy cập nhật ứng dụng để nhận đúng độ khó của bài giao."));
+      request.param("clientRequestId", UUID.randomUUID().toString());
+      mvc.perform(request).andExpect(status().isBadRequest());
+      mvc.perform(get("/api/game/me/assignment-lesson-access").header("Authorization", token)
+          .param("assignmentId", aid).param("lessonId", lesson).param("starting", "true"))
+          .andExpect(status().isNoContent());
+      request.param("acceptAssignedDifficulty", "true");
+      var issued = json.readTree(mvc.perform(request).andExpect(status().isCreated())
+          .andExpect(jsonPath("$.difficulty").value(levels.get(lesson))).andReturn().getResponse().getContentAsString());
+      assertEquals(levels.get(lesson), challenges.findById(issued.path("clientAttemptId").asText()).orElseThrow().getDifficulty());
+    }
+    assertEquals(3, fixtures.scalar("SELECT count(*) FROM game_challenges WHERE assignment_id=?", Integer.class, aid));
+  }
+
+  @Test void unconfiguredSearchAndGraphUseTheSameClassroomLevelAndClockInPreviewAndPlay() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    String cid = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Classroom defaults", "description", "", "level", "basic")).path("id").asText();
+    String token = learner("classroom-defaults@example.test");
+    postJson("/api/learner/classes/join", token, Map.of("code", issueJoinCode(mvc, json, teacher, cid)));
+    var lessons = List.of("graph-basics", "bfs", "dfs", "dijkstra", "linear", "binary");
+    for (String id : lessons)
+      fixtures.update("UPDATE algorithms SET config=? WHERE id=?",
+          "{\"timeLimit\":240,\"timeLimitsByDifficulty\":{\"easy\":300,\"hard\":90}}", id);
+    String aid = postJson("/api/instructor/assignments", teacher, Map.of("classId", cid, "title", "Defaults",
+        "description", "", "status", "Active", "due", "2099-12-01", "lessonIds", lessons)).path("id").asText();
+    var preview = getJson("/api/game/instructor-preview/assignments/" + aid,
+        gameToken("instructor@algoventure.edu", "Instructor@Test123")).at("/assignment/lessonConfigs");
+    var learner = getJson("/api/learner/assignments/" + aid, token).path("lessonConfigs");
+    assertEquals(0, fixtures.scalar("SELECT count(*) FROM game_challenges WHERE assignment_id=?", Integer.class, aid));
+    for (String lesson : lessons) {
+      boolean basics = lesson.equals("graph-basics");
+      String expected = basics ? "easy" : "hard";
+      int seconds = basics ? 300 : 90;
+      assertEquals(expected, preview.path(lesson).path("difficulty").asText(), lesson);
+      assertEquals(seconds, preview.path(lesson).path("timeLimitSeconds").asInt(), lesson);
+      assertEquals(expected, learner.path(lesson).path("difficulty").asText(), lesson);
+      boolean search = lesson.equals("linear") || lesson.equals("binary");
+      var request = post("/api/game/me/" + (search ? "search" : "graph") + "-challenges")
+          .header("Authorization", token).param("assignmentId", aid).param("lessonId", lesson)
+          .param("clientRequestId", UUID.randomUUID().toString()).param("acceptAssignedDifficulty", "true");
+      if (search) request.param("difficulty", "easy");
+      else request.param("client", "unity").param("randomInput", "true").param("level", basics ? "2" : "0");
+      mvc.perform(request).andExpect(status().isCreated())
+          .andExpect(jsonPath("$.difficulty").value(expected)).andExpect(jsonPath("$.timeLimitSeconds").value(seconds));
+    }
+  }
+
+  @Test void assignedBoardsRecoverOriginalInputDifficultyAndTimerAcrossAllChallengeFamilies() throws Exception {
+    var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
+    var classroom = postJson("/api/instructor/classes", teacher,
+        Map.of("name", "Board recovery", "description", "", "level", "basic"));
+    String cid = classroom.path("id").asText();
+    String token = learner("board-recovery@example.test");
+    postJson("/api/learner/classes/join", token, Map.of("code", issueJoinCode(mvc, json, teacher, cid)));
+    var families = Map.ofEntries(Map.entry("selection", "sort"), Map.entry("insertion", "sort"),
+        Map.entry("stack-peek", "collection"), Map.entry("queue-mixed", "collection"), Map.entry("dfs", "graph"),
+        Map.entry("tree-bfs", "tree-traversal"), Map.entry("bst-insert", "tree-work"), Map.entry("matrix", "matrix"),
+        Map.entry("linked-search", "linked-route"), Map.entry("linked-insertion", "linked-route"),
+        Map.entry("linear", "search"), Map.entry("binary", "search"));
+    fixtures.update("UPDATE algorithms SET config=? WHERE id='selection'",
+        "{\"timeLimit\":300,\"timeLimitsByDifficulty\":{\"hard\":90}}");
+    String aid = postJson("/api/instructor/assignments", teacher, Map.of("classId", cid, "title", "Recover",
+        "description", "", "status", "Active", "due", "2099-12-01", "lessonIds", families.keySet(),
+        "lessonConfigs", Map.of("dfs", Map.of("difficulty", "medium", "timeLimitSeconds", 75),
+            "linear", Map.of("difficulty", "easy", "timeLimitSeconds", 60),
+            "binary", Map.of("difficulty", "medium", "timeLimitSeconds", 120)))).path("id").asText();
+    var preview = getJson("/api/game/instructor-preview/assignments/" + aid,
+        gameToken("instructor@algoventure.edu", "Instructor@Test123"));
+    assertEquals(90, preview.at("/assignment/lessonConfigs/selection/timeLimitSeconds").asInt());
+    for (var entry : families.entrySet()) {
+      String lesson = entry.getKey(), key = UUID.randomUUID().toString();
+      String path = "/api/game/me/" + entry.getValue() + "-challenges";
+      var request = post(path).header("Authorization", token).param("lessonId", lesson)
+          .param("client", "unity").param("level", "2").param("stage", "1").param("randomInput", "true")
+          .param("acceptAssignedDifficulty", "true")
+          .param("includeNodes", "true").param("randomRules", "true").param("treeActionVersion", "1")
+          .param("ordering", "true").param("collectionRulesVersion", "2").param("clientRequestId", key);
+      mvc.perform(request).andExpect(status().isBadRequest());
+      request.param("assignmentId", aid);
+      var original = json.readTree(mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+      String id = original.path("clientAttemptId").asText();
+      assertFalse(original.has("elapsedSinceIssueMs"), lesson);
+      if (lesson.equals("selection")) assertEquals(90, original.path("timeLimitSeconds").asInt());
+      if (Set.of("dfs", "linear", "binary").contains(lesson)) {
+        var config = preview.at("/assignment/lessonConfigs/" + lesson);
+        assertEquals(config.get("difficulty"), original.get("difficulty"), lesson);
+        assertEquals(config.get("timeLimitSeconds"), original.get("timeLimitSeconds"), lesson);
+        assertEquals(config.path("difficulty").asText(), challenges.findById(id).orElseThrow().getDifficulty());
+        if (lesson.equals("linear")) assertEquals(5, original.path("input").size());
+        if (lesson.equals("binary")) assertEquals(9, original.path("input").size());
+      }
+      fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '5 seconds' WHERE id=?", id);
+      var replay = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(
+          mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+      assertTrue(replay.remove("elapsedSinceIssueMs").asLong() >= 4900, lesson);
+      assertEquals(original, replay, lesson);
+      if (lesson.startsWith("linked-"))
+        mvc.perform(post(path).header("Authorization", token).param("lessonId", lesson).param("stage", "2")
+            .param("assignmentId", aid).param("clientRequestId", key)).andExpect(status().isConflict());
+      fixtures.update("""
+          INSERT INTO learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, status)
+          SELECT user_id, id, lesson_id, '{}', issued_at, 'in_progress' FROM game_challenges WHERE id=?
+          """, id);
+      mvc.perform(request).andExpect(status().isConflict());
+    }
+    assertEquals(families.size(), fixtures.scalar("SELECT count(*) FROM game_challenges WHERE assignment_id=?", Integer.class, aid));
+  }
+
   @Test void assignmentDeliveryStoresTimeAndEnforcesTheNumberOfStartsPerLesson() throws Exception {
     var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
     var classroom = postJson("/api/instructor/classes", teacher,

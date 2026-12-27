@@ -17,6 +17,7 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -26,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class GraphChallengeService {
     private final AccountService accounts;
+    private final ChallengeIssuance issuance;
     private final MapDifficultyAccess difficultyAccess;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
@@ -33,13 +35,15 @@ public class GraphChallengeService {
     private final MapExerciseCatalog mapExercises;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record IssuedGraphChallenge(String clientAttemptId, int timeLimitSeconds, GraphTrace.Board graph) {
+    public record IssuedGraphChallenge(String clientAttemptId, int timeLimitSeconds, GraphTrace.Board graph,
+                                       String difficulty, Long elapsedSinceIssueMs) {
     }
 
     @Transactional
     public IssuedGraphChallenge issue(Authentication auth, String lessonId, String assignmentId, String client, int level,
                                       boolean randomInput, boolean manualDiscovery, boolean dfsStack, int dfsStackVersion,
-                                      boolean dijkstraNumberLine, boolean dijkstraTraceBack, String exerciseId) {
+                                      boolean dijkstraNumberLine, boolean dijkstraTraceBack, String exerciseId, UUID clientRequestId,
+                                      boolean acceptAssignedDifficulty) {
         if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -54,17 +58,24 @@ public class GraphChallengeService {
             throw ApplicationException.validationFailed("Cấp độ đồ thị không hợp lệ.");
         }
         String userId = accounts.idByEmail(auth.getName());
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
-                .getLessonConfigs().get(lessonId);
-        if (assignmentId == null) difficultyAccess.require(userId, algorithm, GameDifficulty.values()[level]);
-        String difficulty = switch (level) {
-            case 0 -> "easy";
-            case 1 -> "medium";
-            default -> "hard";
-        };
-        String id = portal.id();
+        var request = issuance.open(userId, lessonId, assignmentId, 1, exerciseId, clientRequestId);
+        var requested = GameDifficulty.values()[level];
+        var effective = assignmentId == null ? requested
+                : request.difficultyForClient(lessonId, requested, webBasics || generated && acceptAssignedDifficulty);
+        if (webBasics && effective != GameDifficulty.EASY)
+            throw ApplicationException.validationFailed("Hãy mở bài đồ thị này trên ứng dụng.");
+        String id = request.id();
+        var previous = request.previous();
+        if (previous != null) {
+            var board = portal.decode(previous.getInputJson(), GraphTrace.Board.class);
+            return new IssuedGraphChallenge(id, previous.getTimeLimitSeconds(), generated ? board : null,
+                    previous.getDifficulty(), request.elapsedSinceIssueMs());
+        }
+        if (assignmentId == null) difficultyAccess.require(userId, algorithm, effective);
+        level = effective.ordinal();
+        String difficulty = effective.value();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimitFor(difficulty));
+        int limit = LessonConfiguration.assignmentTimeLimit(request.config()).orElse(lessonConfig.timeLimitFor(difficulty));
         boolean manual = generated && GraphTrace.supportsManualDiscovery(lessonId) && level > 0 && (stackDfs || manualDiscovery);
         var selected = exerciseId == null ? null : mapExercises.require(userId, lessonId, level, assignmentId, exerciseId, lessonConfig);
         if (selected != null && (!generated || selected.path("manualDiscovery").asBoolean() != manual))
@@ -82,7 +93,8 @@ public class GraphChallengeService {
             board = dijkstraNumberLine && generated ? numberLineBoard : new GraphTrace.Board(board.edges(), board.budget());
         }
         challenges.save(new GameChallenge(id, userId, lessonId, assignmentId, difficulty, portal.encode(board), limit, exerciseId));
-        return new IssuedGraphChallenge(id, limit, generated ? board : null);
+        boolean includeDifficulty = clientRequestId != null || assignmentId != null && acceptAssignedDifficulty;
+        return new IssuedGraphChallenge(id, limit, generated ? board : null, includeDifficulty ? difficulty : null, null);
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {

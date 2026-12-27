@@ -170,7 +170,7 @@ class PortalIntegrationTest {
         "status",
         status,
         "due",
-        "2026-12-01",
+        java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3).toString(),
         "lessonIds",
         lessons);
   }

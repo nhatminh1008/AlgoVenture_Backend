@@ -168,6 +168,44 @@ class AssignmentCloseIntegrationTest {
     }
   }
 
+  @Test void classroomLockPausesRecoveryAndCompletionWithoutConsumingAnotherAttempt() throws Exception {
+    try (var data = scenario()) {
+      var admin = login("admin@algoventure.edu", "Admin@Test123");
+      String assignment = data.challenge("Active");
+      String key = UUID.randomUUID().toString();
+      var board = read(graphIssue(data, assignment).param("clientRequestId", key), 201);
+      String attempt = board.path("clientAttemptId").asText();
+      var proof = Map.<String, Object>of("clientAttemptId", attempt, "lessonId", LESSON, "stage", 1,
+          "actions", ROADS, "assignmentId", assignment);
+
+      setLock(admin, data.cid, true);
+      mvc.perform(get("/api/game/me/assignment-lesson-access").header("Authorization", data.token)
+          .param("assignmentId", assignment).param("lessonId", LESSON))
+          .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CLASSROOM_LOCKED"));
+      mvc.perform(graphIssue(data, assignment).param("clientRequestId", key))
+          .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CLASSROOM_LOCKED"));
+      setLock(admin, data.cid, false);
+      var retry = read(graphIssue(data, assignment).param("clientRequestId", key), 201);
+      assertEquals(attempt, retry.path("clientAttemptId").asText());
+      mvc.perform(graphIssue(data, assignment).param("clientRequestId", UUID.randomUUID().toString()))
+          .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CHALLENGE_UNAVAILABLE"));
+
+      setLock(admin, data.cid, true);
+      submit(data, proof).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CLASSROOM_LOCKED"));
+      setLock(admin, data.cid, false);
+      submit(data, proof).andExpect(status().isOk());
+      submit(data, proof).andExpect(status().isOk());
+      assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=?",
+          Integer.class, data.uid, attempt));
+    }
+  }
+
+  private void setLock(MockHttpSession admin, String classId, boolean locked) throws Exception {
+    mvc.perform(put("/api/admin/classes/{id}/lock", classId).session(admin).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(Map.of("locked", locked))))
+        .andExpect(status().isOk());
+  }
+
   @Test void closedChallengePreservesResultAndRejectsNewCompletionAndLogEvents() throws Exception {
     try (var data = scenario()) {
       String id = data.challenge("Active");
@@ -361,6 +399,66 @@ class AssignmentCloseIntegrationTest {
     }
   }
 
+  @Test void insertionLaunchWaitsForDeliveryBeforeLockingTheAlgorithm() throws Exception {
+    try (var data = scenario(); var pool = Executors.newFixedThreadPool(2)) {
+      String id = read(jsonPost("/api/instructor/assignments", Map.of("classId", data.cid,
+          "title", "Insertion " + data.cid, "description", "", "status", "Active",
+          "due", LocalDate.now().plusDays(7), "lessonIds", List.of("insertion")))
+          .session(data.teacher).with(csrf()), 201).path("id").asText();
+      var locked = new CountDownLatch(1);
+      var release = new CountDownLatch(1);
+      var blocker = new AtomicInteger();
+      var delivery = pool.submit(() -> transaction.executeWithoutResult(ignored -> {
+        // A delivery holds the classroom while checking the algorithms it will publish.
+        blocker.set(jdbc.queryForObject("SELECT pg_backend_pid() FROM classrooms WHERE id=? FOR UPDATE",
+            Integer.class, data.cid));
+        locked.countDown();
+        try {
+          assertTrue(release.await(15, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException(e);
+        }
+        assertEquals("insertion", jdbc.queryForObject(
+            "SELECT id FROM algorithms WHERE id='insertion' FOR SHARE NOWAIT", String.class));
+      }));
+      try {
+        assertTrue(locked.await(10, TimeUnit.SECONDS));
+        String versionCount = "SELECT count(*) FROM lesson_scoring_versions";
+        int versionsBefore = jdbc.queryForObject(versionCount, Integer.class);
+        var issue = pool.submit(() -> transaction.execute(status -> {
+          // First issuance may create a global scoring version. Keep it local to this lock test.
+          status.setRollbackOnly();
+          try {
+            return httpStatus(mvc.perform(post("/api/game/me/sort-challenges")
+                .header("Authorization", data.token).param("lessonId", "insertion").param("assignmentId", id)
+                .param("clientRequestId", UUID.randomUUID().toString())));
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+        }));
+        waitForBlockedRequest(blocker.get(), issue);
+        release.countDown();
+        delivery.get(10, TimeUnit.SECONDS);
+        assertEquals(201, issue.get(10, TimeUnit.SECONDS));
+        assertEquals(versionsBefore, jdbc.queryForObject(versionCount, Integer.class));
+      } finally {
+        release.countDown();
+      }
+    }
+  }
+
+  private void waitForBlockedRequest(int blocker, java.util.concurrent.Future<?> request) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+    while (System.nanoTime() < deadline && !request.isDone()) {
+      if (Boolean.TRUE.equals(jdbc.queryForObject("""
+          SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
+          """, Boolean.class, blocker))) return;
+      Thread.sleep(25);
+    }
+    fail("The other HTTP request must be blocked by the first database transaction");
+  }
+
   private void race(boolean closeFirst, Callable<Integer> close, Callable<Integer> submit, int success) throws Exception {
     var firstApplied = new CountDownLatch(1);
     var release = new CountDownLatch(1);
@@ -380,16 +478,7 @@ class AssignmentCloseIntegrationTest {
       }));
       assertTrue(firstApplied.await(10, TimeUnit.SECONDS));
       var second = pool.submit(closeFirst ? submit : close);
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-      boolean waiting = false;
-      while (System.nanoTime() < deadline && !second.isDone()) {
-        waiting = Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
-            """, Boolean.class, blocker.get()));
-        if (waiting) break;
-        Thread.sleep(25);
-      }
-      assertTrue(waiting, "The other HTTP request must be blocked by the first database transaction");
+      waitForBlockedRequest(blocker.get(), second);
       release.countDown();
       assertEquals(closeFirst ? 204 : success, first.get(10, TimeUnit.SECONDS));
       assertEquals(closeFirst ? 409 : 204, second.get(10, TimeUnit.SECONDS));

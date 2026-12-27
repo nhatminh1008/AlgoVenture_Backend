@@ -5,7 +5,6 @@ import edu.algoventure.domain.game.SortOrder;
 
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.domain.game.LessonConfiguration;
-import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.dto.response.*;
 import edu.algoventure.enums.GameDifficulty;
 import edu.algoventure.enums.UserRole;
@@ -53,7 +52,7 @@ public class InstructorPreviewService {
         String archivedAt = classroom.getArchivedAt() == null ? null : classroom.getArchivedAt().toInstant().toString();
         var result = new ArrayList<LearnerAssignmentResponse>();
         assignments.findAllByClassId(classId).stream().filter(a -> archivedAt != null || a.getArchivedAt() == null)
-            .forEach(a -> result.add(withArchive(challenge(portal.assignment(a), false), archivedAt)));
+            .forEach(a -> result.add(withArchive(challenge(portal.assignment(a), null), archivedAt)));
         quizzes.findAllByClassIdInOrderByCreatedAt(List.of(classId)).stream().filter(q -> archivedAt != null || q.getArchivedAt() == null)
             .forEach(q -> result.add(withArchive(quiz(portal.quiz(q)), archivedAt)));
         return List.copyOf(result);
@@ -64,20 +63,23 @@ public class InstructorPreviewService {
         var assignment = assignments.findById(id);
         LearnerAssignmentResponse content;
         String archivedAt;
+        List<LessonRuleResponse> rules;
         if (assignment.isPresent()) {
             var row = assignment.get();
             var classroom = requireClass(owner, row.getClassId());
             archivedAt = classroom.getArchivedAt() == null ? null : classroom.getArchivedAt().toInstant().toString();
             if (archivedAt == null && row.getArchivedAt() != null) throw new ResourceNotFoundException();
-            content = challenge(portal.assignment(row), true);
+            rules = game.lessonRules();
+            content = challenge(portal.assignment(row), rules);
         } else {
             var row = quizzes.findById(id).orElseThrow(ResourceNotFoundException::new);
             var classroom = requireClass(owner, row.getClassId());
             archivedAt = classroom.getArchivedAt() == null ? null : classroom.getArchivedAt().toInstant().toString();
             if (archivedAt == null && row.getArchivedAt() != null) throw new ResourceNotFoundException();
             content = quiz(portal.quiz(row));
+            rules = game.lessonRules();
         }
-        return new Preview(withArchive(content, archivedAt), game.lessonRules());
+        return new Preview(withArchive(content, archivedAt), rules);
     }
 
     private LearnerAssignmentResponse withArchive(LearnerAssignmentResponse row, String archivedAt) {
@@ -88,20 +90,26 @@ public class InstructorPreviewService {
             row.getMaxAttempts(), row.getAllowRetake(), row.getStartedLessonStages());
     }
 
-    private LearnerAssignmentResponse challenge(AssignmentResponse assignment, boolean resolveInputs) {
+    private LearnerAssignmentResponse challenge(AssignmentResponse assignment, List<LessonRuleResponse> rules) {
         Map<String, Map<String, Object>> configs = new LinkedHashMap<>(assignment.getLessonConfigs());
-        if (resolveInputs) {
-            var rules = game.lessonRules();
+        if (rules != null) {
             for (String lesson : assignment.getLessonIds()) {
                 boolean collection = CollectionTrace.supports(lesson);
-                if (!collection && !"bubble".equals(lesson) && !SortTrace.supports(lesson)) continue;
+                boolean searchOrGraph = LessonConfiguration.isSearchOrGraph(lesson);
+                if (!searchOrGraph && !AssignmentService.supportsCustomGameplay(lesson)) continue;
                 var custom = configs.get(lesson);
-                var difficulty = collection ? CollectionChallengeService.assignedDifficulty(lesson, custom)
+                var difficulty = searchOrGraph ? LessonConfiguration.assignedSearchOrGraphDifficulty(lesson, custom)
+                    : collection ? CollectionChallengeService.assignedDifficulty(lesson, custom)
                     : custom == null ? GameDifficulty.HARD
                     : GameDifficulty.fromValue(Objects.toString(custom.get("difficulty"), "easy"));
-                int defaultLimit = rules.stream().filter(r -> r.getId().equals(lesson))
-                    .mapToInt(LessonRuleResponse::getTimeLimit).findFirst().orElse(LessonConfiguration.DEFAULT_TIME_SECONDS);
+                var rule = rules.stream().filter(r -> r.getId().equals(lesson)).findFirst().orElse(null);
+                int defaultLimit = rule == null ? LessonConfiguration.DEFAULT_TIME_SECONDS
+                    : rule.getTimeLimitsByDifficulty().getOrDefault(difficulty.value(), rule.getTimeLimit());
                 int limit = LessonConfiguration.assignmentTimeLimit(custom).orElse(defaultLimit);
+                if (searchOrGraph) {
+                    configs.put(lesson, Map.of("difficulty", difficulty.value(), "timeLimitSeconds", limit));
+                    continue;
+                }
                 Object input = custom == null || collection && !CollectionTrace.supportsCustomInput(lesson) ? null : custom.get("input");
                 if (input == null)
                     input = collection ? CollectionChallengeService.createInput(difficulty)
@@ -111,8 +119,7 @@ public class InstructorPreviewService {
                 resolved.put("timeLimitSeconds", limit);
                 resolved.put("input", input);
                 if (SortOrder.supports(lesson)) {
-                    String policy = rules.stream().filter(r -> r.getId().equals(lesson))
-                        .map(LessonRuleResponse::getSortOrder).filter(Objects::nonNull).findFirst().orElse("random");
+                    String policy = rule == null ? "random" : rule.getSortOrder();
                     resolved.put("sortOrder", SortOrder.resolve(policy, custom));
                 }
                 configs.put(lesson, resolved);

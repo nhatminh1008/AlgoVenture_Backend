@@ -35,13 +35,16 @@ public class GlobalExceptionHandler {
         HttpStatus status = switch (exception.getError()) {
             case VALIDATION_FAILED -> HttpStatus.BAD_REQUEST;
             case RESOURCE_NOT_FOUND -> HttpStatus.NOT_FOUND;
-            case RESOURCE_CONFLICT -> HttpStatus.CONFLICT;
+            case RESOURCE_CONFLICT, CLASSROOM_LOCKED, CHALLENGE_UNAVAILABLE -> HttpStatus.CONFLICT;
             case AUTHENTICATION_FAILED -> HttpStatus.UNAUTHORIZED;
             case ACCESS_DENIED -> HttpStatus.FORBIDDEN;
             case RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS;
             case SERVICE_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
         };
-        String code = exception instanceof AccountStatusException accountStatus ? accountStatus.getCode() : null;
+        String code = switch (exception.getError()) {
+            case CLASSROOM_LOCKED, CHALLENGE_UNAVAILABLE -> exception.getError().name();
+            default -> exception instanceof AccountStatusException accountStatus ? accountStatus.getCode() : null;
+        };
         return ResponseEntity.status(status)
                 .body(new ApiErrorResponse(exception.getMessage(), exception.getFields(), code));
     }

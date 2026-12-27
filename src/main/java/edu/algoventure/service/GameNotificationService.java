@@ -67,19 +67,21 @@ public class GameNotificationService {
                        and a.archived_at is null and cl.archived_at is null
                 ), latest_play as (
                     select distinct on (s.id, s.lesson) s.id, s.lesson, p.user_id, p.client_attempt_id,
-                           p.status, p.event_count, p.started_at
+                           p.status, p.event_count
                       from assigned s join learning_attempts p on p.user_id = s.user_id and p.lesson_id = s.lesson
                        and p.metadata::jsonb->>'assignmentId' = s.id
-                     where not s.completed and p.metadata::jsonb->>'source' = 'classroom'
+                      left join game_challenges g on g.id = coalesce(p.metadata::jsonb->>'serverChallengeId', p.client_attempt_id)
+                        and g.user_id = p.user_id and g.lesson_id = p.lesson_id and g.assignment_id = s.id
+                      where not s.completed and p.metadata::jsonb->>'source' = 'classroom'
                        and p.metadata::jsonb->>'mode' = 'play'
                        and coalesce(p.metadata::jsonb->>'activity', 'minigame') = 'minigame'
-                     order by s.id, s.lesson, p.started_at desc, p.client_attempt_id desc
+                     order by s.id, s.lesson, coalesce(g.issued_at, p.received_at) desc, p.received_at desc, p.client_attempt_id desc
                 )
                 select class_id, id, title, due, due_time, null as lesson, 'assignment_completed' as kind, max(completed_at) as at,
                        null as client_attempt_id
                   from assigned group by class_id, id, title, due, due_time having bool_and(completed)
                 union all
-                select s.class_id, s.id, s.title, s.due, s.due_time, p.lesson, 'lesson_timed_out', event.occurred_at,
+                select s.class_id, s.id, s.title, s.due, s.due_time, p.lesson, 'lesson_timed_out', event.received_at,
                        p.client_attempt_id
                   from latest_play p join assigned s on s.id = p.id and s.lesson = p.lesson
                   join learning_interactions event on event.user_id = p.user_id
@@ -103,20 +105,21 @@ public class GameNotificationService {
     private List<GameNotification> latestMapResult(String userId) {
         return jdbc.query("""
                 with latest as (
-                    select user_id, client_attempt_id, lesson_id, event_count, status, metadata::jsonb as meta
-                      from learning_attempts
-                     where user_id = ? and metadata::jsonb->>'source' = 'map'
-                       and metadata::jsonb->>'mode' = 'play' and metadata::jsonb->>'assignmentId' is null
-                       and coalesce(metadata::jsonb->>'activity', 'minigame') = 'minigame'
-                       and coalesce(metadata::jsonb->>'guestImported', 'false') = 'false'
-                     order by started_at desc, client_attempt_id desc limit 1
+                    select a.user_id, a.client_attempt_id, a.lesson_id, a.event_count, a.status,
+                           g.id as challenge, g.difficulty, g.input_json::jsonb->>'mapStage' as map_stage
+                      from learning_attempts a
+                      left join game_challenges g on g.id = coalesce(a.metadata::jsonb->>'serverChallengeId', a.client_attempt_id)
+                       and g.user_id = a.user_id and g.lesson_id = a.lesson_id and g.assignment_id is null
+                     where a.user_id = ? and a.metadata::jsonb->>'source' = 'map'
+                       and a.metadata::jsonb->>'mode' = 'play' and a.metadata::jsonb->>'assignmentId' is null
+                       and coalesce(a.metadata::jsonb->>'activity', 'minigame') = 'minigame'
+                       and coalesce(a.metadata::jsonb->>'guestImported', 'false') = 'false'
+                     order by coalesce(g.issued_at, a.received_at) desc, a.received_at desc, a.client_attempt_id desc limit 1
                 )
-                select p.client_attempt_id, p.lesson_id, p.status, g.difficulty, g.input_json::jsonb->>'mapStage' as map_stage
+                select p.client_attempt_id, p.lesson_id, p.status, p.difficulty, p.map_stage
                   from latest p join learning_interactions e on e.user_id = p.user_id
                        and e.client_attempt_id = p.client_attempt_id and e.sequence_no = p.event_count
-                  join game_challenges g on g.id = coalesce(p.meta->>'serverChallengeId', p.client_attempt_id)
-                       and g.user_id = p.user_id and g.lesson_id = p.lesson_id and g.assignment_id is null
-                 where e.kind = p.status and p.status in ('completed','timed_out')
+                 where p.challenge is not null and e.kind = p.status and p.status in ('completed','timed_out')
                    and e.evaluation::jsonb->'attemptOutcome' @> '{"schemaVersion":1,"verified":true}'::jsonb
                    and e.evaluation::jsonb#>>'{attemptOutcome,status}' = p.status
                 """, (r, i) -> new GameNotification(null, null, null, r.getString("lesson_id"),

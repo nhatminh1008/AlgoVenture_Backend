@@ -14,6 +14,7 @@ import edu.algoventure.repository.AlgorithmRepository;
 import edu.algoventure.repository.GameChallengeRepository;
 
 import java.util.List;
+import java.util.UUID;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -24,12 +25,14 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class MatrixChallengeService {
     private final AccountService accounts;
+    private final ChallengeIssuance issuance;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
     private final GameChallengeRepository challenges;
 
     public record IssuedMatrixChallenge(String clientAttemptId, List<MatrixTrace.Board> boards, int timeLimitSeconds,
-                                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
+                                        @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits,
+                                  @JsonInclude(JsonInclude.Include.NON_NULL) Long elapsedSinceIssueMs) {
     }
 
     private record MatrixDeck(List<MatrixTrace.Board> boards,
@@ -37,21 +40,26 @@ public class MatrixChallengeService {
     }
 
     @Transactional
-    public IssuedMatrixChallenge issue(Authentication authentication, String lessonId, String assignmentId, boolean stageTimers) {
+    public IssuedMatrixChallenge issue(Authentication authentication, String lessonId, String assignmentId, boolean stageTimers, UUID clientRequestId) {
         if (!MatrixTrace.supports(lessonId)) throw new ResourceNotFoundException();
         var algorithm = algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
                 .orElseThrow(ResourceNotFoundException::new);
         String userId = accounts.idByEmail(authentication.getName());
-        var assignmentConfig = assignmentId == null ? null : portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, 1)
-                .getLessonConfigs().get(lessonId);
+        var request = issuance.open(userId, lessonId, assignmentId, 1, null, clientRequestId);
+        String id = request.id();
+        var previous = request.previous();
+        if (previous != null) {
+            var deck = portal.decode(previous.getInputJson(), MatrixDeck.class);
+            return new IssuedMatrixChallenge(id, deck.boards(), previous.getTimeLimitSeconds(),
+                    deck.stageTimeLimits(), request.elapsedSinceIssueMs());
+        }
         var boards = MatrixTrace.issue(lessonId);
-        String attemptId = portal.id();
         var lessonConfig = LessonConfiguration.from(portal.decode(algorithm.getConfig(), JsonNode.class));
-        int limit = LessonConfiguration.assignmentTimeLimit(assignmentConfig).orElse(lessonConfig.timeLimit());
+        int limit = LessonConfiguration.assignmentTimeLimit(request.config()).orElse(lessonConfig.timeLimit());
         var stageTimeLimits = lessonConfig.mapStageTimeLimits(stageTimers, assignmentId);
-        challenges.save(new GameChallenge(attemptId, userId, lessonId, assignmentId,
+        challenges.save(new GameChallenge(id, userId, lessonId, assignmentId,
                 GameDifficulty.EASY.value(), portal.encode(new MatrixDeck(boards, stageTimeLimits)), limit));
-        return new IssuedMatrixChallenge(attemptId, boards, limit, stageTimeLimits);
+        return new IssuedMatrixChallenge(id, boards, limit, stageTimeLimits, null);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {

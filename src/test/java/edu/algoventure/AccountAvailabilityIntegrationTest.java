@@ -210,6 +210,40 @@ class AccountAvailabilityIntegrationTest {
         assertEquals(original, db.scalar("SELECT name FROM algorithms WHERE id='bubble'", String.class));
     }
 
+    @Test
+    void userPagesFilterBeforePagingAndKeepLegacyList() throws Exception {
+        var admin = login("admin@algoventure.edu", "Admin@Test123");
+        for (int i = 0; i < 3; i++) {
+            String id = UUID.randomUUID().toString();
+            accounts.create(id, "paged-" + i + "@example.test", "Đức Paged Learners", "unused",
+                    i == 2 ? UserRole.INSTRUCTOR : UserRole.LEARNER, UserStatus.ACTIVE);
+            if (i == 0) accounts.initializeUsername(id, "paged_user");
+        }
+        mvc.perform(get("/api/admin/users").session(admin).param("page", "0").param("size", "1")
+                        .param("q", "đỨc paged").param("role", "learner"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].name").value("Đức Paged Learners"));
+        var first = read(get("/api/admin/users").session(admin).param("page", "0").param("size", "1")
+                .param("q", " PAGED LEARNERS ").param("role", "Learner"), null, 200);
+        assertEquals(2, first.path("total").asInt());
+        assertEquals(2, first.path("totalPages").asInt());
+        assertEquals(1, first.path("items").size());
+        var second = read(get("/api/admin/users").session(admin).param("page", "1").param("size", "1")
+                .param("q", "paged-").param("role", "learner"), null, 200);
+        assertEquals(1, second.path("page").asInt());
+        assertNotEquals(first.at("/items/0/id"), second.at("/items/0/id"));
+        assertEquals("learner", second.at("/items/0/role").asText());
+        mvc.perform(get("/api/admin/users").session(admin).param("page", "0").param("q", "PAGED_USER"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].username").value("paged_user"));
+        mvc.perform(get("/api/admin/users").session(admin).param("page", "0").param("q", "%"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/api/admin/users").session(admin).param("page", "-1")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/admin/users").session(admin).param("page", "0").param("size", "51")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/admin/users").session(admin).param("page", "0").param("role", "unknown")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/admin/users").session(admin)).andExpect(status().isOk()).andExpect(jsonPath("$").isArray());
+    }
+
     private MockHttpServletRequestBuilder issue(String lesson, int level) {
         String difficulty = new String[]{"easy", "medium", "hard"}[level];
         if (lesson.equals("bubble")) return post("/api/game/me/bubble-challenges").param("difficulty", difficulty);

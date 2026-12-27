@@ -2,6 +2,7 @@ package edu.algoventure.controller;
 
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.InstructorStateResponse;
+import edu.algoventure.dto.response.StudentResultsResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
@@ -108,6 +109,13 @@ public class InstructorController {
     @GetMapping("/state")
     public ResponseEntity<InstructorStateResponse> getInstructorState(Authentication authentication) {
         return ResponseEntity.ok(instructorService.state(authentication));
+    }
+
+    @GetMapping("/student-results")
+    public ResponseEntity<StudentResultsResponse> getStudentResults(Authentication authentication,
+            @RequestParam(required = false) String classId) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(instructorService.studentResults(authentication, classId));
     }
 
     // Lấy chương trình học dùng khi soạn bài.

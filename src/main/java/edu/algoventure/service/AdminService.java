@@ -9,6 +9,7 @@ import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
 import edu.algoventure.dto.response.AdminClassroomPage;
+import edu.algoventure.dto.response.AdminUserPage;
 import edu.algoventure.dto.response.AuditLogPage;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
@@ -29,6 +30,7 @@ public interface AdminService {
     String actor(Authentication a);
 
     List<AccountResponse> allUsers();
+    AdminUserPage userPage(int page, int size, String query, UserRole role);
 
     AccountResponse createUser(Authentication a, CreateUserRequest v);
 

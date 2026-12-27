@@ -18,6 +18,17 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
     @Query(value = "select id from app_users where email=:email for update", nativeQuery = true)
     Optional<String> lockUploadOwner(String email);
 
+    // A gameplay retry can use a new log ID while referencing the original deck.
+    @Query(value = """
+            select exists (
+                select 1 from learning_attempts
+                where user_id = :userId and (client_attempt_id = :challengeId
+                    or (lesson_id = :lessonId and
+                        jsonb_extract_path_text(cast(metadata as jsonb), 'serverChallengeId') = :challengeId))
+            )
+            """, nativeQuery = true)
+    boolean hasLogForChallenge(String userId, String lessonId, String challengeId);
+
     String PRACTICE_ATTEMPT_FIELDS = """
             select client_attempt_id as id, lesson_id as "lessonId", received_at as "receivedAt", status,
                    coalesce(jsonb_extract_path_text(cast(metadata as jsonb), 'activity') = 'supplementary', false) as supplementary

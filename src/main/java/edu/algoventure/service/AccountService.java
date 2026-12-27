@@ -7,6 +7,8 @@ import edu.algoventure.dto.response.AccountResponse;
 
 import java.time.LocalDate;
 import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 public interface AccountService {
     AccountResponse authenticate(String identifier, String password);
@@ -22,6 +24,7 @@ public interface AccountService {
     boolean existsByEmail(String email);
 
     List<AccountResponse> all();
+    Page<AccountResponse> search(String query, UserRole role, Pageable pageable);
 
     void create(String id, String email, String name, String passwordHash, UserRole role, UserStatus status);
 

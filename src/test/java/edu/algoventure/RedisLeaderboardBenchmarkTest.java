@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import edu.algoventure.cache.RedisCacheProperties;
 import edu.algoventure.leaderboard.LeaderboardPeriod;
 import edu.algoventure.leaderboard.LeaderboardSource;
 
@@ -182,15 +183,23 @@ SELECT user_id,lesson_id,stage,max(time_score) FROM game_stage_scores
 WHERE ranked GROUP BY user_id,lesson_id,stage
 """,
                             String.class));
-            var queryField = LeaderboardSource.class.getDeclaredField("QUERY");
+            // With Redis off the API reads the ranked page directly. With Redis on
+            // the full query is used only when rebuilding the projection.
+            boolean rebuild = context.getBean(RedisCacheProperties.class).isEnabled();
+            var queryField = LeaderboardSource.class.getDeclaredField(rebuild ? "QUERY" : "STANDINGS");
             queryField.setAccessible(true);
-            String query = ((String) queryField.get(null)).formatted("", "");
+            String query = (String) queryField.get(null);
+            Object[] parameters = rebuild
+                    ? new Object[] {Timestamp.from(LeaderboardPeriod.start(Instant.now()))}
+                    : new Object[] {Timestamp.from(Instant.EPOCH), 100, "redis-bench-00001"};
+            if (rebuild) query = query.formatted("", "");
+            result.put("sourceOperation", rebuild ? "projection-rebuild" : "standings");
             result.put(
                     "sourceExplain",
                     jdbc.queryForList(
                             "EXPLAIN (ANALYZE,BUFFERS,FORMAT TEXT) " + query,
                             String.class,
-                            Timestamp.from(LeaderboardPeriod.start(Instant.now()))));
+                            parameters));
             Path out = Path.of("target", "redis-benchmark-" + result.get("phase") + ".json");
             Files.writeString(
                     out, json.writerWithDefaultPrettyPrinter().writeValueAsString(result));

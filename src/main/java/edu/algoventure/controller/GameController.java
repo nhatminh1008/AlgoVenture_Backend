@@ -166,9 +166,12 @@ public class GameController {
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
             @Parameter(schema = @Schema(implementation = GameDifficulty.class))
             @RequestParam(defaultValue = "hard") String difficulty,
-            @RequestParam(required = false) String exerciseId) {
+            @RequestParam(required = false) String exerciseId,
+            @RequestParam(defaultValue = "false") boolean acceptAssignedDifficulty,
+            @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(searchChallenges.issue(authentication, lessonId, assignmentId, parseDifficulty(difficulty), exerciseId));
+                .body(searchChallenges.issue(authentication, lessonId, assignmentId, parseDifficulty(difficulty),
+                        exerciseId, clientRequestId, acceptAssignedDifficulty));
     }
 
     @GetMapping("/me/next-play")
@@ -184,9 +187,10 @@ public class GameController {
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
             @RequestParam(required = false) String difficulty, @RequestParam(defaultValue = "false") boolean positioning,
             @RequestParam(defaultValue = "false") boolean ordering,
-            @RequestParam(defaultValue = "1") int collectionRulesVersion, @RequestParam(required = false) String exerciseId) {
+            @RequestParam(defaultValue = "1") int collectionRulesVersion, @RequestParam(required = false) String exerciseId,
+            @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty, positioning, ordering, collectionRulesVersion, exerciseId));
+                .body(collectionChallenges.issue(authentication, lessonId, assignmentId, difficulty, positioning, ordering, collectionRulesVersion, exerciseId, clientRequestId));
     }
 
     // Cấp đề thử thách đồ thị cho người chơi.
@@ -200,10 +204,13 @@ public class GameController {
                                                                                           @RequestParam(defaultValue = "1") int dfsStackVersion,
                                                                                           @RequestParam(defaultValue = "false") boolean dijkstraNumberLine,
                                                                                           @RequestParam(defaultValue = "true") boolean dijkstraTraceBack,
-            @RequestParam(required = false) String exerciseId) {
+            @RequestParam(required = false) String exerciseId,
+            @RequestParam(defaultValue = "false") boolean acceptAssignedDifficulty,
+            @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(graphChallenges.issue(authentication, lessonId, assignmentId, client, level, randomInput,
-                        manualDiscovery, dfsStack, dfsStackVersion, dijkstraNumberLine, dijkstraTraceBack, exerciseId));
+                        manualDiscovery, dfsStack, dfsStackVersion, dijkstraNumberLine, dijkstraTraceBack,
+                        exerciseId, clientRequestId, acceptAssignedDifficulty));
     }
 
     // Cấp đề thử thách sắp xếp cho người chơi.
@@ -212,9 +219,10 @@ public class GameController {
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
             @Parameter(schema = @Schema(implementation = GameDifficulty.class))
             @RequestParam(defaultValue = "hard") String difficulty,
-            @RequestParam(required = false) String exerciseId) {
+            @RequestParam(required = false) String exerciseId,
+            @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(sortChallenges.issue(authentication, lessonId, assignmentId, parseDifficulty(difficulty), exerciseId));
+                .body(sortChallenges.issue(authentication, lessonId, assignmentId, parseDifficulty(difficulty), exerciseId, clientRequestId));
     }
 
     // Cấp đề thử thách tuyến đường trên danh sách liên kết.
@@ -222,9 +230,10 @@ public class GameController {
     public ResponseEntity<LinkedRouteChallengeService.IssuedLinkedRoute> issueLinkedRoute(Authentication authentication,
                                                                                           @RequestParam String lessonId, @RequestParam int stage, @RequestParam(required = false) String assignmentId,
                                                                                           @RequestParam(defaultValue = "false") boolean randomInput,
-            @RequestParam(required = false) String exerciseId) {
+            @RequestParam(required = false) String exerciseId,
+            @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(linkedRoutes.issue(authentication, lessonId, stage, assignmentId, randomInput, exerciseId));
+                .body(linkedRoutes.issue(authentication, lessonId, stage, assignmentId, randomInput, exerciseId, clientRequestId));
     }
 
     // Cấp đề thử thách duyệt cây cho người chơi.
@@ -234,19 +243,21 @@ public class GameController {
             @RequestParam(defaultValue = "false") boolean includeNodes,
             @RequestParam(defaultValue = "false") boolean randomRules,
             @RequestParam(defaultValue = "false") boolean stageTimers,
-            @RequestParam(defaultValue = "0") int treeActionVersion) {
+            @RequestParam(defaultValue = "0") int treeActionVersion,
+            @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(treeTraversals.issue(authentication, lessonId, client, assignmentId, includeNodes, randomRules,
-                        stageTimers, treeActionVersion));
+                        stageTimers, treeActionVersion, clientRequestId));
     }
 
     // Cấp đề thử thách thao tác trên cây.
     @PostMapping("/me/tree-work-challenges")
     public ResponseEntity<TreeWorkChallengeService.IssuedTreeWork> issueTreeWork(Authentication authentication,
             @RequestParam String lessonId, @RequestParam(required = false) String assignmentId,
-            @RequestParam(defaultValue = "false") boolean stageTimers) {
+            @RequestParam(defaultValue = "false") boolean stageTimers,
+            @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(treeWork.issue(authentication, lessonId, assignmentId, stageTimers));
+                .body(treeWork.issue(authentication, lessonId, assignmentId, stageTimers, clientRequestId));
     }
 
     // Cấp đề thử thách ma trận cho người chơi.
@@ -254,9 +265,10 @@ public class GameController {
     public ResponseEntity<MatrixChallengeService.IssuedMatrixChallenge> issueMatrixChallenge(
             Authentication authentication, @RequestParam String lessonId,
             @RequestParam(required = false) String assignmentId,
-            @RequestParam(defaultValue = "false") boolean stageTimers) {
+            @RequestParam(defaultValue = "false") boolean stageTimers,
+            @RequestParam(required = false) UUID clientRequestId) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(matrixChallenges.issue(authentication, lessonId, assignmentId, stageTimers));
+                .body(matrixChallenges.issue(authentication, lessonId, assignmentId, stageTimers, clientRequestId));
     }
 
     // Lấy chương trình học hiển thị trong game.

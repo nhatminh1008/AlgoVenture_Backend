@@ -20,6 +20,51 @@ public class LeaderboardSource {
     public record Player(
             String id, String name, String avatar, String avatarImage, long allTime, long weekly) {}
 
+    public record Standing(
+            String id, String name, String avatar, String avatarImage, long score, int rank) {}
+
+    static final int PAGE_SIZE = 100;
+
+    // Rank only IDs and scores. Load profile images after selecting the page and the caller.
+    private static final String STANDINGS =
+            """
+WITH stage_bests AS (
+    SELECT user_id, lesson_id, stage, max(time_score) AS best
+    FROM game_stage_scores
+    WHERE ranked AND earned_at >= ?
+    GROUP BY user_id, lesson_id, stage
+), scores AS (
+    SELECT user_id, sum(best) AS score FROM stage_bests GROUP BY user_id
+), ranked_players AS (
+    SELECT u.id, coalesce(s.score, 0) AS score,
+           row_number() OVER (ORDER BY coalesce(s.score, 0) DESC, u.id COLLATE "C") AS position
+    FROM app_users u LEFT JOIN scores s ON s.user_id = u.id
+    WHERE u.role = 2 AND u.status = 0 AND u.game_id IS NOT NULL
+), selected AS MATERIALIZED (
+    SELECT id, score, position FROM ranked_players WHERE position <= ? OR id = ?
+)
+SELECT s.id, u.display_name, u.avatar, u.avatar_image, s.score, s.position
+FROM selected s JOIN app_users u ON u.id = s.id ORDER BY s.position
+""";
+
+    public List<Standing> standings(String user, String period, Instant now) {
+        meters.counter("algoventure.leaderboard.source.queries", "scope", "standings").increment();
+        var start = "weekly".equals(period) ? LeaderboardPeriod.start(now) : Instant.EPOCH;
+        return jdbc.query(
+                STANDINGS,
+                (rs, n) ->
+                        new Standing(
+                                rs.getString(1),
+                                rs.getString(2),
+                                rs.getString(3),
+                                rs.getString(4),
+                                rs.getLong(5),
+                                rs.getInt(6)),
+                Timestamp.from(start),
+                PAGE_SIZE,
+                user);
+    }
+
     private static final String QUERY =
             """
 WITH stage_bests AS MATERIALIZED (

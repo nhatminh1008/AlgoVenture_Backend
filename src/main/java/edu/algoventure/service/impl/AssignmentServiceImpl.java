@@ -31,6 +31,8 @@ import edu.algoventure.service.AssignmentService;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.PortalService;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
@@ -83,10 +85,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     boolean delivering = request.getStatus() == AssignmentStatus.ACTIVE;
     if (request.getDueTime() != null && request.getDue() == null)
       throw ApplicationException.validationFailed("Select a date before setting a deadline time.");
-    if (delivering && request.getDueTime() != null && ClassroomDeadline.expired(request.getDue(), request.getDueTime(), Instant.now()))
-      throw ApplicationException.validationFailed("The deadline must be in the future.");
-    if (delivering && request.getDue() == null)
-      throw ApplicationException.validationFailed("Hãy đặt hạn hoàn thành trước khi giao bài.");
+    if (delivering) requireFutureDeadline(request.getDue(), request.getDueTime());
     if (request.getStatus() == AssignmentStatus.CLOSED) throw ApplicationException.validationFailed("Chỉ có thể lưu bản nháp hoặc giao bài.");
     var lessonRows = delivering ? requirePublished(request.getLessonIds()) : algorithms.findAllById(configs.keySet());
     validateStartingOrder(configs, lessonRows, false);
@@ -188,13 +187,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     if (template.getArchivedAt() != null) throw new ResourceNotFoundException();
     if (classroom.getArchivedAt() != null)
       throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
-    var now = Instant.now();
-    if (ClassroomDeadline.expired(request.due(), request.dueTime(), now)) {
-      var fields = ClassroomDeadline.expired(request.due(), now)
-          ? Map.of("due", "Ngày hết hạn đã qua. Hãy chọn hôm nay hoặc một ngày sau đó.")
-          : Map.of("dueTime", "Giờ hết hạn phải sau thời điểm hiện tại (UTC+7).");
-      throw ApplicationException.validationFailed("Hạn hoàn thành không thể ở quá khứ.", fields);
-    }
+    requireFutureDeadline(request.due(), request.dueTime());
     if (recipientUserIds.isEmpty() || recipientUserIds.size() != request.recipientUserIds().size()
         || !new HashSet<>(enrolledUserIds(classroomId)).containsAll(recipientUserIds)) {
       throw ApplicationException.validationFailed("Hãy chọn sinh viên hiện thuộc lớp để giao bài.");
@@ -217,6 +210,17 @@ public class AssignmentServiceImpl implements AssignmentService {
     assignments.saveAndFlush(assignment);
     auditService.log(instructorId, "assignment.deliver");
     return portal.assignment(assignment);
+  }
+
+  private static void requireFutureDeadline(LocalDate due, LocalTime dueTime) {
+    if (due == null) throw ApplicationException.validationFailed("Hãy đặt hạn hoàn thành trước khi giao bài.");
+    var now = Instant.now();
+    if (ClassroomDeadline.expired(due, dueTime, now)) {
+      var fields = ClassroomDeadline.expired(due, now)
+          ? Map.of("due", "Ngày hết hạn đã qua. Hãy chọn hôm nay hoặc một ngày sau đó.")
+          : Map.of("dueTime", "Giờ hết hạn phải sau thời điểm hiện tại (UTC+7).");
+      throw ApplicationException.validationFailed("Hạn hoàn thành không thể ở quá khứ.", fields);
+    }
   }
 
   private List<Algorithm> requirePublished(List<String> lessonIds) {

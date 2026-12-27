@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -77,6 +79,12 @@ public class AccountServiceImpl implements AccountService {
 
     public List<AccountResponse> all() {
         return accounts.findAllByOrderByJoinedDesc().stream().map(this::publicAccount).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<AccountResponse> search(String query, UserRole role, Pageable pageable) {
+        return accounts.search(query, role == null ? null : role.code(), pageable).map(this::publicAccount);
     }
 
     /**

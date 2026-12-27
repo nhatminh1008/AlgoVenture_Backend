@@ -11,6 +11,7 @@ import edu.algoventure.dto.response.InsertionScoringVersion;
 import edu.algoventure.dto.response.SystemSettingsResponse;
 import edu.algoventure.dto.response.AdminAnalyticsResponse;
 import edu.algoventure.dto.response.AdminClassroomPage;
+import edu.algoventure.dto.response.AdminUserPage;
 import edu.algoventure.dto.response.AuditLogPage;
 import edu.algoventure.dto.response.AdminExportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
@@ -52,9 +53,20 @@ public class AdminController {
     private final AdminService adminService;
     private final AchievementService achievements;
     private final CatalogService catalog;
-    @GetMapping("/users")
+    @GetMapping(value = "/users", params = "!page")
     public ResponseEntity<List<AccountResponse>> getAllUsers() {
         return ResponseEntity.ok(adminService.allUsers());
+    }
+
+    @GetMapping(value = "/users", params = "page")
+    public ResponseEntity<AdminUserPage> getUserPage(
+            @RequestParam @Min(0) @Max(Integer.MAX_VALUE / 50) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size,
+            @RequestParam(defaultValue = "") @Size(max = 400) String q,
+            @RequestParam(defaultValue = "all") @Pattern(regexp = "(?i)all|admin|instructor|learner") String role) {
+        UserRole filter = "all".equalsIgnoreCase(role) ? null : UserRole.fromValue(role.toLowerCase(java.util.Locale.ROOT));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(adminService.userPage(page, size, q.strip(), filter));
     }
 
     // Kiểm tra quyền khóa và mở khóa tài khoản.

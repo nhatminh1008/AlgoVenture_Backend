@@ -36,6 +36,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
@@ -165,7 +166,7 @@ class AccountGameProfileIntegrationTest {
   }
 
   private CompleteLessonRequest linearWin(UsernamePasswordAuthenticationToken auth) {
-    var deck = challenges.issue(auth, "linear", null, GameDifficulty.EASY, null);
+    var deck = challenges.issue(auth, "linear", null, GameDifficulty.EASY, null, null, false);
     int index = deck.input().indexOf(deck.target());
     var actions = new ArrayList<GameplayActionRequest>();
     for (int i = 0; i <= index; i++) actions.add(new GameplayActionRequest("scan", i));
@@ -247,12 +248,14 @@ class AccountGameProfileIntegrationTest {
     var user = users.byId(active);
     users.authenticate(user.email(), "Learner@Test123");
     users.all();
+    var page = users.search(user.email(), UserRole.LEARNER, PageRequest.of(0, 10));
+    assertEquals(List.of(active), page.getContent().stream().map(account -> account.id()).toList());
     auth.profile(principal(user.email()));
     var accountSelects = sql.statements().stream().map(String::toLowerCase)
         .filter(statement -> statement.contains("from app_users")).toList();
     assertFalse(accountSelects.isEmpty());
-    assertTrue(accountSelects.stream().noneMatch(statement -> statement.contains("avatar_image")),
-        "Authentication and account lists must not fetch image data");
+    assertTrue(accountSelects.stream().noneMatch(statement -> statement.contains("avatar_image")
+        || statement.matches("(?s).*\\bselect\\s+(?:\\w+\\.)?\\*.*")), accountSelects::toString);
     var now = Instant.now();
     assertNotNull(leaderboard.player(active, now));
     assertNull(leaderboard.player(untouched, now));

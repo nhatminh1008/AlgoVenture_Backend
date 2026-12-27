@@ -52,6 +52,18 @@ public record LessonConfiguration(int timeLimit, List<Integer> starThresholds, b
                 ? OptionalInt.of(seconds.intValue()) : OptionalInt.empty();
     }
 
+    public static boolean isSearchOrGraph(String lessonId) {
+        return "linear".equals(lessonId) || "binary".equals(lessonId) || GraphTrace.supports(lessonId);
+    }
+
+    // Class assignments must not inherit a particular player's map progression.
+    // Graph Basics retains the easy introductory board shared by Unity and the web.
+    public static GameDifficulty assignedSearchOrGraphDifficulty(String lessonId, Map<?, ?> config) {
+        if (config != null && config.get("difficulty") instanceof String value)
+            return GameDifficulty.fromValue(value);
+        return "graph-basics".equals(lessonId) ? GameDifficulty.EASY : GameDifficulty.HARD;
+    }
+
     public int timeLimitFor(String difficulty) {
         return timeLimitsByDifficulty.getOrDefault(difficulty, timeLimit);
     }

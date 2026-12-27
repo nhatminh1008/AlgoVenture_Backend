@@ -2,6 +2,7 @@ package edu.algoventure.service;
 
 import edu.algoventure.dto.response.AccountResponse;
 import edu.algoventure.dto.response.InstructorStateResponse;
+import edu.algoventure.dto.response.StudentResultsResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.algoventure.dto.response.PracticeReportResponse;
 import edu.algoventure.dto.response.ClassroomResponse;
@@ -24,6 +25,8 @@ public interface InstructorService {
     AccountResponse updateMyProfile(Authentication authentication, UpdatePersonalProfileRequest profile);
 
     InstructorStateResponse state(Authentication authentication);
+
+    StudentResultsResponse studentResults(Authentication authentication, String classId);
 
     JsonNode curriculum();
 

@@ -2,6 +2,7 @@ package edu.algoventure.service.impl;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import edu.algoventure.domain.game.LessonCompletionSnapshot;
+import edu.algoventure.domain.game.LessonConfiguration;
 import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.dto.request.JoinClassRequest;
 import edu.algoventure.dto.request.SubmitQuizRequest;
@@ -143,10 +144,16 @@ public class LearnerServiceImpl implements LearnerService {
 
   private LearnerAssignmentResponse challengeItem(Assignment assignment, List<String> completed,
       LessonCompletionSnapshot progress, String classArchivedAt, Map<String, Set<Integer>> startedStages) {
+    List<String> lessons = s.decode(assignment.getLessonIds(), new TypeReference<>() {});
+    Map<String, Map<String, Object>> configs = s.decode(assignment.getLessonConfigs(), new TypeReference<>() {});
+    for (String lesson : lessons) {
+      if (!LessonConfiguration.isSearchOrGraph(lesson)) continue;
+      var config = configs.computeIfAbsent(lesson, key -> new LinkedHashMap<>());
+      config.putIfAbsent("difficulty", LessonConfiguration.assignedSearchOrGraphDifficulty(lesson, config).value());
+    }
     return new LearnerAssignmentResponse(assignment.getId(), assignment.getClassId(), assignment.getTitle(),
         assignment.getDescription(), Objects.toString(ClassroomDeadline.cutoff(assignment.getDue(), assignment.getDueTime()), ""),
-        "challenge", s.decode(assignment.getLessonIds(), new TypeReference<>() {}), List.of(),
-        s.decode(assignment.getLessonConfigs(), new TypeReference<>() {}), completed, progress == null ? null : progress.linkedLevels(),
+        "challenge", lessons, List.of(), configs, completed, progress == null ? null : progress.linkedLevels(),
         assignment.getArchivedAt() == null ? classArchivedAt : assignment.getArchivedAt().toInstant().toString(),
         assignment.getDueTime() != null, assignment.getMaxAttempts(), assignment.isAllowRetake(), startedStages);
   }

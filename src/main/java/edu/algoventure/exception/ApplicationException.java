@@ -36,6 +36,14 @@ public class ApplicationException extends RuntimeException {
         return new ApplicationException(ApplicationError.RESOURCE_CONFLICT, message);
     }
 
+    public static ApplicationException classroomLocked() {
+        return new ApplicationException(ApplicationError.CLASSROOM_LOCKED, "Lớp học đã lưu trữ.");
+    }
+
+    public static ApplicationException challengeUnavailable(String message) {
+        return new ApplicationException(ApplicationError.CHALLENGE_UNAVAILABLE, message);
+    }
+
     public static ApplicationException authenticationFailed(String message) {
         return new ApplicationException(ApplicationError.AUTHENTICATION_FAILED, message);
     }
