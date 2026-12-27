@@ -44,6 +44,7 @@ public class CompletionRecommendationService {
     private record Offer(String lesson, String playedAttempt, Instant createdAt) {}
 
     public CompletionRecommendation recommend(String userId, UUID easyAttemptId) {
+        features.requireEnabled("adaptive");
         // Practice client request IDs are UUID strings. This namespace fits the existing 36-character column.
         String requestId = "c:" + easyAttemptId.toString().replace("-", "");
         var existing = recommendations.findByUserIdAndClientRequestId(userId, requestId);
@@ -59,14 +60,14 @@ public class CompletionRecommendationService {
                         && "easy".equals(row.observation().difficulty()) && row.observation().verifiedPassed())
                 .findFirst().orElseThrow(ResourceNotFoundException::new);
         String lesson = anchor.observation().lessonId();
-        boolean enabled = features.enabled("adaptive");
         // No DB transaction or row lock is held during the outbound HTTP call.
-        var decision = enabled ? gateway.recommend(lesson, history.stream().map(History::observation).toList()) : null;
+        var decision = gateway.recommend(lesson, history.stream().map(History::observation).toList());
+        features.requireEnabled("adaptive");
         String id = UUID.randomUUID().toString();
         var response = new CompletionRecommendation(id, easyAttemptId.toString(), lesson, null,
                 decision == null ? "rules" : "ai", decision == null ? null : decision.modelVersion(), "attempt_pass", 0.70,
                 decision == null ? "medium" : decision.recommendedDifficulty(), decision == null ? null : decision.mediumProbability(),
-                decision == null ? null : decision.hardProbability(), decision != null ? null : enabled ? "model_unavailable" : "adaptive_disabled");
+                decision == null ? null : decision.hardProbability(), decision == null ? "model_unavailable" : null);
         String context = portal.encode(portal.map("purpose", "attempt_pass", "attemptId", easyAttemptId,
                 "lessonId", lesson, "confirmedAt", anchor.confirmedAt()));
         int inserted = jdbc.sql("""
@@ -79,6 +80,7 @@ public class CompletionRecommendationService {
     }
 
     public List<CompletionRecommendation> pending(String userId) {
+        if (!features.enabled("adaptive")) return List.of();
         return jdbc.sql("""
                 with latest as (
                     select distinct on (context_json::jsonb->>'lessonId') response_json, context_json,

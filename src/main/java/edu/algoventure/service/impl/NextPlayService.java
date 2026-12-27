@@ -162,7 +162,7 @@ public class NextPlayService {
             return new Suggestion(id, 0, DEQUEUE.equals(id) ? "review_dequeue" : "review_ai", selected.exerciseId(),
                     selected.modelVersion(), selected.predictedCorrectness(), selected.candidateScores(), null);
         }
-        if ("bubble".equals(id) && features.enabled("practice") && features.enabled("adaptive")) {
+        if ("bubble".equals(id) && features.enabled("practice")) {
             var saved = bubbleAdvice.latest(user);
             var replay = saved == null ? null : saved.replay();
             if (replay != null)

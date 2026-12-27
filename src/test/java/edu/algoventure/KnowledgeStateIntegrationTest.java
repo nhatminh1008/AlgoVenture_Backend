@@ -83,7 +83,7 @@ class KnowledgeStateIntegrationTest extends AdaptiveBubbleContractFixture {
                 .andExpect(status().isNotFound());
     }
 
-    @Test void unavailableModelRetainsObservedEvidenceAndDisabledAdaptiveDoesNotCallIt() throws Exception {
+    @Test void unavailableModelRetainsObservedEvidenceAndDisabledPracticeDoesNotCallIt() throws Exception {
         var learner = register();
         insertExcluded(learner.id(), metadata("minigame", "map"), evaluation(List.of(4, 1, 3, 2), true, true));
         when(gateway.recommend(any())).thenReturn(AdaptiveGateway.unavailable("temporarily_unavailable", "service_unavailable"));
@@ -92,8 +92,8 @@ class KnowledgeStateIntegrationTest extends AdaptiveBubbleContractFixture {
         assertEquals(1., value.path("knowledgeComponents").get(0).path("observedCorrectnessRate").asDouble());
         assertTrue(value.path("knowledgeComponents").get(0).path("predictedCorrectnessMean").isNull());
         reset(gateway);
-        fixtures.update("UPDATE feature_toggles SET enabled=false WHERE id='adaptive'");
-        assertEquals("adaptive_disabled", state(learner.token()).path("reasonCode").asText());
+        fixtures.update("UPDATE feature_toggles SET enabled=false WHERE id='practice'");
+        assertEquals("practice_disabled", state(learner.token()).path("reasonCode").asText());
         verifyNoInteractions(gateway);
     }
 

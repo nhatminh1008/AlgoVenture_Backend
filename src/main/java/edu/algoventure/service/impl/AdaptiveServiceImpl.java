@@ -142,10 +142,10 @@ public class AdaptiveServiceImpl implements AdaptiveService {
           ? bubbleHistory(uid, true) : history;
       var exercises = lesson == null ? List.<PracticeCatalogService.Exercise>of()
           : "bubble".equals(lessonId) ? catalog.all() : reviewStates(lessonId, lesson.getName(), generic);
-      return new KnowledgeContext(history, modelHistory, exercises, features.enabled("practice") && features.enabled("adaptive"), Instant.now());
+      return new KnowledgeContext(history, modelHistory, exercises, features.enabled("practice"), Instant.now());
     });
     AdaptiveGateway.Result result;
-    if (!snapshot.enabled()) result = AdaptiveGateway.unavailable("model_not_ready", "adaptive_disabled");
+    if (!snapshot.enabled()) result = AdaptiveGateway.unavailable("model_not_ready", "practice_disabled");
     else if (snapshot.modelHistory().isEmpty()) result = AdaptiveGateway.unavailable("insufficient_history", "no_verified_observations");
     else if (snapshot.exercises().isEmpty()) result = AdaptiveGateway.unavailable("model_not_ready", "no_eligible_exercises");
     else {
@@ -206,7 +206,7 @@ public class AdaptiveServiceImpl implements AdaptiveService {
 
   @Override
   public BubbleNextActionResponse.Replay recommendBubbleReplay(String uid, UUID attemptId, GameDifficulty maximumDifficulty) {
-    if (!features.enabled("practice") || !features.enabled("adaptive")) return null;
+    if (!features.enabled("practice")) return null;
     UUID requestId = UUID.nameUUIDFromBytes(("bubble-replay:" + attemptId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     var recommendation = recommend(uid, requestId, null, "bubble", attemptId, maximumDifficulty);
     if (!"ready".equals(recommendation.getStatus()) || Boolean.TRUE.equals(recommendation.getTestOnly())
@@ -224,7 +224,6 @@ public class AdaptiveServiceImpl implements AdaptiveService {
   private PracticeRecommendationResponse recommend(String uid, UUID requestId, UUID assignmentId, String lessonId,
       UUID sourceAttemptId, GameDifficulty maximumDifficulty) {
     features.requireEnabled("practice");
-    features.requireEnabled("adaptive");
     String context = sourceAttemptId != null ? s.encode(s.map("assignmentId", null, "sourceAttemptId", sourceAttemptId.toString()))
         : "bubble".equals(lessonId) ? s.encode(s.map("assignmentId", assignmentId))
         : s.encode(s.map("assignmentId", assignmentId, "lessonId", lessonId));
@@ -402,7 +401,6 @@ public class AdaptiveServiceImpl implements AdaptiveService {
   private PracticeRecommendationResponse saveRecommendation(String uid, String clientRequestId, String context,
       String id, PracticeRecommendationResponse response, String lessonId) {
     features.requireEnabled("practice");
-    features.requireEnabled("adaptive");
     // Re-acquire lock before writing to prevent duplicate inserts under concurrency.
     accounts.lockById(uid).orElseThrow(ResourceNotFoundException::new);
     var existing = recommendations.findByUserIdAndClientRequestId(uid, clientRequestId);

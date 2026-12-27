@@ -53,7 +53,7 @@ public class MapExerciseCatalog {
 
     CollectionPracticeService.Selection rank(String lesson, int level, LessonConfiguration config,
                                             List<AdaptiveGateway.Observation> history) {
-        if (history.isEmpty() || !features.enabled("practice") || !features.enabled("adaptive")) return null;
+        if (history.isEmpty() || !features.enabled("practice")) return null;
         var candidates = byId.values().stream()
                 .filter(row -> row.lessonId().equals(lesson) && row.level() == level && matchesOrder(row, config))
                 .sorted(Comparator.comparing(Exercise::id))
@@ -93,7 +93,6 @@ public class MapExerciseCatalog {
                 || !matchesOrder(row, config) || !map.canAccess(user, lesson))
             throw new ResourceNotFoundException();
         features.requireEnabled("practice");
-        features.requireEnabled("adaptive");
         return row.board().deepCopy();
     }
 

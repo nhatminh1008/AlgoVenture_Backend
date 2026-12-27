@@ -1,6 +1,7 @@
 package edu.algoventure.service;
 
 import edu.algoventure.domain.game.AchievementCatalog;
+import edu.algoventure.service.impl.TopicEntryService;
 import edu.algoventure.cache.VersionedCache;
 import org.springframework.transaction.annotation.Transactional;
 import edu.algoventure.domain.game.AchievementCatalog.Definition;
@@ -38,6 +39,8 @@ public class AchievementService {
 
     private final JdbcTemplate jdbc;
     private final CatalogService catalog;
+    private final TopicEntryService entries;
+    private final AuditService audit;
     private final VersionedCache cache;
 
     @Transactional(readOnly=true)
@@ -55,26 +58,38 @@ public class AchievementService {
                 .map(definition -> status(definition, Boolean.TRUE.equals(states.get(definition.id())))).toList();
     }
 
+    @Transactional
     public AchievementRuleResponse setEnabled(String id, String actor, boolean enabled) {
         var definition = AchievementCatalog.BY_ID.get(id);
         if (definition == null) throw new ResourceNotFoundException();
-        jdbc.update("update achievement_availability set enabled = ?, updated_by = ? where achievement_id = ?",
-                enabled, actor, id);
+        int changed = jdbc.update("""
+                update achievement_availability set enabled = ?, updated_by = ?
+                where achievement_id = ? and enabled <> ?
+                """, enabled, actor, id, enabled);
+        if (changed != 0)
+            audit.logConfiguration(actor, "achievement.configure", id, List.of("enabled=" + !enabled + ">" + enabled));
+        else if (!Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from achievement_availability where achievement_id = ?)", Boolean.class, id)))
+            throw new ResourceNotFoundException();
         return status(definition, enabled);
     }
 
     public void award(String user, GameStateResponse state, String attempt) {
         var completed = new HashSet<String>();
         state.getCompleted().forEach((id, done) -> { if (Boolean.TRUE.equals(done)) completed.add(id); });
+        var published = entries.publishedLessonIds();
         var topicIds = new HashSet<String>();
         var mapLessons = new HashSet<String>();
         for (var topic : catalog.topics()) {
             var lessons = StreamSupport.stream(topic.path("lessons").spliterator(), false)
                     .map(lesson -> lesson.path(0).asText()).toList();
-            if (!lessons.isEmpty() && completed.containsAll(lessons)) topicIds.add(topic.path("id").asText());
             mapLessons.addAll(lessons);
+            var visible = lessons.stream().filter(published::contains).toList();
+            if (!visible.isEmpty() && completed.containsAll(visible)) topicIds.add(topic.path("id").asText());
         }
+        // Count previously completed map lessons toward numeric milestones even when temporarily hidden.
         long lessonsDone = mapLessons.stream().filter(completed::contains).count();
+        mapLessons.retainAll(published);
         int streak = longestStreak(state.getProfile().getPracticeDays());
         var evidence = serverEvidence(user);
         var eligible = new ArrayList<String>();
@@ -85,7 +100,7 @@ public class AchievementService {
                 case TOPICS -> topicIds.size() >= definition.target();
                 case TOPIC -> topicIds.contains(definition.key());
                 case TRACK -> completed.containsAll(AchievementCatalog.TRACKS.get(definition.key()));
-                case MAP -> !mapLessons.isEmpty() && lessonsDone == mapLessons.size();
+                case MAP -> !mapLessons.isEmpty() && completed.containsAll(mapLessons);
                 case STREAK -> streak >= definition.target();
                 case ENROLLED -> evidence.enrolled();
                 case ASSIGNMENTS -> evidence.assignments() >= definition.target();

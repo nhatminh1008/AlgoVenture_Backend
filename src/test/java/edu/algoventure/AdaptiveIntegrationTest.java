@@ -132,6 +132,7 @@ class AdaptiveIntegrationTest {
 
     @Test
     void experimentalRecommendationKeepsHistoryDisclosureAndRetryProvenance() throws Exception {
+        fixtures.update("UPDATE feature_toggles SET enabled=false WHERE id='adaptive'");
         String token = register("practice.experimental");
         var trace = new BubbleTrace(List.of(3, 1, 2));
         upload(token, UUID.randomUUID(), uploadValue(List.of(3, 1, 2), List.of(move(trace, 1, 1, 0))));

@@ -94,6 +94,11 @@ public class AdminController {
     }
 
     // Đổi vai trò của tài khoản.
+    @GetMapping("/users/{userId}/role-dependencies")
+    public ResponseEntity<List<ClassroomResponse>> roleDependencies(@PathVariable String userId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(adminService.roleDependencies(userId));
+    }
+
     @PutMapping("/users/{userId}/role")
     public AccountResponse changeUserRole(Authentication authentication, @PathVariable String userId,
                                           @Valid @RequestBody RoleChange request) {

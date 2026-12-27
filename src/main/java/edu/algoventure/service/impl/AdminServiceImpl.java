@@ -1,5 +1,7 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.ClassroomDeadline;
+import edu.algoventure.service.CatalogService;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.enums.AlgorithmDifficulty;
 import edu.algoventure.domain.game.LessonPrerequisites;
@@ -48,6 +50,7 @@ import edu.algoventure.repository.QuizRepository;
 import edu.algoventure.repository.SystemSettingRepository;
 import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminService;
+import edu.algoventure.service.AdminInteractionLog;
 import edu.algoventure.integration.PasswordResetMail;
 import edu.algoventure.service.MaintenanceService;
 import org.springframework.context.ApplicationEventPublisher;
@@ -93,6 +96,7 @@ public class AdminServiceImpl implements AdminService {
     private final InsertionScoringConfigurations scoring;
     private final AssignmentRepository assignments;
     private final AuditEventRepository auditEvents;
+    private final AdminInteractionLog interactionLog;
     private final FeatureToggleRepository features;
     private final QuizRepository quizzes;
     private final SystemSettingRepository settings;
@@ -185,6 +189,15 @@ public class AdminServiceImpl implements AdminService {
         auditService.logAccountChange(actor, "user.reactivate", id, List.of("status"));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<ClassroomResponse> roleDependencies(String userId) {
+        var user = users.byId(userId);
+        var rows = UserRole.INSTRUCTOR.value().equals(user.role())
+                ? classrooms.findAllByInstructorIdOrderByCreatedAt(userId) : classrooms.enrolledClasses(userId);
+        return rows.stream().map(store::classroom).toList();
+    }
+
     @Transactional(noRollbackFor = RoleChangeRejected.class)
     public AccountResponse changeUserRole(Authentication a, String id, UserRole role) {
         var actor = users.byEmail(a.getName());
@@ -208,11 +221,11 @@ public class AdminServiceImpl implements AdminService {
         if (previousRole == role) return previous;
         if (role != UserRole.INSTRUCTOR && classrooms.existsByInstructorId(id)) {
             throw rejectRoleChange(auditActor, id, previousRole, role,
-                    "Hãy chuyển các lớp cho giảng viên khác trước khi đổi vai trò.");
+                    "Giảng viên vẫn đứng tên lớp. Lưu trữ lớp vẫn giữ nguyên giảng viên.");
         }
         if (role != UserRole.LEARNER && enrollments.existsByUserId(id)) {
             throw rejectRoleChange(auditActor, id, previousRole, role,
-                    "Hãy gỡ đăng ký lớp trước khi đổi vai trò học viên.");
+                    "Học viên cần rời các lớp đã tham gia trước khi đổi vai trò.");
         }
         var updated = users.changeRole(id, role);
         auditService.logRoleChange(auditActor, id, previousRole, role, AuditOutcome.SUCCESS);
@@ -259,6 +272,13 @@ public class AdminServiceImpl implements AdminService {
 
     @Transactional(readOnly = true)
     public List<AlgorithmResponse> algorithms() {
+        var now = Instant.now();
+        var open = new HashMap<String, Set<String>>();
+        for (var row : assignments.openLessons(now.atOffset(VIETNAM_OFFSET).toLocalDate())) {
+            if (ClassroomDeadline.expired(row.getDue(), row.getDueTime(), now)) continue;
+            for (String lesson : CatalogService.currentLessons(row.getLesson()))
+                open.computeIfAbsent(lesson, ignored -> new HashSet<>()).add(row.getAssignmentId());
+        }
         return algorithms.findAllByStatusNotOrderByTopicIdAscNameAsc(AlgorithmStatus.RETIRED).stream()
                 .map(algorithm -> {
                     String id = algorithm.getId();
@@ -270,7 +290,7 @@ public class AdminServiceImpl implements AdminService {
                             algorithm.getDifficulty(), algorithm.getStatus(), config,
                             LessonPrerequisites.requiredBefore(id), LessonConfiguration.hasDifficultyPresets(id), LessonConfiguration.hasDifficultyTimeLimits(id),
                             LessonConfiguration.hasScoreThresholds(id), LessonConfiguration.hasHints(id),
-                            official, coefficients);
+                            open.getOrDefault(id, Set.of()).size(), official, coefficients);
                 }).toList();
     }
 
@@ -327,11 +347,23 @@ public class AdminServiceImpl implements AdminService {
             if (lesson.equals(id)) throw ApplicationException.validationFailed("Cấu hình tạo vòng lặp bài tiên quyết.");
             if (visited.add(lesson)) pending.addAll(rules.getOrDefault(lesson, Set.of()));
         }
-        locked.stream().filter(algorithm -> id.equals(algorithm.getId())).findFirst().orElseThrow(ResourceNotFoundException::new)
-                .configure(CollectionTrace.singleOperation(id) ? AlgorithmDifficulty.EASY : v.getDifficulty(),
-                        v.getStatus(), store.encode(v.getConfig()));
-        String actorId = actor(a);
-        auditService.log(actorId, "algorithm.configure");
+        var before = LessonConfiguration.from(store.decode(configured.getConfig(), JsonNode.class));
+        var encoded = store.encode(v.getConfig());
+        var after = LessonConfiguration.from(store.decode(encoded, JsonNode.class));
+        var changes = new ArrayList<String>();
+        if (configured.getStatus() != v.getStatus())
+            changes.add("status=" + configured.getStatus().value() + ">" + v.getStatus().value());
+        if (before.timeLimit() != after.timeLimit())
+            changes.add("timeLimit=" + before.timeLimit() + ">" + after.timeLimit());
+        if (before.hintsAllowed() != after.hintsAllowed())
+            changes.add("hintsAllowed=" + before.hintsAllowed() + ">" + after.hintsAllowed());
+        if (!Objects.equals(before.sortOrder(), after.sortOrder())) changes.add("sortOrder");
+        if (!before.prerequisites().equals(after.prerequisites())) changes.add("prerequisites");
+        if (!before.timeLimitsByDifficulty().equals(after.timeLimitsByDifficulty())) changes.add("timeLimitsByDifficulty");
+        var difficulty = CollectionTrace.singleOperation(id) ? AlgorithmDifficulty.EASY : v.getDifficulty();
+        if (configured.getDifficulty() != difficulty) changes.add("difficulty");
+        configured.configure(difficulty, v.getStatus(), encoded);
+        auditService.logConfiguration(actor(a), "algorithm.configure", id, changes);
         return algorithms();
     }
 
@@ -344,8 +376,12 @@ public class AdminServiceImpl implements AdminService {
 
 
     public List<FeatureResponse> toggle(Authentication a, String id, UpdateFeatureRequest v) {
-        features.findById(id).orElseThrow(ResourceNotFoundException::new).setEnabled(v.getEnabled());
-        auditService.log(actor(a), "feature.configure");
+        var flag = features.findFirstById(id).orElseThrow(ResourceNotFoundException::new);
+        if (flag.isEnabled() != v.getEnabled()) {
+            auditService.logConfiguration(actor(a), "feature.configure", id,
+                    List.of("enabled=" + flag.isEnabled() + ">" + v.getEnabled()));
+            flag.setEnabled(v.getEnabled());
+        }
         return features();
     }
 
@@ -400,11 +436,11 @@ public class AdminServiceImpl implements AdminService {
     @Transactional(readOnly = true)
     public AdminAnalyticsResponse analytics() {
         var counts = new AnalyticsCountsResponse(accounts.count(), classrooms.count(), assignments.count(), quizzes.count(),
-                enrollments.countLearnerEnrollments(), algorithms.count());
+                enrollments.countLearnerEnrollments(), algorithms.countByStatusNot(AlgorithmStatus.RETIRED));
         var roles = accounts.countByRole().stream()
                 .map(role -> new RoleCountResponse(role.getRole().value(), role.getTotal())).toList();
         var logs = auditLog(0, 50, null, null, null, null, List.of()).events();
-        return new AdminAnalyticsResponse(counts, roles, logs, true);
+        return new AdminAnalyticsResponse(counts, roles, logs, true, interactionLog.isConfigured(), auditEvents.recordedActions());
     }
 
     @Override

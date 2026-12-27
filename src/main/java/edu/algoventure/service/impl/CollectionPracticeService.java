@@ -63,7 +63,7 @@ public class CollectionPracticeService {
     }
 
     Selection rank(String lesson, List<AdaptiveGateway.Observation> history) {
-        if (history.isEmpty() || !features.enabled("practice") || !features.enabled("adaptive")) return null;
+        if (history.isEmpty() || !features.enabled("practice")) return null;
         String kc = GameplayObservationEvaluator.kcId(lesson);
         var candidates = exercises(lesson).stream().map(exercise -> {
             JsonNode snapshot = json.valueToTree(Map.of("input", exercise.input(),
@@ -100,7 +100,6 @@ public class CollectionPracticeService {
             throw new ResourceNotFoundException();
         }
         features.requireEnabled("practice");
-        features.requireEnabled("adaptive");
         return exercises(lesson).stream().filter(row -> row.id().equals(exercise)).map(Exercise::input).findFirst()
                 .orElseThrow(ResourceNotFoundException::new);
     }

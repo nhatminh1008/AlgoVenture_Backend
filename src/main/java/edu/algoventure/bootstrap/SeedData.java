@@ -69,13 +69,13 @@ public class SeedData implements ApplicationRunner {
                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
                 """, missingLessons);
         String[][] featureRows = {
-                {"adaptive", "Learning", "Adaptive Difficulty", "Điều chỉnh theo kết quả học tập"},
+                {"adaptive", "Learning", "Next difficulty suggestions", "Gợi ý độ khó sau khi hoàn thành màn"},
                 {"sandbox", "Learning", "Visualizer Sandbox", "Thực hành với dữ liệu tùy chỉnh"},
-                {"xp", "Learning", "Gamified XP Rewards", "Phần thưởng học tập"},
-                {"practice", "Learning", "Practice Mode", "Luyện tập lại bài học"},
+                {"xp", "Learning", "Show leaderboard scores", "Hiển thị điểm trên bảng xếp hạng"},
+                {"practice", "Learning", "AI practice suggestions", "Luyện tập theo đề xuất AI"},
                 {"leaderboard", "Social", "Leaderboard", "Bảng xếp hạng"},
-                {"badges", "Social", "Achievements & Badges", "Thành tích học tập"},
-                {"offline", "System", "Offline Mode", "Đồng bộ khi có kết nối"},
+                {"badges", "Social", "Show badges and award notifications", "Hiện huy hiệu và thông báo nhận thưởng"},
+                {"offline", "System", "Use cached lesson data", "Dùng dữ liệu bài học đã lưu"},
                 {"bilingual", "System", "Bilingual Support", "Tiếng Việt và tiếng Anh"}
         };
         var existingFeatures = new HashSet<>(jdbc.queryForList("SELECT id FROM feature_toggles", String.class));

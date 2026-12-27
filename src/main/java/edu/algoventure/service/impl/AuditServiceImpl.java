@@ -24,6 +24,14 @@ public class AuditServiceImpl implements AuditService {
         auditEvents.save(new AuditEvent(UUID.randomUUID().toString(), actorId, action));
     }
 
+    @Override
+    public void logConfiguration(String actorId, String action, String key, List<String> changes) {
+        var fields = new java.util.ArrayList<String>();
+        fields.add("id=" + key);
+        fields.addAll(changes);
+        auditEvents.save(new AuditEvent(UUID.randomUUID().toString(), actorId, action, null, String.join(",", fields)));
+    }
+
     public void logAccountChange(String actorId, String action, String targetId, List<String> changedFields) {
         auditEvents.save(new AuditEvent(UUID.randomUUID().toString(), actorId, action, targetId,
                 changedFields.isEmpty() ? null : String.join(",", changedFields)));

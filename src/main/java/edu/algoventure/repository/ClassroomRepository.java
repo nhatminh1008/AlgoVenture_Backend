@@ -62,6 +62,12 @@ public interface ClassroomRepository extends JpaRepository<Classroom, String> {
 
   boolean existsByInstructorId(String instructorId);
 
+  @Query("""
+      select c from Classroom c join Enrollment e on e.classId = c.id
+      where e.userId = :learnerId order by c.name, c.id
+      """)
+  List<Classroom> enrolledClasses(String learnerId);
+
   List<Classroom> findAllByOrderByCreatedAtDesc();
 
   @Query(value = """

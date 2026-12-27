@@ -156,6 +156,10 @@ public class TopicEntryService {
                 java.util.Set.copyOf(satisfiedPrerequisites));
     }
 
+    public java.util.Set<String> publishedLessonIds() {
+        return publishedLessons().keySet();
+    }
+
     private Map<String, List<String>> publishedLessons() {
         // Both the terminal log and the completion response need these public prerequisites.
         // Read the V49 revision on each request, but avoid parsing every lesson's JSON again.

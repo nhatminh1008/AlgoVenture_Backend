@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 class NextPlayIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired edu.algoventure.repository.FeatureToggleRepository flags;
     @Autowired ObjectMapper json;
 
     @Test
@@ -37,6 +38,7 @@ class NextPlayIntegrationTest {
         String authorization = "Bearer " + account.path("token").asText();
         jdbc.update("update feature_toggles set enabled=true where id in ('practice','adaptive')");
         jdbc.update("update algorithms set config=jsonb_set(config::jsonb, '{sortOrder}', to_jsonb('ascending'::text))::text where id='selection'");
+        jdbc.update("update feature_toggles set enabled=false where id='adaptive'");
         expect(authorization, "bubble", "route");
         String exercise = "map-v1-selection-easy-ascending-1";
         mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", authorization)
@@ -70,6 +72,12 @@ class NextPlayIntegrationTest {
 
         attempt(user, "selection", 8, true);
         expect(authorization, "selection", "route");
+
+        flags.findById("adaptive").orElseThrow().setEnabled(true);
+        flags.findById("practice").orElseThrow().setEnabled(false);
+        mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", authorization)
+                        .param("lessonId", "selection").param("difficulty", "easy").param("exerciseId", exercise))
+                .andExpect(status().isNotFound());
     }
 
     private String attempt(String user, String lesson, int events, boolean correct) {

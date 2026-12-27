@@ -35,6 +35,7 @@ class CompletionRecommendationIntegrationTest {
     private static final Instant START = Instant.parse("2026-01-01T00:00:00Z");
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired edu.algoventure.repository.FeatureToggleRepository flags;
     @Autowired ObjectMapper json;
     @MockitoBean CompletionGateway gateway;
     private String token;
@@ -49,6 +50,19 @@ class CompletionRecommendationIntegrationTest {
                         "fullName", "Completion test")))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsByteArray());
         token = "Bearer " + registration.get("token").asText();
         user = registration.get("userId").asText();
+    }
+
+    @Test
+    void difficultyAdviceIsIndependentOfPracticeAndHidesSavedOffersWhenDisabled() throws Exception {
+        flags.findById("practice").orElseThrow().setEnabled(false);
+        var attempt = easy("bubble", 1);
+        assertEquals("medium", ok(post(BASE + "/" + attempt)).path("recommendedDifficulty").asText());
+        assertEquals(1, ok(get(BASE + "/pending")).size());
+        flags.findById("adaptive").orElseThrow().setEnabled(false);
+        assertEquals(0, ok(get(BASE + "/pending")).size());
+        mvc.perform(post(BASE + "/" + attempt).header("Authorization", token)).andExpect(status().isNotFound());
+        mvc.perform(post(BASE + "/" + easy("bubble", 2)).header("Authorization", token)).andExpect(status().isNotFound());
+        verify(gateway, times(1)).recommend(anyString(), anyList());
     }
 
     private JsonNode ok(MockHttpServletRequestBuilder req) throws Exception {

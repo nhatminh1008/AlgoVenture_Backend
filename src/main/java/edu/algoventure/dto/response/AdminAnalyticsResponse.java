@@ -10,4 +10,6 @@ public class AdminAnalyticsResponse {
     List<RoleCountResponse> roles;
     List<AuditLogResponse> logs;
     boolean learningResultsAvailable;
+    boolean interactionLogsAvailable;
+    List<String> eventKinds;
 }

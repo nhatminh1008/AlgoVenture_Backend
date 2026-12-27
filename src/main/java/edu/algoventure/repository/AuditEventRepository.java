@@ -13,6 +13,9 @@ import edu.algoventure.model.AuditEvent;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface AuditEventRepository extends JpaRepository<AuditEvent, String> {
+    @Query("select distinct event.action from AuditEvent event order by event.action")
+    List<String> recordedActions();
+
     @Query("""
             select event.id as id, event.action as action, event.createdAt as createdAt,
               event.actorId as actorId, account.name as actor, account.email as actorEmail,
@@ -29,7 +32,7 @@ public interface AuditEventRepository extends JpaRepository<AuditEvent, String> 
               and (:term = '' or event.action in :matchingKinds
                 or locate(:term, function('translate' as String, lower(concat(
                     coalesce(account.name, ''), ' ', coalesce(account.email, ''), ' ',
-                    coalesce(target.name, ''), ' ', coalesce(target.email, ''), ' ', event.action)),
+                    coalesce(target.name, ''), ' ', coalesce(target.email, ''), ' ', event.action, ' ', coalesce(event.changedFields, ''))),
                     :accents, :ascii)) > 0)
             order by event.createdAt desc, event.id desc
             """)

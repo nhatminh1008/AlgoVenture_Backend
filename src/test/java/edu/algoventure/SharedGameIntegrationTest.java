@@ -617,6 +617,25 @@ class SharedGameIntegrationTest {
         .andExpect(jsonPath("$.newAchievements[*].id").value(Matchers.hasItem("first")));
   }
 
+  @Test void mapAndTopicAwardsFollowPublishedLessonsAndSurviveRepublication() throws Exception {
+    var learner = register("published-map-awards@example.test");
+    var token = bearer(learner);
+    String uid = learner.path("userId").asText();
+    jdbc.update("update algorithms set status='Draft' where id <> 'bubble' and status='Published'");
+    jdbc.update("""
+        insert into completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded)
+        values (?,?,'bubble',1,current_timestamp,true,false)
+        """, store.id(), uid);
+    mvc.perform(get("/api/game/me/state").header("Authorization", token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievements[*].id").value(Matchers.hasItems("first", "topic-array", "all")))
+        .andExpect(jsonPath("$.achievements[?(@.id == 'topic-tree' || @.id == 'sorting-master')]").isEmpty());
+    jdbc.update("update algorithms set status='Published' where id='selection'");
+    mvc.perform(get("/api/game/me/state").header("Authorization", token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.achievements[*].id").value(Matchers.hasItems("topic-array", "all")));
+  }
+
   @Test void fixedBadgesAreReconciledFromServerProgressAndActivityDays() throws Exception {
     var learner = register("legacy-achievement-fixture@example.test");
     String uid = learner.path("userId").asText();

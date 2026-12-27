@@ -341,6 +341,49 @@ class PortalIntegrationTest {
   }
 
   @Test
+  void adminSeesBlockingClassesAndOnlyOpenAssignmentsWhenHidingALesson() throws Exception {
+    var admin = login("admin");
+    var instructor = login("instructor");
+    String id = classroom(instructor, "Role and publication check");
+    String instructorId = users.byEmail("instructor@algoventure.edu").id();
+    mvc.perform(get("/api/admin/users/{id}/role-dependencies", instructorId).session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[*].id").value(Matchers.hasItem(id)));
+    for (String statusName : List.of("Active", "Draft")) {
+      var form = new LinkedHashMap<>(assignment(id, statusName, List.of("bubble")));
+      form.put("due", java.time.LocalDate.now().plusDays(3).toString());
+      form.put("title", statusName + " assignment");
+      mvc.perform(post("/api/instructor/assignments").session(instructor).with(csrf())
+              .contentType("application/json").content(json.writeValueAsString(form)))
+          .andExpect(status().isCreated());
+    }
+    mvc.perform(get("/api/admin/algorithms").session(admin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == 'bubble')].openAssignmentCount").value(Matchers.contains(1)));
+  }
+
+  @Test
+  void featureAuditIdentifiesTheSwitchAndIgnoresRepeatedWrites() throws Exception {
+    var admin = login("admin");
+    jdbc.update("update feature_toggles set enabled=true where id in ('practice','adaptive')");
+    for (int i = 0; i < 2; i++) {
+      mvc.perform(put("/api/admin/features/practice").session(admin).with(csrf())
+              .contentType("application/json").content("{\"enabled\":false}"))
+          .andExpect(status().isOk());
+    }
+    mvc.perform(get("/api/admin/features").session(admin))
+        .andExpect(jsonPath("$[?(@.id == 'adaptive')].enabled").value(Matchers.contains(true)))
+        .andExpect(jsonPath("$[?(@.id == 'practice')].enabled").value(Matchers.contains(false)));
+    mvc.perform(get("/api/admin/audit-logs").session(admin).param("kind", "feature.configure")
+            .param("q", "id=practice"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.events.length()").value(1))
+        .andExpect(jsonPath("$.events[0].changedFields").value(Matchers.contains("id=practice", "enabled=true>false")));
+    mvc.perform(get("/api/admin/analytics").session(admin))
+        .andExpect(jsonPath("$.eventKinds").value(Matchers.hasItem("feature.configure")));
+  }
+
+  @Test
   void adminProfileAndCatalogUpdatesAreVisibleThroughReadEndpoints() throws Exception {
     var admin = login("admin");
     var instructor = login("instructor");

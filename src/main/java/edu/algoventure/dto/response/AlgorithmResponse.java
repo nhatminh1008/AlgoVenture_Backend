@@ -22,6 +22,7 @@ public class AlgorithmResponse {
     public boolean isHasMapStageTimeLimits() { return LessonConfiguration.hasCourseStageTimeLimits(id); }
     boolean hasScoreThresholds;
     boolean hasHints;
+    int openAssignmentCount;
     public boolean isHasSortOrder() { return edu.algoventure.domain.game.SortOrder.supports(id); }
     boolean hasOfficialResult;
     @JsonInclude(JsonInclude.Include.NON_NULL)

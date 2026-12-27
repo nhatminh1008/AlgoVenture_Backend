@@ -19,6 +19,8 @@ public interface AlgorithmRepository extends JpaRepository<Algorithm, String> {
     @Query("select algorithm from Algorithm algorithm where algorithm.id = :id")
     Optional<Algorithm> lockById(String id);
 
+    long countByStatusNot(AlgorithmStatus status);
+
     List<Algorithm> findAllByStatusNotOrderByTopicIdAscNameAsc(AlgorithmStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

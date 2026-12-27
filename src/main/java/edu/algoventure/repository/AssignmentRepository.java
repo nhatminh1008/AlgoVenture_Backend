@@ -16,6 +16,21 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface AssignmentRepository extends JpaRepository<Assignment, String> {
   List<Assignment> findAllByClassId(String classId);
 
+  interface OpenLesson {
+    String getLesson();
+    String getAssignmentId();
+    java.time.LocalDate getDue();
+    java.time.LocalTime getDueTime();
+  }
+
+  @Query("""
+      select item.algorithmId as lesson, a.id as assignmentId, a.due as due, a.dueTime as dueTime
+      from Assignment a join a.assignmentTemplate.algorithms item join Classroom c on c.id = a.classId
+      where a.status = edu.algoventure.enums.AssignmentStatus.ACTIVE and a.archivedAt is null
+        and c.archivedAt is null and (a.due is null or a.due >= :today)
+      """)
+  List<OpenLesson> openLessons(java.time.LocalDate today);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   Optional<Assignment> findByIdAndClassId(String id, String classId);
 

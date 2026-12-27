@@ -89,6 +89,10 @@ public class AdminInteractionLog implements ApplicationRunner {
         } while (userIds.size() == BACKFILL_BATCH_SIZE);
     }
 
+    public boolean isConfigured() {
+        return key != null;
+    }
+
     public void registerPlayer(String userId) {
         if (key != null) {
             jdbc.update(INSERT_CODE, userId, playerCode(userId));
