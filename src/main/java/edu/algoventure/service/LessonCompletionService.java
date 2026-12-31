@@ -8,8 +8,8 @@ public interface LessonCompletionService {
 
     Submission completeForPlayer(String email, CompleteLessonRequest request);
 
-    /** The upload already holds the player lock and contains the complete Bubble Sort proof. */
-    void completeVerifiedBubble(String userId, String workId, java.util.UUID attemptId, java.time.Instant receivedAt);
+    /** The upload already holds the player lock. Use its arrival for a complete, verifiable proof. */
+    void completeFromUpload(String userId, CompleteLessonRequest request, java.time.Instant receivedAt);
 
     record Submission(String userId, Result result) {}
     record Result(LessonAttemptScore score, boolean checkAchievements) {}

@@ -44,4 +44,7 @@ public class BubbleEventRequest {
     @Min(0)
     @Max(1000)
     private Integer clientTimeScore;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Min(0)
+    private Long rawElapsedSinceIssueMs;
 }

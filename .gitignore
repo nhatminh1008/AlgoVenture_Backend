@@ -17,6 +17,7 @@ target/
 !docs/http-sync/README.md
 !docs/http-sync/ho-so-va-nhan-de.md
 !docs/http-sync/mo-game-va-nop-bai.md
+!docs/http-sync/dong-ho-bai-giao.md
 *.md.meta
 *.MD.meta
 *.markdown

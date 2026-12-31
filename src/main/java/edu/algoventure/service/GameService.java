@@ -25,7 +25,9 @@ public interface GameService {
 
     record AssignmentTiming(java.time.Instant dueAt, java.time.Instant serverTime,
                             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                            Long elapsedSinceIssueMs) {}
+                            Long elapsedSinceIssueMs,
+                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                            Long rawElapsedSinceIssueMs) {}
     AssignmentTiming requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId,
                                                  Integer stage, boolean starting, boolean timing, UUID clientAttemptId);
 

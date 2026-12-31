@@ -103,10 +103,9 @@ public class AchievementService {
                 case MAP -> !mapLessons.isEmpty() && completed.containsAll(mapLessons);
                 case STREAK -> streak >= definition.target();
                 case ENROLLED -> evidence.enrolled();
-                case ASSIGNMENTS -> evidence.assignments() >= definition.target();
+                case ASSIGNMENTS, THREE_STARS -> earnedByAssignment(definition, evidence);
                 case QUIZZES -> evidence.quiz();
                 case PERFECT_QUIZ -> evidence.perfectQuiz();
-                case THREE_STARS -> evidence.threeStars();
                 case EXTRA_PRACTICE -> evidence.extraPractice();
                 case LOCAL_SANDBOX -> false;
             };
@@ -117,6 +116,23 @@ public class AchievementService {
 
     public void joinedClassroom(String user) {
         grant(user, null, List.of("class-join"));
+    }
+
+    private static boolean earnedByAssignment(Definition definition, Evidence evidence) {
+        return switch (definition.metric()) {
+            case ASSIGNMENTS -> evidence.assignments() >= definition.target();
+            case THREE_STARS -> evidence.threeStars();
+            default -> false;
+        };
+    }
+
+    // The full classroom proof can commit before Unity requests a profile. Attribute the
+    // applicable awards to that attempt even if the subsequent receipt request never arrives.
+    public void completedAssignment(String user, String attempt) {
+        var evidence = serverEvidence(user);
+        var eligible = AchievementCatalog.DEFINITIONS.stream()
+                .filter(rule -> earnedByAssignment(rule, evidence)).map(Definition::id).toList();
+        grant(user, attempt, eligible);
     }
 
     public void submittedQuiz(String user, boolean perfect) {

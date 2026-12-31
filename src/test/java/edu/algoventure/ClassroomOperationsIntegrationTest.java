@@ -2209,6 +2209,7 @@ class ClassroomOperationsIntegrationTest {
             .param("lessonId","bubble").param("stage","1").param("timing","true").param("clientAttemptId",deck).header("X-Classroom-Device","A"));
         long elapsed=check.path("elapsedSinceIssueMs").asLong(-1);
         assertTrue(elapsed>=260000 && elapsed<270000, "Effective elapsed ms "+elapsed);
+        assertEquals(60000L,check.path("rawElapsedSinceIssueMs").asLong(-1)-elapsed);
         var resumed=read(play);
         assertEquals(deck,resumed.path("clientAttemptId").asText());
         assertEquals(elapsed,resumed.path("elapsedSinceIssueMs").asLong(),2000);
@@ -2286,6 +2287,11 @@ class ClassroomOperationsIntegrationTest {
            "elapsedMs",ms,"occurredAt",Instant.parse("2026-12-01T10:00:00Z").plusMillis(ms)));
     }
     private void checkRoundClock(int active,int elapsed,int serverScore,int expectedScore,int expectedSeconds) throws Exception {
+        checkRoundClock(active,elapsed,serverScore,expectedScore,expectedSeconds,null,0,elapsed == 91000 ? 60 : 0,false);
+    }
+
+    // Offset issuance rather than sleeping. Each trial has its own board and classroom-scoped maintenance.
+    private Map<String,Object> timedLog(int active,int elapsed,int serverScore,Integer raw,int lagMs,int pauseSeconds) throws Exception {
         var work=instruct(body(post("/api/instructor/assignments"),Map.of("classId",classroom,"title","Timer "+UUID.randomUUID(),
                 "description","","status","Active","due","2099-02-01","lessonIds",List.of("selection"))));
         String id=work.path("id").asText();em.flush();em.clear();
@@ -2294,13 +2300,23 @@ class ClassroomOperationsIntegrationTest {
         String key=board.get("clientAttemptId").asText();
         em.flush();em.clear();
         var snapshot=Map.of("input",List.of(2,1,3,4,5),"sortOrder","ascending");
-        jdbc.update("update game_challenges set input_json=?,issued_at=clock_timestamp()- (? * interval '1 millisecond'),time_limit_seconds=300 where id=?",json.writeValueAsString(snapshot),elapsed,key);
-        if (elapsed == 91000) jdbc.update("""
+        jdbc.update("update game_challenges set input_json=?,issued_at=clock_timestamp()- (? * interval '1 millisecond'),time_limit_seconds=300 where id=?",json.writeValueAsString(snapshot),(raw==null ? elapsed : raw)+lagMs,key);
+        if (pauseSeconds == 60) jdbc.update("""
             insert into classroom_pauses(scope,started_at,ended_at)
             select 'lesson:selection',issued_at+interval '25 seconds',issued_at+interval '85 seconds' from game_challenges where id=?
             union all
             select 'platform',issued_at+interval '30 seconds',issued_at+interval '50 seconds' from game_challenges where id=?
             """,key,key);
+        if (pauseSeconds == 5) jdbc.update("""
+            insert into classroom_pauses(scope,started_at,ended_at)
+            select 'class:' || ?,issued_at+interval '25 seconds',issued_at+interval '30 seconds'
+            from game_challenges where id=?
+            """,classroom,key);
+        if (lagMs >= 10000 && elapsed == 60000) jdbc.update("""
+            insert into classroom_pauses(scope,started_at,ended_at)
+            select 'class:' || ?,issued_at+interval '61 seconds',issued_at+interval '69 seconds'
+            from game_challenges where id=?
+            """,classroom,key);
         em.clear();
         var start=mark(1,"started",0);start.put("inputSnapshot",snapshot);
         var pause=mark(2,"pause",20000);pause.put("reason","hidden");
@@ -2308,15 +2324,36 @@ class ClassroomOperationsIntegrationTest {
         var select=mark(4,"action",elapsed);
         select.putAll(Map.of("action","select","index",1,"target",0,"clientOutcome","accepted","details",Map.of("target",0,"drag",true)));
         var last=mark(5,"completed",elapsed);last.put("clientTimeScore",serverScore);last.put("details",Map.of("activePlayMs",active));
+        if (raw != null) last.put("rawElapsedSinceIssueMs",raw);
         var log=new LinkedHashMap<String,Object>(Map.of("schemaVersion",1,"engineVersion","gameplay-v1","lessonId","selection","mode","play",
                 "source","classroom","assignmentId",id,"difficulty",board.get("difficulty").asText(),
                 "stage",1,"startedAt","2026-12-01T10:00:00Z","events",List.of(start,pause,resume,select,last)));
         log.put("timingRulesVersion",1);log.put("serverChallengeId",key);log.put("inputSnapshot",snapshot);
+        return log;
+    }
+
+    private void checkRoundClock(int active,int elapsed,int serverScore,int expectedScore,int expectedSeconds,
+                                 Integer raw,int lagMs,int pauseSeconds,boolean bundled) throws Exception {
+        var log=timedLog(active,elapsed,serverScore,raw,lagMs,pauseSeconds);
+        String key=(String)log.get("serverChallengeId"), id=(String)log.get("assignmentId");
+        if (bundled) log.put("completion",Map.of("actions",List.of(Map.of("action","select","index",1))));
         var uploaded=mvc.perform(body(put("/api/game/me/learning-attempts/{id}",key).param("format","gameplay-v1"),log)
                 .header("Authorization",token).header("X-Classroom-Device","A")).andReturn().getResponse();
         em.flush();em.clear();
         var proof=Map.of("clientAttemptId",key,"lessonId","selection","stage",1,"assignmentId",id,
             "actions",List.of(Map.of("action","select","index",1)));
+        if (bundled) {
+            assertEquals(200,uploaded.getStatus());
+            assertEquals(1,jdbc.queryForObject("select count(*) from accepted_attempts where client_attempt_id=? and receipt_recorded",Integer.class,key));
+            assertEquals(1,jdbc.queryForObject("""
+                select count(*) from player_achievements
+                where user_id=? and client_attempt_id=? and achievement_id='assignment-first'
+                """,Integer.class,user,key));
+            jdbc.update("update assignments set due='2020-01-01' where id=?",id);
+            em.clear();
+            learn(body(put("/api/game/me/learning-attempts/{id}",key).param("format","gameplay-v1"),log)
+                    .header("X-Classroom-Device","A"));
+        }
         var completed=mvc.perform(body(post("/api/game/me/completions"),proof)
                 .header("Authorization",token).header("X-Classroom-Device","A")).andReturn().getResponse();
         em.flush();em.clear();
@@ -2327,6 +2364,89 @@ class ClassroomOperationsIntegrationTest {
         var stats=instruct(get(room()+"/assignments/"+id+"/results/statistics"));
         assertEquals(expectedSeconds,stats.path("totalDurationSeconds").asDouble());
         assertEquals(expectedSeconds,stats.path("averageDurationSeconds").asDouble());
+        assertEquals(1,jdbc.queryForObject("select count(*) from accepted_attempts where client_attempt_id=? and receipt_recorded",Integer.class,key));
+        if (bundled) assertEquals(1,jdbc.queryForObject("select count(*) from classroom_notices where work_id=? and kind='SET_COMPLETED'",Integer.class,id));
+    }
+
+    @Test void missedPauseDoesNotBecomePlayingTimeDuringTransport() throws Exception {
+        checkRoundClock(91000,91000,696,713,86,null,5500,5,false);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {20000,120000})
+    void refusesCompletionBeforeRecordedMoveOrAfterServerReceipt(int raw) throws Exception {
+        var log=timedLog(20000,60000,933,raw,65000-raw,0);
+        log.put("completion",Map.of("actions",List.of(Map.of("action","select","index",1))));
+        rejectsTimedLog(log);
+    }
+
+    @Test void invalidBundledProofDoesNotCreateAReceipt() throws Exception {
+        var log=timedLog(60000,60000,800,60000,5000,0);
+        log.put("completion",Map.of("actions",List.of(Map.of("action","select","index",4))));
+        rejectsTimedLog(log);
+    }
+
+    @Test void pauseAndDiskWriteAfterWinningMoveDoNotExtendPlay() throws Exception {
+        var log=timedLog(60000,60000,800,60000,9500,0);
+        String key=(String)log.get("serverChallengeId");
+        var events=(List<?>)log.get("events");
+        var paused=mark(5,"pause",64000); paused.put("reason","hidden");
+        var resumed=mark(6,"resume",67000); resumed.put("reason","settings");
+        var end=mark(7,"completed",69000);
+        end.putAll(Map.of("details",Map.of("activePlayMs",60000),"clientTimeScore",800,"rawElapsedSinceIssueMs",60000));
+        log.put("events",List.of(events.get(0),events.get(1),events.get(2),events.get(3),paused,resumed,end));
+        log.put("completion",Map.of("actions",List.of(Map.of("action","select","index",1))));
+        learn(body(put("/api/game/me/learning-attempts/{id}",key).param("format","gameplay-v1"),log)
+                .header("X-Classroom-Device","A"));
+        assertEquals(800,jdbc.queryForObject("select time_score from accepted_attempts where client_attempt_id=?",Integer.class,key));
+    }
+
+    @Test void completedLogAloneCannotBackdateAProofAfterTheBoardLimit() throws Exception {
+        var log=timedLog(60000,60000,800,60000,5000,0);
+        String key=(String)log.get("serverChallengeId");
+        learn(body(put("/api/game/me/learning-attempts/{id}",key).param("format","gameplay-v1"),log)
+                .header("X-Classroom-Device","A"));
+        em.flush();em.clear();
+        assertEquals(800,jdbc.queryForObject("select time_score from game_stage_scores where client_attempt_id=?",Integer.class,key));
+        jdbc.update("update game_challenges set issued_at=clock_timestamp()-interval '301 seconds' where id=?",key);
+        var proof=Map.of("clientAttemptId",key,"lessonId","selection","stage",1,"assignmentId",log.get("assignmentId"),
+                "actions",List.of(Map.of("action","select","index",1)));
+        mvc.perform(body(post("/api/game/me/completions"),proof).header("Authorization",token)
+                .header("X-Classroom-Device","A")).andExpect(status().isBadRequest());
+        assertEquals(0,jdbc.queryForObject("select count(*) from accepted_attempts where client_attempt_id=?",Integer.class,key));
+    }
+
+    private void rejectsTimedLog(Map<String,Object> log) throws Exception {
+        String key=(String)log.get("serverChallengeId");
+        mvc.perform(body(put("/api/game/me/learning-attempts/{id}",key).param("format","gameplay-v1"),log)
+                .header("Authorization",token).header("X-Classroom-Device","A")).andExpect(status().isBadRequest());
+        assertEquals(0,jdbc.queryForObject("select count(*) from accepted_attempts where client_attempt_id=?",Integer.class,key));
+    }
+
+    @Test void activeTimeAlreadyDeductedOnResumeUsesTheRawBoardClockOnce() throws Exception {
+        checkRoundClock(31000,31000,896,896,31,91000,5500,60,false);
+    }
+
+    @Test void oldRestoredJournalWithVerifiedNetOffsetDoesNotDeductMaintenanceTwice() throws Exception {
+        var log=timedLog(31000,31000,896,null,65500,60);
+        String key=(String)log.get("serverChallengeId");
+        // The restored board starts with a net offset, while the original journal still
+        // spans 91 seconds. The 60-second difference must match the server outage.
+        log.put("startedAt","2026-12-01T09:59:00Z");
+        log.put("completion",Map.of("actions",List.of(Map.of("action","select","index",1))));
+        learn(body(put("/api/game/me/learning-attempts/{id}",key).param("format","gameplay-v1"),log)
+                .header("X-Classroom-Device","A"));
+        assertEquals(896,jdbc.queryForObject("select time_score from accepted_attempts where client_attempt_id=?",Integer.class,key));
+    }
+
+    @Test void fullProofAtUploadSurvivesADeadlineBeforeTheReceiptIsFetched() throws Exception {
+        checkRoundClock(91000,91000,696,713,86,91000,5500,5,true);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0,1000,5000,10000,30000})
+    void transportAndMaintenanceAfterLastActionDoNotAffectScore(int lag) throws Exception {
+        checkRoundClock(60000,60000,800,800,60,60000,lag,0,false);
     }
 
     @Test void hiddenRoundCountsPersonalAbsenceEvenIfBoardPollWasLate() throws Exception {

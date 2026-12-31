@@ -57,6 +57,14 @@ Với dữ liệu cũ, giữ trống giờ lưu khi không có bằng chứng. N
 
 ### Đồng hồ và thời điểm nhận bài
 
+| Mốc của bài giao | Cách xử lý |
+|---|---|
+| Người chơi thực hiện thao tác cuối | Unity chốt thời gian từ lúc cấp đề đến thao tác này. Backend xác minh đề, chuỗi thao tác, lỗi và đồng hồ rồi trừ phần bảo trì thực sự giao với khoảng chơi. Kết quả dùng chung cho điểm và thống kê thời lượng của INS. |
+| Máy chủ nhận đủ bằng chứng hợp lệ | Backend lấy giờ PostgreSQL trước khi chờ khóa bảng điểm, thiết bị hay tài khoản. Chỉ yêu cầu vượt qua xác minh mới dùng được mốc này để xét hạn cá nhân, hạn lớp và thời lượng của đề. |
+| Giao dịch ghi kết quả thành công | Máy chủ xác nhận biên nhận, thành tích và thông báo. Gửi lại cùng lượt nhận kết quả đã ghi. Thời gian chờ xử lý và tải biên nhận không làm thay đổi điểm hay hạn nộp. |
+
+- Với bài có đồng hồ, `elapsedSinceIssueMs` đã trừ bảo trì, còn `rawElapsedSinceIssueMs` chưa trừ. Hai số này dùng chung một lần lấy giờ khi kiểm tra quyền chơi. Unity lưu mốc thô ở sự kiện kết thúc và giữ nguyên khi gửi lại. Backend ghi thời lượng đã đối chiếu vào `classroomElapsedMs`. Thời gian người học tự ẩn ứng dụng vẫn tính vào lượt.
+- Unity gửi `completion` kèm nhật ký cuối của bài giao dùng `gameplay-v1`. Bubble dùng chính chuỗi thao tác làm bằng chứng. Khi phải gửi riêng, nhật ký chưa đủ bằng chứng không giữ chỗ trước hạn cho lần nộp sau. Xem [các ca kiểm thử đồng hồ](http-sync/dong-ho-bai-giao.md).
 - Ngày không kèm giờ cho phép làm hết ngày tại UTC+7. Nhập rõ 00:00 thì chặn từ đầu ngày đó. Lượt dừng ở mốc sớm hơn giữa hạn thực tế và thời điểm hết thời lượng sau bảo lưu. Chỉ INS được gia hạn nộp.
 - Trên mỗi máy chủ, [ClassroomAvailability](../src/main/java/edu/algoventure/service/ClassroomAvailability.java) mặc định cập nhật một dòng chung khoảng mỗi giây. Nếu không máy chủ nào ghi được trong ít nhất 3 giây, lần cập nhật kế tiếp ghi một khoảng dừng cấp nền tảng. Cơ chế này ước lượng gián đoạn theo kết nối với PostgreSQL. Nó không đo sự cố mạng của từng LEARN, sự cố chỉ ở một máy chủ còn máy khác hoạt động hoặc lỗi đường truy cập trong khi dịch vụ vẫn ghi được. Cấu hình `app.classroom.monitor-enabled=false` tắt phép đo này trong bộ kiểm thử.
 - Các khoảng dừng do lớp, thuật toán liên quan và toàn nền tảng được hợp nhất theo phần giao với lượt. Khoảng trùng chỉ cộng một lần, kể cả phần lẻ giây. Khởi động lại không đặt lại thời lượng. Lịch đã thông báo trước chưa tạo khoảng dừng.

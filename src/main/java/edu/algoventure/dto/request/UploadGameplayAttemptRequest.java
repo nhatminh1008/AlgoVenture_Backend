@@ -67,4 +67,11 @@ public class UploadGameplayAttemptRequest {
     @NotNull
     @Size(max = 10000)
     private List<@NotNull @Valid GameplayEventRequest> events;
+
+    // Optional on the terminal upload. IDs, lesson and stage come from the verified log.
+    @Valid
+    private Completion completion;
+
+    public record Completion(@Size(max = 128) List<@NotNull @Valid GameplayActionRequest> actions,
+                             @Min(0) @Max(0) int mapStage) {}
 }

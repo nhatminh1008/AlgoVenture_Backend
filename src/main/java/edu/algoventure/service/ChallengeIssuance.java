@@ -131,13 +131,17 @@ public class ChallengeIssuance {
     // A replacement may leave the same lesson playable while invalidating one particular board.
     // Polls never issue a board or consume a right. Return elapsed time even when the round has
     // timed out so Unity can finish that round and still offer normal replays before the deadline.
-    public long elapsedForAccess(UUID attempt, String userId, String lessonId, String assignmentId,
+    public record BoardTime(long elapsedMs, long rawElapsedMs) {}
+
+    public BoardTime elapsedForAccess(UUID attempt, String userId, String lessonId, String assignmentId,
                                  Integer stage, Instant now) {
         var issued = challenges.findIssued(attempt.toString(), userId, lessonId, assignmentId)
                 .filter(row -> stage == null || row.getClassroomStage() == null || stage.equals(row.getClassroomStage()))
                 .orElseThrow(() -> ApplicationException.challengeUnavailable("Lượt chơi không khớp chặng được giao."));
         classroomGames.checkIssued(issued);
-        return Math.max(0, Duration.between(issued.getIssuedAt(), classroomGames.effectiveTime(issued, now)).toMillis());
+        var start = issued.getIssuedAt();
+        return new BoardTime(Math.max(0, Duration.between(start, classroomGames.effectiveTime(issued, now)).toMillis()),
+                Math.max(0, Duration.between(start, now).toMillis()));
     }
 
     private Request recover(GameChallenge issued, String userId, String lessonId, String assignmentId, int stage) {

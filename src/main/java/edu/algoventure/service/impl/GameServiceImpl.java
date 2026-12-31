@@ -158,12 +158,13 @@ public class GameServiceImpl implements GameService {
         classroomScenes.require(lessonId, null, false);
         if (!timing && clientAttemptId == null) return null;
         var now = gameClock.now();
-        Long elapsed = clientAttemptId == null ? null : issuance.elapsedForAccess(
+        var elapsed = clientAttemptId == null ? null : issuance.elapsedForAccess(
                 clientAttemptId, userId, lessonId, assignmentId, stage, now);
         if (!timing) return null;
         var common = work.getDue().isBlank() ? null
                 : ClassroomDeadline.cutoff(java.time.LocalDate.parse(work.getDue()), work.getDueTime());
-        return new AssignmentTiming(classroomLifecycle.cutoff(assignmentId, userId, common), now, elapsed);
+        return new AssignmentTiming(classroomLifecycle.cutoff(assignmentId, userId, common), now,
+                elapsed == null ? null : elapsed.elapsedMs(), elapsed == null ? null : elapsed.rawElapsedMs());
     }
 
     public GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v) {

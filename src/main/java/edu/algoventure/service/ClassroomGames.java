@@ -129,8 +129,12 @@ public class ClassroomGames {
                        Integer incomingEvents, Supplier<T> action) {
         if (work == null) return action.get();
         T result = transaction.execute(status -> {
+            // The full request is here. Even registration may wait for an export or a close.
+            Instant receivedAt = clock.now();
+            if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attr)
+                attr.getRequest().setAttribute(ARRIVAL, receivedAt);
             submissions.register(work,email.toLowerCase(Locale.ROOT));
-            if (switchForWrite(email,work,lesson,challengeId,attemptId,incomingEvents)) return null;
+            if (switchForWrite(email,work,lesson,challengeId,attemptId,incomingEvents,receivedAt)) return null;
             T accepted = Objects.requireNonNull(action.get());
             // Usually the last timely writer can publish the set score immediately.
             // Rollbacks and concurrent writers are picked up by the scheduled sweep.
@@ -146,10 +150,7 @@ public class ClassroomGames {
 
     /** A receipt retry or a repeated log prefix is not renewed play on another device. */
     private boolean switchForWrite(String email, String work, String lesson, UUID challengeId, UUID attemptId,
-                                   Integer incomingEvents) {
-        Instant receivedAt=clock.now();
-        if(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attr)
-            attr.getRequest().setAttribute(ARRIVAL,receivedAt);
+                                   Integer incomingEvents, Instant receivedAt) {
         String incoming = header("X-Classroom-Device");
         if (incoming == null || incoming.isBlank() || incoming.length() > 128) return false;
         var different=jdbc.queryForList("""
@@ -181,6 +182,38 @@ public class ClassroomGames {
         if(challenge.getAssignmentId()==null || challenge.getIssuedAt()==null) return now;
         String classroom=jdbc.queryForObject("select class_id from classroom_work where id=?",String.class,challenge.getAssignmentId());
         return now.minus(lifecycle.pausedTime(classroom,challenge.getLessonId(),challenge.getIssuedAt(),now,null));
+    }
+
+    /**
+     * Receipt bounds the clock and determines eligibility, but transport time is never play time.
+     * The raw board clock includes personal absences and outages, even after a restart.
+     * Clip the union of server pauses at the final input, before animation or upload.
+     */
+    public long scoredElapsed(GameChallenge board, Long rawMs, long activeMs, int elapsedMs,
+                              Instant receivedAt, Instant effectiveReceipt, Duration legacySpan) {
+        Instant start = board.getIssuedAt();
+        if (rawMs == null) {
+            // Older Bubble events only have a net clock. Older gameplay-v1 logs have an
+            // elapsed clock including time in the background, independent of receipt.
+            if ("bubble".equals(board.getLessonId()) || activeMs < 0 || activeMs > elapsedMs + 1000L
+                    || !GameStageScores.withinIssuedTime(start, receivedAt, elapsedMs)) return activeMs;
+            rawMs = Math.max(activeMs, elapsedMs);
+            // Old restored journals can already include a net offset. Treat the device's
+            // date span only as a hint, never as the duration to score. The separate
+            // server pause history must account for the whole gap before the last move.
+            if (!receivedAt.equals(effectiveReceipt) && legacySpan != null
+                    && legacySpan.compareTo(Duration.ofMillis(rawMs + 1000)) > 0
+                    && legacySpan.compareTo(Duration.between(start, receivedAt).plusSeconds(1)) <= 0) {
+                var net = Duration.between(start, effectiveTime(board, start.plus(legacySpan))).toMillis();
+                if (Math.abs(net - rawMs) <= 1000) return rawMs;
+            }
+        } else if (!GameStageScores.withinIssuedTime(start, receivedAt, rawMs)
+                || activeMs < 0 || activeMs > rawMs + 1000L || activeMs > elapsedMs + 1000L) {
+            throw ApplicationException.validationFailed("Đồng hồ kết thúc không khớp lượt chơi đã cấp.");
+        }
+        if (receivedAt.equals(effectiveReceipt)) return rawMs;
+        Instant end = start.plusMillis(rawMs);
+        return Math.max(0, Duration.between(start, effectiveTime(board, end)).toMillis());
     }
 
     /** A completed upload may have arrived before INS closed the set while the account writer was busy. */

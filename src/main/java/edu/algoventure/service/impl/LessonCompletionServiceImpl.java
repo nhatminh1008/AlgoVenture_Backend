@@ -16,6 +16,7 @@ import edu.algoventure.domain.game.SortTrace;
 import edu.algoventure.domain.game.TreeWorkTrace;
 import edu.algoventure.domain.game.LessonPrerequisites;
 import edu.algoventure.service.GuestBubbleTransferService;
+import edu.algoventure.service.AchievementService;
 import edu.algoventure.dto.request.CompleteLessonRequest;
 import edu.algoventure.dto.response.AssignmentResponse;
 import edu.algoventure.dto.response.LessonAttemptScore;
@@ -103,6 +104,7 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
   private final MapCourseService mapCourses;
   private final TopicEntryService topicEntries;
   private final GuestBubbleTransferService guestBubble;
+  private final AchievementService achievements;
 
   @Override
   public Submission completeForPlayer(String email, CompleteLessonRequest request) {
@@ -114,26 +116,25 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
       learnerProfiles.ensureProfile(user.id(), user.name());
       return user.id();
     });
-    return new Submission(userId, completeLocked(userId, request, receivedAt));
+    return new Submission(userId, completeLocked(userId, request, receivedAt, false));
   }
 
   @Override
   public Result complete(String userId, CompleteLessonRequest request) {
     Instant submittedAt = gameClock.now();
     accounts.lockById(userId).orElseThrow(ResourceNotFoundException::new);
-    return completeLocked(userId, request, submittedAt);
+    return completeLocked(userId, request, submittedAt, false);
   }
 
   @Override
-  public void completeVerifiedBubble(String userId, String workId, java.util.UUID attemptId, Instant receivedAt) {
-    // Bubble's POST carries identifiers only. Other engines still need the independent action proof.
-    var request = CompleteLessonRequest.builder().clientAttemptId(attemptId)
-        .lessonId("bubble").assignmentId(workId).stage(1).build();
-    completeLocked(userId, request, receivedAt);
+  public void completeFromUpload(String userId, CompleteLessonRequest request, Instant receivedAt) {
+    var result = completeLocked(userId, request, receivedAt, true);
+    if (result.checkAchievements()) achievements.completedAssignment(userId, request.getClientAttemptId().toString());
   }
 
   // Both entry points hold the account lock through receipt checks, evidence reads and award writes.
-  private Result completeLocked(String userId, CompleteLessonRequest request, Instant submittedAt) {
+  private Result completeLocked(String userId, CompleteLessonRequest request, Instant submittedAt,
+                                boolean checkedOnUpload) {
     String lessonId = request.getLessonId();
     String assignmentId = request.getAssignmentId();
     String attemptId = request.getClientAttemptId().toString();
@@ -185,6 +186,14 @@ public class LessonCompletionServiceImpl implements LessonCompletionService {
     if ("bubble".equals(lessonId)) {
       var difficulty = verifyBubbleCompletion(userId, attemptId, assignmentId, custom);
       unlocksMap = difficulty != GameDifficulty.MEDIUM;
+    }
+    // A stage score alone does not reserve the submission time. Older clients send the
+    // required action proof later. The combined upload has checked this same bound already.
+    if (!checkedOnUpload && score != null && original.isPresent()) {
+      var board = original.get();
+      if (board.getTimeLimitSeconds() != null
+          && !board.acceptsSubmissionAt(classroomGames.effectiveTime(board, submittedAt)))
+        throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian. Hãy bắt đầu lượt mới.");
     }
     if (score == null) {
       verifyWithoutFinalizedScore(userId, request, attempt == null ? null : attempt.getStatus(), submittedAt);

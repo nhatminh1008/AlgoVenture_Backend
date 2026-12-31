@@ -53,4 +53,8 @@ public class GameplayEventRequest {
     @Min(0)
     @Max(1000)
     private Integer clientTimeScore;
+    // Elapsed since the board was issued, frozen at the final input before subtracting any outage.
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Min(0)
+    private Long rawElapsedSinceIssueMs;
 }

@@ -692,6 +692,85 @@ class AssignmentCloseIntegrationTest {
     }
   }
 
+  @ParameterizedTest @ValueSource(booleans = {false, true})
+  void personalDeadlineKeepsTheTimelyGraphProofButRejectsANewHigherScore(boolean waitForGradebook) throws Exception {
+    try (var data = scenario()) {
+      String work = data.challenge("Active");
+      var timely = scoredProof(data, work, 900);
+      var late = scoredProof(data, work, 950);
+      int responseStatus = gradeAfterPersonalDeadline(data, work, false, waitForGradebook, () -> httpStatus(submit(data, timely)));
+      assertEquals(200, responseStatus);
+      assertTrue(jdbc.queryForObject("""
+          select a.completed_at < r.deadline from accepted_attempts a
+          join classroom_rights r on (r.work_id,r.user_id)=(a.assignment_id,a.user_id)
+          where a.assignment_id=? and a.client_attempt_id=? and a.receipt_recorded
+          """, Boolean.class, work, timely.get("clientAttemptId")));
+
+      // Both boards already have a stage score. Only one full action proof arrived in time.
+      submit(data, late).andExpect(status().isBadRequest());
+      classroomGames.expireDue(work);
+      submit(data, timely).andExpect(status().isOk());
+      assertEquals(90, gameGrade(data).path("score").asInt());
+      assertEquals(1, count("accepted_attempts", "assignment_id", work));
+      assertEquals(1, setNoticeCount(work));
+    }
+  }
+
+  @Test void personalDeadlinePreservesQuizArrivalAndIgnoresLateAnswerChanges() throws Exception {
+    try (var data = scenario()) {
+      String work = data.quiz("Published");
+      var timely = quizClaim(data, work);
+      var receipt = gradeAfterPersonalDeadline(data, work, true, false, () -> read(quizRequest(data, work, timely), 201));
+      assertEquals("SUBMITTED", receipt.path("reason").asText());
+      assertEquals(100, receipt.path("score").asInt());
+      assertTrue(jdbc.queryForObject("""
+          select a.submitted_at=s.received_at and s.received_at < r.deadline from quiz_attempts a
+          join quiz_sessions s on s.id=a.client_id
+          join classroom_rights r on (r.work_id,r.user_id)=(a.quiz_id,a.user_id)
+          where a.quiz_id=? and a.client_id=?
+          """, Boolean.class, work, timely.get("clientAttemptId")));
+
+      var changed = new HashMap<>(timely);
+      changed.put("revision", 2);
+      changed.put("answers", List.of(Map.of("questionId", "q", "selectedOptionIds", List.of("b"))));
+      assertEquals(receipt, read(quizRequest(data, work, changed), 201));
+      assertEquals(receipt, read(quizRequest(data, work, timely), 201));
+      assertEquals(1, count("quiz_attempts", "quiz_id", work));
+      assertEquals(1, count("classroom_notices", "work_id", work));
+    }
+  }
+
+  private <T> T gradeAfterPersonalDeadline(Scenario data, String work, boolean quiz,
+                                           boolean waitForGradebook, Callable<T> send) throws Exception {
+    try (var pool = Executors.newSingleThreadExecutor()) {
+      var pending = transaction.execute(tx -> {
+        if (waitForGradebook) {
+          jdbc.query("select pg_advisory_xact_lock(hashtextextended('av:assignment:' || ?,0))", rs -> {}, work);
+        } else {
+          jdbc.queryForObject("select id from app_users where id=? for no key update", String.class, data.uid);
+        }
+        int blocker = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+        var request = pool.submit(send);
+        try {
+          waitForBlockedRequest(blocker, request);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException(e);
+        }
+        // Put the effective cutoff between arrival and grading without sleeping or closing the work.
+        assertEquals(1, jdbc.update(quiz ? "update quizzes set due=current_date-2,due_time=null where id=?"
+            : "update assignments set due=current_date-2,due_time=null where id=?", work));
+        assertEquals(1, jdbc.update("""
+            insert into classroom_rights(work_id,user_id,deadline,precise_deadline)
+            values (?,?,clock_timestamp(),true)
+            on conflict (work_id,user_id) do update set deadline=excluded.deadline,precise_deadline=true
+            """, work, data.uid));
+        return request;
+      });
+      return pending.get(8, TimeUnit.SECONDS);
+    }
+  }
+
   @Test void onTimeQuizSnapshotSurvivesCloseWhileGradingWaitsForPlayer() throws Exception {
     try (var data = scenario(); var pool = Executors.newFixedThreadPool(2)) {
       String id = data.quiz("Published");

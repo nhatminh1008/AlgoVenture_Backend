@@ -83,7 +83,7 @@ public class PendingAttemptGrading {
         var session = evaluator.start(issued.lesson(), stage, issued.input(), true);
         var snapshot = metadata.get("inputSnapshot");
         session.checkReportedInput(snapshot == null || snapshot.isNull() ? null : snapshot);
-        var replay = new GameStageScores.Replay(issued.difficulty(), issued.limit(), issued.input());
+        var replay = new GameStageScores.Replay(issued.difficulty(), issued.limit(), issued.input(), issued.assignment() != null);
         boolean paused = false;
         for (int i = 0; i < events.size(); i++) {
             var raw = events.get(i).raw();
@@ -131,13 +131,18 @@ public class PendingAttemptGrading {
             }
         }
         var terminal = events.getLast();
-        var elapsed = terminal.raw().path("elapsedMs");
+        var elapsed = bubbleElapsed(terminal);
         if (paused || moves == 0 || !elapsed.isIntegralNumber() || !elapsed.canConvertToInt()) return;
         int points = GameStageScores.verifiedScore(issued.issuedAt(), terminal.receivedAt(), issued.limit(),
                 elapsed.intValue(), elapsed.intValue(), mistakes);
         if (points >= 0)
             stageScores.store(issued.user(), issued.id(), issued.lesson(), issued.difficulty().ordinal() + 1,
                     points, moves, mistakes, true, issued.assignment() == null, terminal.receivedAt());
+    }
+
+    private JsonNode bubbleElapsed(Event event) {
+        var verified = event.grade().path("classroomElapsedMs");
+        return verified.isIntegralNumber() ? verified : event.raw().path("elapsedMs");
     }
 
     private boolean matches(Issued issued, JsonNode metadata) {
@@ -274,7 +279,7 @@ public class PendingAttemptGrading {
         }
         long wallMs = Duration.between(issued.issuedAt(), terminal.receivedAt()).toMillis();
         var reported = bubble && metadata.path("timingRulesVersion").asInt() == 1
-                ? terminal.raw().path("elapsedMs") : eventActiveTime(terminal);
+                ? bubbleElapsed(terminal) : eventActiveTime(terminal);
         long activeMs = reported.isIntegralNumber() ? reported.longValue() : wallMs - pausedMs;
         if (pausedAt != null || wallMs < 0 || activeMs < 0 || activeMs > wallMs + 1000
                 || reported.isIntegralNumber() && activeMs > terminal.raw().path("elapsedMs").asLong() + 1000

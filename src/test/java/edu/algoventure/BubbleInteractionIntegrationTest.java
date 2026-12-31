@@ -19,6 +19,7 @@ import edu.algoventure.integration.*;
 
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import com.fasterxml.jackson.databind.*;
@@ -29,11 +30,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -281,6 +285,70 @@ class BubbleInteractionIntegrationTest {
     assertEquals(1, jdbc.queryForObject("select count(*) from accepted_attempts where assignment_id=?", Integer.class, work));
     assertEquals(1, jdbc.queryForObject("select count(*) from classroom_notices where work_id=? and kind='SET_COMPLETED'",
         Integer.class, work));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      // Client active ms, seconds to upload, start of 5s pause, charged seconds, score.
+      "15000, 15,  3, 10, 833", // missed the maintenance poll
+      "15000, 25,  3, 10, 833", // same play, ten seconds in transit
+      "10000, 25,  3, 10, 833", // client has already deducted the pause
+      "15000, 25, 17, 15, 750", // maintenance started after completion
+      "10000, 25, 17, 15, 750"  // time hidden during play is still charged
+  })
+  void classroomBubbleScoreAndInstructorDurationUseOnlyPausesDuringPlay(
+      int activeMs, int uploadSeconds, int pauseStart, int chargedSeconds, int score) throws Exception {
+    String token = register("bubble.pause");
+    String uid = accounts.byEmail("bubble.pause@example.test").id();
+    String teacher = "instructor@algoventure.edu";
+    String owner = accounts.byEmail(teacher).id();
+    var room = classrooms.save(owner, null, new SaveClassroomRequest("Bubble timing", "", ClassroomLevel.BASIC));
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), room.getId(), uid);
+    var input = List.of(3, -1, 2);
+    var work = assignments.save(owner, null, new SaveAssignmentRequest(room.getId(), "Bubble timing", "",
+        AssignmentStatus.ACTIVE, LocalDate.now().plusDays(1), List.of("bubble"),
+        Map.of("bubble", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, input)))).getId();
+    var id = issueAssignedBubble(token, work);
+    entityManager.flush();
+    jdbc.update("update game_challenges set issued_at=clock_timestamp() - ? * interval '1 second' where id=?",
+        uploadSeconds, id.toString());
+    jdbc.update("""
+        insert into classroom_pauses(scope,started_at,ended_at)
+        select ?, issued_at + ? * interval '1 second', issued_at + ? * interval '1 second'
+        from game_challenges where id=?
+        """, "class:" + room.getId(), pauseStart, pauseStart + 5, id.toString());
+    entityManager.clear();
+
+    var trace = new BubbleTrace(input);
+    var events = new ArrayList<Map<String, Object>>();
+    while (!trace.done()) events.add(move(trace, events.size()+1, trace.items().get(trace.pair()).getId(), trace.pair()+1));
+    var terminal = event(events.size()+1, "completed", activeMs);
+    terminal.put("rawElapsedSinceIssueMs", 15_000L);
+    events.add(terminal);
+    var log = header(input, events);
+    log.put("source", "classroom");
+    log.put("assignmentId", work);
+    log.put("timingRulesVersion", 1);
+    for (int retry = 0; retry < 2; retry++) {
+      upload(token, id, log).andExpect(status().isOk())
+          .andExpect(jsonPath("$.acknowledgedSequence").value(events.size()));
+      assertEquals(score, jdbc.queryForObject("""
+          select time_score from accepted_attempts where user_id=? and assignment_id=? and receipt_recorded
+          """, Integer.class, uid, work));
+      assertEquals(score >= 800 ? 1 : 0, jdbc.queryForObject("""
+          select count(*) from player_achievements where user_id=? and client_attempt_id=? and achievement_id='three-stars'
+          """,Integer.class,uid,id.toString()));
+      submitBubble(token, id, work).andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore.timeScore").value(score));
+    }
+    var session = (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(Map.of("email", teacher, "password", "Instructor@Test123"))))
+        .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
+    mvc.perform(get("/api/instructor/classes/{cid}/assignments/{work}/results/statistics", room.getId(), work)
+            .session(session))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.attempts").value(1))
+        .andExpect(jsonPath("$.timedAttempts").value(1))
+        .andExpect(jsonPath("$.totalDurationSeconds").value((double) chargedSeconds))
+        .andExpect(jsonPath("$.averageDurationSeconds").value((double) chargedSeconds));
   }
 
   @Test void closedCustomBubbleRetainsAcceptedResultAndBlocksInFlightEvidence() throws Exception {
