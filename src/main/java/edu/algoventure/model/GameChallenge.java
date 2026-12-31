@@ -25,6 +25,23 @@ public class GameChallenge {
     @Column(name = "lesson_id", nullable = false, length = 50)
     private String lessonId;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.SMALLINT)
+    @Column(name = "classroom_stage")
+    private Integer classroomStage;
+
+    @Column(name = "scene_version", nullable = false, updatable = false)
+    private int sceneVersion = 1;
+
+    public void assignScene(int version) {
+        if (version < 1) throw new IllegalArgumentException("Invalid scene version");
+        sceneVersion = version;
+    }
+
+    public void assignStage(int stage) {
+        if (assignmentId == null || stage<1 || stage>3) throw new IllegalArgumentException("Invalid classroom stage");
+        classroomStage=stage;
+    }
+
     @Column(name = "assignment_id", length = 36)
     private String assignmentId;
 

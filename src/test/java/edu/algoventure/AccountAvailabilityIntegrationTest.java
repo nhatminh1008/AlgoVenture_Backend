@@ -139,7 +139,7 @@ class AccountAvailabilityIntegrationTest {
         read(post("/api/game/auth/login"), Map.of("email", email, "password", PASSWORD), 403);
     }
 
-    @Test void archivedClassNotificationsAreScopedAndOwnerCanReadThenRestore() throws Exception {
+    @Test void technicalLockBlocksJoinWithoutArchivingOrSendingClassroomNotices() throws Exception {
         var owner = login("instructor@algoventure.edu", "Instructor@Test123");
         var admin = login("admin@algoventure.edu", "Admin@Test123");
         var room = read(post("/api/instructor/classes").session(owner).with(csrf()),
@@ -152,15 +152,17 @@ class AccountAvailabilityIntegrationTest {
                 Map.of("code", invite), 201);
         String outsider = token(create(UserRole.LEARNER), PASSWORD);
         String teacher = token("instructor@algoventure.edu", "Instructor@Test123");
-        read(put("/api/admin/classes/" + cid + "/lock").session(admin).with(csrf()), Map.of("locked", true), 200);
+        var lock = read(put("/api/admin/classes/" + cid + "/lock").session(admin).with(csrf()), Map.of("locked", true), 200);
+        assertTrue(lock.hasNonNull("lockedAt"));
+        assertFalse(lock.hasNonNull("archivedAt"));
         for (String bearer : new String[]{learner, teacher}) {
             var feed = read(get("/api/learner/game-notifications").header("Authorization", bearer), null, 200);
-            assertTrue(feed.findValuesAsText("classroomId").contains(cid));
+            assertFalse(feed.findValuesAsText("classroomId").contains(cid));
         }
         var feed = read(get("/api/learner/game-notifications").header("Authorization", outsider), null, 200);
         assertFalse(feed.findValuesAsText("classroomId").contains(cid));
-        mvc.perform(get("/api/game/instructor-preview/classes").header("Authorization", teacher))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].archivedAt").isNotEmpty());
+        var preview = read(get("/api/game/instructor-preview/classes").header("Authorization", teacher), null, 200);
+        assertTrue(preview.findValuesAsText("id").contains(cid));
         read(get("/api/game/instructor-preview/classes/" + cid + "/assignments").header("Authorization", teacher), null, 200);
         read(post("/api/learner/classes/join").header("Authorization", outsider),
                 Map.of("code", invite), 409);
@@ -174,21 +176,29 @@ class AccountAvailabilityIntegrationTest {
         assertEquals(2, db.scalar("SELECT count(*) FROM enrollments WHERE class_id=?", Integer.class, cid));
     }
 
-    @Test void unpublishedNoticeRequiresPreviousPlayAndDisappearsAfterPublish() throws Exception {
+    @Test void maintenanceBroadcastIncludesUnplayedLearnersAndInstructorsAndPersistsAfterRestore() throws Exception {
         String email = create(UserRole.LEARNER), uid = accounts.idByEmail(email);
         String token = token(email, PASSWORD), outsider = token(create(UserRole.LEARNER), PASSWORD);
         db.update("INSERT INTO completion_records(id,user_id,lesson_id,stage,completed_at,award_recorded,progress_recorded) "
                 + "VALUES (?,?,?,1,CURRENT_TIMESTAMP,true,false)", UUID.randomUUID().toString(), uid, "bubble");
-        db.update("UPDATE algorithms SET status='Draft' WHERE id='bubble'");
-        assertTrue(read(get("/api/learner/game-notifications").header("Authorization", token), null, 200)
-                .findValuesAsText("kind").contains("lesson_unpublished"));
-        assertFalse(read(get("/api/learner/game-notifications").header("Authorization", outsider), null, 200)
-                .findValuesAsText("kind").contains("lesson_unpublished"));
+        var owner = login("instructor@algoventure.edu", "Instructor@Test123");
+        var admin = login("admin@algoventure.edu", "Admin@Test123");
+        var payload = json.createObjectNode().put("difficulty", "Easy").put("status", "Unpublished");
+        payload.set("config", json.valueToTree(Map.of("timeLimit", 120, "hintsAllowed", true,
+                "prerequisites", List.of(), "timeLimitsByDifficulty", Map.of(), "sortOrder", "random")));
+        String path = "/api/admin/algorithms/bubble";
+        read(put(path).session(admin).with(csrf()), payload, 200);
+        for (String bearer : new String[]{token, outsider}) {
+            var notices = read(get("/api/learner/game-notifications").header("Authorization", bearer), null, 200);
+            assertEquals(List.of("MAINTENANCE"), notices.findValuesAsText("kind"));
+        }
+        assertTrue(read(get("/api/instructor/notices").session(owner), null, 200)
+                .findValuesAsText("kind").contains("MAINTENANCE"));
         mvc.perform(issue("bubble", 0).header("Authorization", token)).andExpect(status().isNotFound());
         assertEquals(1, db.scalar("SELECT count(*) FROM completion_records WHERE user_id=?", Integer.class, uid));
-        db.update("UPDATE algorithms SET status='Published' WHERE id='bubble'");
-        assertFalse(read(get("/api/learner/game-notifications").header("Authorization", token), null, 200)
-                .findValuesAsText("kind").contains("lesson_unpublished"));
+        read(put(path).session(admin).with(csrf()), payload.put("status", "Publish"), 200);
+        assertEquals(List.of("MAINTENANCE"), read(get("/api/learner/game-notifications")
+                .header("Authorization", token), null, 200).findValuesAsText("kind"));
     }
 
     @Test void lessonNameIsImmutableAndOtherConfigurationStillUpdates() throws Exception {

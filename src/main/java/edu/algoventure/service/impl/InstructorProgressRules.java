@@ -7,6 +7,7 @@ import edu.algoventure.enums.QuizStatus;
 import edu.algoventure.model.Assignment;
 import edu.algoventure.model.CompletionRecord;
 import edu.algoventure.model.Quiz;
+import edu.algoventure.service.ClassroomResults;
 import edu.algoventure.service.PortalService;
 
 import java.time.Duration;
@@ -30,12 +31,8 @@ final class InstructorProgressRules {
     }
 
     static Instant completedAt(CompletionRecord row) {
-        if ("completed".equals(row.getProgressStatus()) && row.getProgressCompletedAt() != null) {
-            var imported = row.getProgressCompletedAt();
-            var award = row.getCompletedAt();
-            return award == null || imported.isBefore(award) ? imported : award;
-        }
-        return row.getCompletedAt();
+        // Imported progress is not a classroom award or proof of a submission.
+        return row.isAwardRecorded() ? row.getCompletedAt() : null;
     }
 
     static Map<String, Instant> completionTimes(List<CompletionRecord> rows) {
@@ -61,6 +58,17 @@ final class InstructorProgressRules {
         if (archived) return Reception.ARCHIVED;
         if (closed) return Reception.CLOSED;
         return ClassroomDeadline.expired(due, dueTime, now) ? Reception.EXPIRED : Reception.OPEN;
+    }
+
+    static boolean upcoming(ClassroomResults.Result row, Instant now) {
+        return row.canPlay() && (!row.completed() || row.replacement())
+                && row.dueAt() != null && now.isBefore(row.dueAt());
+    }
+
+    static Timing timing(ClassroomResults.Result row, Reception reception, Instant now) {
+        // Expiry itself takes away access. Only future deadlines require an available attempt.
+        boolean outstanding = reception == Reception.EXPIRED ? !row.completed() : upcoming(row, now);
+        return timing(outstanding, reception, row.dueAt(), now);
     }
 
     static Timing timing(boolean outstanding, Reception reception, Instant cutoff, Instant now) {

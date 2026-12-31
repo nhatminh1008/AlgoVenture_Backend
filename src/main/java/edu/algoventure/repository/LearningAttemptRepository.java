@@ -22,12 +22,12 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
     @Query(value = """
             select exists (
                 select 1 from learning_attempts
-                where user_id = :userId and (client_attempt_id = :challengeId
+                where user_id = :userId and status <> 'in_progress' and (client_attempt_id = :challengeId
                     or (lesson_id = :lessonId and
                         jsonb_extract_path_text(cast(metadata as jsonb), 'serverChallengeId') = :challengeId))
             )
             """, nativeQuery = true)
-    boolean hasLogForChallenge(String userId, String lessonId, String challengeId);
+    boolean hasTerminalLogForChallenge(String userId, String lessonId, String challengeId);
 
     String PRACTICE_ATTEMPT_FIELDS = """
             select client_attempt_id as id, lesson_id as "lessonId", received_at as "receivedAt", status,
@@ -70,10 +70,7 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
     @Query(value = """
             select distinct on (attempt.user_id, metadata."assignmentId", attempt.lesson_id)
                    attempt.user_id as "userId", metadata."assignmentId" as "assignmentId", attempt.lesson_id as "lessonId",
-                   greatest(attempt.received_at, attempt.updated_at) as "latestAttemptAt", attempt.status,
-                   max(coalesce(cast(cast(attempt.finalized_legacy_score as jsonb) ->> 'timeScore' as integer),
-                                cast(cast(attempt.finalized_legacy_score as jsonb) ->> 'score' as integer)))
-                       over (partition by attempt.user_id, metadata."assignmentId", attempt.lesson_id) as "legacyScore"
+                   greatest(attempt.received_at, attempt.updated_at) as "latestAttemptAt", attempt.status
               from learning_attempts attempt
               cross join lateral jsonb_to_record(cast(attempt.metadata as jsonb))
                    as metadata(source text, "assignmentId" text, activity text, mode text)
@@ -92,7 +89,6 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
         String getLessonId();
         Instant getLatestAttemptAt();
         String getStatus();
-        Integer getLegacyScore();
     }
 
     @Query(value = """
@@ -105,7 +101,7 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
               from learning_attempts attempt
               join enrollments enrollment on enrollment.user_id = attempt.user_id and enrollment.class_id = :classId
               cross join lateral jsonb_to_record(cast(attempt.metadata as jsonb))
-                  as metadata(source text, "assignmentId" text, activity text, "engineVersion" text)
+                  as metadata(source text, "assignmentId" text, activity text, "engineVersion" text, mode text)
               join assignments assignment on assignment.id = metadata."assignmentId" and assignment.class_id = enrollment.class_id
               join assignment_recipients recipient on recipient.assignment_id = assignment.id and recipient.user_id = attempt.user_id
               cross join lateral (
@@ -118,6 +114,7 @@ public interface LearningAttemptRepository extends JpaRepository<LearningAttempt
                      and jsonb_extract_path(cast(event.evaluation as jsonb), 'firstResponse') = cast('true' as jsonb)
               ) observed
              where metadata.source = 'classroom' and assignment.status <> 'Draft'
+               and metadata.mode is distinct from 'demo'
                and (cast(:assignmentId as varchar) is null or assignment.id = :assignmentId)
                and (cast(:userId as varchar) is null or attempt.user_id = :userId)
              group by attempt.user_id, attempt.lesson_id

@@ -64,16 +64,15 @@ public class SortChallengeService {
         var request = issuance.open(userId, lessonId, assignmentId, 1, exerciseId, clientRequestId);
         boolean insertion = InsertionScoringConfigurations.LESSON.equals(lessonId);
         // Share the algorithm lock with admin updates so time and scoring represent one committed configuration.
-        var algorithm = (insertion
-                ? algorithms.lockById(lessonId).filter(row -> row.getStatus() == AlgorithmStatus.PUBLISHED)
-                : algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED))
-                .orElseThrow(ResourceNotFoundException::new);
+        var algorithm = insertion
+                ? ChallengeIssuance.requirePublished(algorithms.lockById(lessonId).orElseThrow(ResourceNotFoundException::new), assignmentId)
+                : issuance.publishedLesson(lessonId, assignmentId);
         var config = request.config();
         String id = request.id();
         var previous = request.previous();
         if (previous != null) {
             var deck = portal.decode(previous.getInputJson(), SortDeck.class);
-            return new IssuedSortChallenge(id, deck.input(), previous.getDifficulty(), previous.getTimeLimitSeconds(),
+            return new IssuedSortChallenge(id, deck.input(), request.visibleDifficulty(previous.getDifficulty()), previous.getTimeLimitSeconds(),
                     deck.scoring(), deck.sortOrder(), request.elapsedSinceIssueMs());
         }
         GameDifficulty difficulty = assignmentId == null ? requestedDifficulty
@@ -87,9 +86,9 @@ public class SortChallengeService {
                 ? values.stream().map(value -> ((Number) value).intValue()).toList() : createInput(lessonId, difficulty);
         String sortOrder = selected != null ? SortOrder.issued(selected) : SortOrder.resolve(lessonConfig.sortOrder(), config);
         var version = insertion ? scoring.forIssue(List.of(100, 200, 300)) : null;
-        issuance.persistAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
+        issuance.persist(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(),
                 portal.encode(new SortDeck(input, version, sortOrder)), limit, exerciseId));
-        return new IssuedSortChallenge(id, input, difficulty.value(), limit, version, sortOrder, null);
+        return new IssuedSortChallenge(id, input, request.visibleDifficulty(difficulty.value()), limit, version, sortOrder, null);
     }
 
     public GameDifficulty verify(String userId, CompleteLessonRequest request) {

@@ -174,6 +174,10 @@ class LegacyFlywayIntegrationTest {
         assertEquals(0, db.queryForObject("SELECT count(*) FROM accepted_attempts WHERE valid_moves IS NOT NULL", Integer.class));
         assertEquals(0, db.queryForObject("SELECT count(*) FROM game_stage_scores", Integer.class));
         assertEquals(before, consolidatedHistory());
+        assertNull(db.queryForObject("SELECT joined_at FROM enrollments WHERE id='legacy-enrollment'", Timestamp.class));
+        assertEquals(List.of(LEARNER), db.queryForList(
+            "SELECT user_id FROM quiz_recipients WHERE quiz_id='legacy-quiz'", String.class));
+        assertTrue(db.queryForObject("SELECT recipient_scoped FROM quizzes WHERE id='legacy-quiz'", Boolean.class));
         assertEquals(0, db.queryForObject("SELECT count(*) FROM learning_attempts WHERE client_time_score IS NOT NULL", Integer.class));
         assertEquals(CURRENT_LESSONS, db.queryForList("""
             SELECT algorithm.algorithm_id FROM assignments assignment
@@ -373,7 +377,7 @@ class LegacyFlywayIntegrationTest {
         db.queryForList("SELECT * FROM lesson_completions ORDER BY user_id,lesson_id,stage"),
         db.queryForList("SELECT * FROM practice_events ORDER BY user_id,client_id"),
         db.queryForList("SELECT * FROM quiz_attempts ORDER BY id"),
-        db.queryForList("SELECT * FROM enrollments ORDER BY id"),
+        db.queryForList("SELECT id,class_id,user_id FROM enrollments ORDER BY id"),
         db.queryForList("SELECT user_id,client_attempt_id,lesson_id,metadata,started_at,received_at,updated_at,status,event_count FROM learning_attempts ORDER BY user_id,client_attempt_id"),
         db.queryForList("SELECT * FROM learning_interactions ORDER BY user_id,client_attempt_id,sequence_no"),
         db.queryForList("SELECT * FROM bubble_challenges ORDER BY id"),
@@ -401,7 +405,7 @@ class LegacyFlywayIntegrationTest {
         db.queryForList("SELECT id,user_id,lesson_id,stage,completed_at FROM completion_records WHERE assignment_id IS NULL AND award_recorded ORDER BY user_id,lesson_id,stage"),
         db.queryForList("SELECT practice_event_id AS id,user_id,client_attempt_id AS client_id,lesson_id,stage,completed_at FROM accepted_attempts WHERE practice_event_id IS NOT NULL ORDER BY user_id,client_attempt_id"),
         db.queryForList("SELECT * FROM quiz_attempts ORDER BY id"),
-        db.queryForList("SELECT * FROM enrollments ORDER BY id"),
+        db.queryForList("SELECT id,class_id,user_id FROM enrollments ORDER BY id"),
         db.queryForList("SELECT user_id,client_attempt_id,lesson_id,metadata,started_at,received_at,updated_at,status,event_count FROM learning_attempts ORDER BY user_id,client_attempt_id"),
         db.queryForList("SELECT * FROM learning_interactions ORDER BY user_id,client_attempt_id,sequence_no"),
         db.queryForList("SELECT id,user_id,input_json,assignment_id,difficulty FROM game_challenges WHERE lesson_id='bubble' ORDER BY id"),

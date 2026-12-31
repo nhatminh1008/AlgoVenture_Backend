@@ -15,6 +15,9 @@ public class Enrollment {
     @Column(name = "user_id", nullable = false, length = 36)
     private String userId;
 
+    @Column(name = "joined_at", insertable = false, updatable = false)
+    private java.time.OffsetDateTime joinedAt;
+
     protected Enrollment() {
     }
 

@@ -15,6 +15,7 @@ import edu.algoventure.repository.LearningAttemptRepository;
 import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class ChallengeIssuance {
+    private final ClassroomGames classroomGames;
     private final AccountService accounts;
     private final PortalService portal;
     private final AlgorithmRepository algorithms;
@@ -32,9 +34,15 @@ public class ChallengeIssuance {
     private final LearningAttemptRepository attempts;
     private final GameDatabaseClock clock;
 
-    Algorithm publishedLesson(String lessonId) {
-        return algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED)
-                .orElseThrow(ResourceNotFoundException::new);
+    public Algorithm publishedLesson(String lessonId, String assignmentId) {
+        return requirePublished(algorithms.findById(lessonId).orElseThrow(ResourceNotFoundException::new),assignmentId);
+    }
+
+    static Algorithm requirePublished(Algorithm lesson, String assignmentId) {
+        if (lesson.getStatus() == AlgorithmStatus.PUBLISHED) return lesson;
+        if (assignmentId != null && lesson.getStatus() == AlgorithmStatus.DRAFT)
+            throw ApplicationException.algorithmMaintenance();
+        throw new ResourceNotFoundException();
     }
 
     LessonConfiguration configuration(Algorithm algorithm) {
@@ -48,16 +56,26 @@ public class ChallengeIssuance {
     }
 
     // open() has already handled retries. A new board with an assigned UUID needs no merge lookup.
-    void persist(GameChallenge challenge) {
+    public void persist(GameChallenge challenge) {
+        classroomGames.markIssued(challenge);
         entityManager.persist(challenge);
-    }
-
-    void persistAndFlush(GameChallenge challenge) {
-        persist(challenge);
-        challenges.flush();
+        // The database sets issued_at on INSERT. Materialize it before another operation
+        // in this transaction can accept a log or grant a replacement.
+        entityManager.flush();
     }
 
     public record Request(String id, Map<String, Object> config, GameChallenge previous, Long elapsedSinceIssueMs) {
+        // Engine validators need a level. A teacher-provided sequence has no assigned level.
+        public String visibleDifficulty(String engineLevel) {
+            return config != null && config.get("input") != null ? null : engineLevel;
+        }
+        // An explicit classroom stage is a single round. Legacy assignments without a
+        // stage list still represent a complete course. Replays use the persisted deck.
+        Integer courseStage() {
+            return config != null && config.get("stages") instanceof java.util.List<?> stages && !stages.isEmpty()
+                    ? ClassroomGames.selected(1) : null;
+        }
+
         int timeLimitOr(int fallback) {
             return LessonConfiguration.assignmentTimeLimit(config).orElse(fallback);
         }
@@ -79,6 +97,17 @@ public class ChallengeIssuance {
         }
     }
 
+    // Device checks and issuance must identify the same board, including old Bubble and Search clients.
+    public static String requestBoardId(String userId, String lessonId, UUID clientRequestId) {
+        String namespace = switch (lessonId) {
+            case "bubble" -> "assigned-bubble:";
+            case "linear", "binary" -> "assigned-search:";
+            default -> "assigned-challenge:";
+        };
+        return UUID.nameUUIDFromBytes((namespace + userId + ":" + clientRequestId)
+                .getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
     public Request open(String userId, String lessonId, String assignmentId, int stage,
                         String exerciseId, UUID clientRequestId) {
         if (clientRequestId != null && (assignmentId == null || exerciseId != null))
@@ -91,18 +120,24 @@ public class ChallengeIssuance {
         } else {
             // Share the upload lock, and preserve the IDs used by earlier Bubble and Search clients.
             accounts.byIdForUpdate(userId);
-            String namespace = switch (lessonId) {
-                case "bubble" -> "assigned-bubble:";
-                case "linear", "binary" -> "assigned-search:";
-                default -> "assigned-challenge:";
-            };
-            id = UUID.nameUUIDFromBytes((namespace + userId + ":" + clientRequestId)
-                    .getBytes(StandardCharsets.UTF_8)).toString();
+            id = requestBoardId(userId, lessonId, clientRequestId);
             var previous = challenges.findById(id);
             if (previous.isPresent()) return recover(previous.get(), userId, lessonId, assignmentId, stage);
         }
         var assignment = portal.learnerAssignmentForAttempt(userId, assignmentId, lessonId, stage);
-        return new Request(id, assignment.getLessonConfigs().get(lessonId), null, null);
+        return new Request(id, classroomGames.configuration(assignment,userId,lessonId,stage,true), null, null);
+    }
+
+    // A replacement may leave the same lesson playable while invalidating one particular board.
+    // Polls never issue a board or consume a right. Return elapsed time even when the round has
+    // timed out so Unity can finish that round and still offer normal replays before the deadline.
+    public long elapsedForAccess(UUID attempt, String userId, String lessonId, String assignmentId,
+                                 Integer stage, Instant now) {
+        var issued = challenges.findIssued(attempt.toString(), userId, lessonId, assignmentId)
+                .filter(row -> stage == null || row.getClassroomStage() == null || stage.equals(row.getClassroomStage()))
+                .orElseThrow(() -> ApplicationException.challengeUnavailable("Lượt chơi không khớp chặng được giao."));
+        classroomGames.checkIssued(issued);
+        return Math.max(0, Duration.between(issued.getIssuedAt(), classroomGames.effectiveTime(issued, now)).toMillis());
     }
 
     private Request recover(GameChallenge issued, String userId, String lessonId, String assignmentId, int stage) {
@@ -111,10 +146,14 @@ public class ChallengeIssuance {
                 || (lessonId.startsWith("linked-") && !GameDifficulty.values()[stage - 1].value().equals(issued.getDifficulty())))
             throw ApplicationException.challengeUnavailable("Mã yêu cầu đã dùng cho đề khác.");
         var assignment = portal.learnerAssignment(userId, assignmentId, lessonId);
-        portal.requireAssignmentAttemptUncompleted(assignment, userId, lessonId, stage);
-        var now = clock.now();
-        if (!issued.acceptsSubmissionAt(now) || attempts.hasLogForChallenge(userId, lessonId, issued.getId()))
-            throw ApplicationException.challengeUnavailable("Lượt chơi đã bắt đầu hoặc đã hết thời gian.");
+        int issuedStage=issued.getClassroomStage()==null?stage:issued.getClassroomStage();
+        if (issuedStage != ClassroomGames.selected(stage))
+            throw ApplicationException.challengeUnavailable("Mã yêu cầu đã dùng cho chặng khác.");
+        classroomGames.checkIssued(issued);
+        classroomGames.validate(assignment,userId,lessonId,issuedStage);
+        var now = classroomGames.effectiveTime(issued,clock.now());
+        if (!issued.acceptsSubmissionAt(now) || attempts.hasTerminalLogForChallenge(userId, lessonId, issued.getId()))
+            throw ApplicationException.challengeUnavailable("Lượt chơi đã kết thúc hoặc đã hết thời gian.");
         return new Request(issued.getId(), assignment.getLessonConfigs().get(lessonId), issued,
                 Duration.between(issued.getIssuedAt(), now).toMillis());
     }

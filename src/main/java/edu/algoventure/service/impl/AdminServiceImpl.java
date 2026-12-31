@@ -1,6 +1,5 @@
 package edu.algoventure.service.impl;
 
-import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.service.CatalogService;
 import edu.algoventure.domain.game.CollectionTrace;
 import edu.algoventure.enums.AlgorithmDifficulty;
@@ -90,6 +89,7 @@ public class AdminServiceImpl implements AdminService {
     private final PasswordEncoder passwords;
     private final ClassroomRepository classrooms;
     private final ClassroomService classroomService;
+    private final edu.algoventure.service.ClassroomNotices notices;
     private final EnrollmentRepository enrollments;
 
     private final AccountRepository accounts;
@@ -281,8 +281,7 @@ public class AdminServiceImpl implements AdminService {
     public List<AlgorithmResponse> algorithms() {
         var now = Instant.now();
         var open = new HashMap<String, Set<String>>();
-        for (var row : assignments.openLessons(now.atOffset(VIETNAM_OFFSET).toLocalDate())) {
-            if (ClassroomDeadline.expired(row.getDue(), row.getDueTime(), now)) continue;
+        for (var row : assignments.openLessons(now)) {
             for (String lesson : CatalogService.currentLessons(row.getLesson()))
                 open.computeIfAbsent(lesson, ignored -> new HashSet<>()).add(row.getAssignmentId());
         }
@@ -297,7 +296,8 @@ public class AdminServiceImpl implements AdminService {
                             algorithm.getDifficulty(), algorithm.getStatus(), config,
                             LessonPrerequisites.requiredBefore(id), LessonConfiguration.hasDifficultyPresets(id), LessonConfiguration.hasDifficultyTimeLimits(id),
                             LessonConfiguration.hasScoreThresholds(id), LessonConfiguration.hasHints(id),
-                            open.getOrDefault(id, Set.of()).size(), official, coefficients);
+                            open.getOrDefault(id, Set.of()).size(), official, coefficients,
+                            algorithm.getMaintenanceEstimatedEndAt(), algorithm.getSceneVersion(), algorithm.getMinimumSceneVersion());
                 }).toList();
     }
 
@@ -369,10 +369,13 @@ public class AdminServiceImpl implements AdminService {
         if (!before.timeLimitsByDifficulty().equals(after.timeLimitsByDifficulty())) changes.add("timeLimitsByDifficulty");
         var difficulty = CollectionTrace.singleOperation(id) ? AlgorithmDifficulty.EASY : v.getDifficulty();
         if (configured.getDifficulty() != difficulty) changes.add("difficulty");
+        scenes.configure(configured, v, changes);
         configured.configure(difficulty, v.getStatus(), encoded);
         auditService.logConfiguration(actor(a), "algorithm.configure", id, changes);
         return algorithms();
     }
+
+    private final edu.algoventure.service.ClassroomScenes scenes;
 
     @Transactional(readOnly = true)
     public List<FeatureResponse> features() {
@@ -432,6 +435,7 @@ public class AdminServiceImpl implements AdminService {
             if (enabled != wasEnabled || enabled && (!Objects.equals(reason, setting.getMaintenanceReason())
                     || !Objects.equals(endAt, setting.getMaintenanceEstimatedEndAt()))) {
                 setting.updateMaintenance(enabled, reason, endAt, now, actor);
+                if (enabled) notices.broadcast("Bảo trì hệ thống",reason+(endAt==null?"":" • "+endAt.atZoneSameInstant(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))));
                 auditService.log(actor, enabled ? wasEnabled ? "maintenance.update" : "maintenance.enable" : "maintenance.disable");
             }
         } else if (request.getMaintenanceReason() != null || request.getMaintenanceEstimatedEndAt() != null) {
@@ -466,9 +470,15 @@ public class AdminServiceImpl implements AdminService {
                 .map(event -> new AuditLogResponse(event.getAction(), event.getCreatedAt().toInstant().toString(),
                         event.getActor(), event.getId(), event.getActorId(), event.getActorEmail(),
                         event.getTargetAccountId(), event.getTargetAccountName(), event.getTargetAccountEmail(),
-                        event.getChangedFields() == null ? List.of() : List.of(event.getChangedFields().split(",")),
+                        auditFields(event.getAction(), event.getChangedFields()),
                         event.getPreviousRole(), event.getRequestedRole(), event.getSource(), event.getOutcome())).toList();
         return new AuditLogPage(logs, entries.hasNext());
+    }
+
+    private static List<String> auditFields(String action, String fields) {
+        if (fields == null) return List.of();
+        // A removal has exactly two fields. Everything after the first delimiter is free text.
+        return "classroom.remove".equals(action) ? List.of(fields.split(",", 2)) : List.of(fields.split(","));
     }
 
 

@@ -35,6 +35,16 @@ public class Classroom {
     @Column(name = "archived_at")
     private OffsetDateTime archivedAt;
 
+    @Column(name = "locked_at")
+    private OffsetDateTime lockedAt;
+
+    @Column(name = "exported_at", insertable = false, updatable = false)
+    private OffsetDateTime exportedAt;
+
+    public void setLocked(boolean locked) {
+        lockedAt = locked ? OffsetDateTime.now(ZoneOffset.UTC) : null;
+    }
+
     public void archive(OffsetDateTime at) {
         archivedAt = at;
     }

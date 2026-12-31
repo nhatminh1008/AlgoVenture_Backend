@@ -49,6 +49,7 @@ class ClassroomArchiveIntegrationTest {
   @Autowired PersistenceFixture fixtures;
   @Autowired AssignmentRepository assignments;
   @Autowired DataSource dataSource;
+  @Autowired jakarta.persistence.EntityManager em;
 
   @Test
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -101,20 +102,27 @@ class ClassroomArchiveIntegrationTest {
     mvc.perform(write(put(lock), owner, Map.of("locked", true))).andExpect(status().isForbidden());
     mvc.perform(write(put(lock), admin, Map.of())).andExpect(status().isBadRequest());
 
-    String archived = read(write(put(lock), admin, Map.of("locked", true)), 200).path("archivedAt").asText();
-    assertFalse(archived.isBlank());
-    assertEquals(archived, read(write(put(lock), admin, Map.of("locked", true)), 200).path("archivedAt").asText());
+    var locked = read(write(put(lock), admin, Map.of("locked", true)), 200);
+    assertFalse(locked.hasNonNull("archivedAt"));
+    assertTrue(locked.hasNonNull("lockedAt"));
+    assertEquals(locked.path("lockedAt"), read(write(put(lock), admin, Map.of("locked", true)), 200).path("lockedAt"));
     mvc.perform(write(put("/api/instructor/classes/" + id), owner, original)).andExpect(status().isConflict());
+    archive("/api/instructor/classes/" + id, owner).andExpect(status().isConflict());
 
     var reopened = read(write(put(lock), admin, Map.of("locked", false)), 200);
     assertFalse(reopened.hasNonNull("archivedAt"));
+    assertFalse(reopened.hasNonNull("lockedAt"));
     assertFalse(reopened.has("inviteCode"));
     assertEquals(classroom.path("instructorId"), reopened.path("instructorId"));
     assertEquals(classroom.path("createdAt"), reopened.path("createdAt"));
 
+    archive("/api/instructor/classes/" + id, owner).andExpect(status().isNoContent());
     read(write(put(lock), admin, Map.of("locked", true)), 200);
+    var unlocked = read(write(put(lock), admin, Map.of("locked", false)), 200);
+    assertTrue(unlocked.hasNonNull("archivedAt"));
     read(write(post("/api/instructor/classes"), owner, original), 201);
-    mvc.perform(write(put(lock), admin, Map.of("locked", false))).andExpect(status().isConflict());
+    mvc.perform(post("/api/instructor/classes/" + id + "/restore").session(owner).with(csrf()))
+        .andExpect(status().isConflict());
   }
 
   @Test void classroomCodeMustBeIssuedAndExpiresWithoutRenewal() throws Exception {
@@ -143,7 +151,7 @@ class ClassroomArchiveIntegrationTest {
     String member = register("temporary-code-member@example.test");
     String newcomer = register("temporary-code-newcomer@example.test");
     read(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", member), 201);
-    fixtures.update("UPDATE classroom_join_codes SET expires_at = clock_timestamp() WHERE code=?", code);
+    fixtures.update("UPDATE classroom_join_codes SET expires_at = clock_timestamp() - INTERVAL '1 second' WHERE code=?", code);
     var expired = read(get(codePath).session(owner), 200);
     assertFalse(expired.hasNonNull("code"));
     assertTrue(expired.path("expired").asBoolean());
@@ -207,7 +215,7 @@ class ClassroomArchiveIntegrationTest {
       read(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", student), 201);
     }
     String uid = idOf("scoped-export@example.test");
-    read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Only in A", uid)), 201);
+    String quiz = read(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Only in A", uid)), 201).path("id").asText();
     String path = "/api/instructor/student-results";
     var scoped = read(get(path).param("classId", cid).session(owner), 200);
     assertEquals(1, scoped.path("classes").size());
@@ -221,6 +229,8 @@ class ClassroomArchiveIntegrationTest {
     assertEquals(summary.path("students"), all.path("students"));
     assertTrue(all.path("students").findValuesAsText("classId").contains(other));
     mvc.perform(get(path).param("classId", "unknown").session(owner)).andExpect(status().isNotFound());
+    archive("/api/instructor/classes/" + cid, owner).andExpect(status().isConflict());
+    finish(quiz, owner, "cancel");
     archive("/api/instructor/classes/" + cid, owner).andExpect(status().isNoContent());
     var archived = read(get(path).param("classId", cid).session(owner), 200);
     assertTrue(archived.at("/classes/0/archivedAt").isTextual());
@@ -252,9 +262,9 @@ class ClassroomArchiveIntegrationTest {
     var pending = new java.util.HashMap<>(accepted);
     pending.put("clientAttemptId", UUID.randomUUID().toString());
     submitGraph(accepted, learner).andExpect(status().isOk());
-    var quizClaim = quizClaim();
+    var quizClaim = quizClaim(quiz, learner);
     var quizResult = read(quizSubmit(quiz, quizClaim, learner), 201);
-    var secondResult = read(quizSubmit(secondQuiz, quizClaim(), learner), 201);
+    var secondResult = read(quizSubmit(secondQuiz, quizClaim(secondQuiz, learner), learner), 201);
     assertEquals(100, quizResult.path("scorePercent").asInt());
     String assignedAt = fixtures.scalar("SELECT CAST(completed_at AS text) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",
         String.class, challenge, uid);
@@ -267,6 +277,15 @@ class ClassroomArchiveIntegrationTest {
     String quizDelete = "/api/instructor/quizzes/" + quiz;
     archive(challengeDelete, admin).andExpect(status().isForbidden());
     archive(quizDelete, admin).andExpect(status().isForbidden());
+    archive(challengeDelete, owner).andExpect(status().isConflict());
+    archive(quizDelete, owner).andExpect(status().isConflict());
+    finish(challenge, owner, "close");
+    finish(quiz, owner, "close");
+    // This graph fixture has a completion receipt but no recoverable timing evidence.
+    for (String step : List.of("CONFIRMED","FINAL_LOSS"))
+      mvc.perform(write(post(challengeDelete+"/incident"),owner,Map.of("status",step,
+          "recipientUserIds",List.of(uid),"reason","Không còn bản ghi thời gian")))
+          .andExpect(status().isNoContent());
     archive(challengeDelete, owner).andExpect(status().isNoContent());
     archive(quizDelete, owner).andExpect(status().isNoContent());
     var challengeArchivedAt = archiveTime("assignments", challenge);
@@ -283,21 +302,36 @@ class ClassroomArchiveIntegrationTest {
     submitGraph(pending, learner).andExpect(status().isConflict());
     submitGraph(accepted, learner).andExpect(status().isOk());
     mvc.perform(graphIssue(challenge, learner)).andExpect(status().isConflict());
-    mvc.perform(quizSubmit(quiz, quizClaim(), learner)).andExpect(status().isConflict());
+    mvc.perform(quizStart(quiz, learner)).andExpect(status().isConflict());
     assertEquals(quizResult, read(quizSubmit(quiz, quizClaim, learner), 201));
-    assertEquals(1, read(get("/api/learner/classes/" + cid + "/assignments").header("Authorization", learner), 200).size());
+    var historyRows = read(get("/api/learner/classes/" + cid + "/assignments").header("Authorization", learner), 200);
+    assertEquals(3, historyRows.size());
+    assertEquals(2, historyRows.findValues("archivedAt").stream().filter(JsonNode::isTextual).count());
 
     String openChallenge = read(write(post("/api/instructor/assignments"), owner, challengeBody(cid, "Open graph challenge")), 201)
         .path("id").asText();
     var openProof = graphProof(openChallenge, learner);
     var gameAccess = get("/api/game/me/assignment-lesson-access").header("Authorization", learner)
+        .header("X-Classroom-Device", "archive-device")
         .param("assignmentId", openChallenge).param("lessonId", "graph-basics");
     mvc.perform(gameAccess).andExpect(status().isNoContent());
     String lockPath = "/api/admin/classes/" + cid + "/lock";
     read(write(put(lockPath), admin, Map.of("locked", true)), 200);
     mvc.perform(gameAccess).andExpect(status().isConflict());
     String classPath = "/api/instructor/classes/" + cid;
+    archive(classPath, owner).andExpect(status().isConflict());
+    read(write(put(lockPath), admin, Map.of("locked", false)), 200);
+    mvc.perform(gameAccess).andExpect(status().isNoContent());
+    archive(classPath, owner).andExpect(status().isConflict());
+    finish(openChallenge, owner, "cancel");
+    finish(secondQuiz, owner, "close");
+    mvc.perform(post(classPath + "/export").session(owner).with(csrf())).andExpect(status().isNoContent());
+    em.clear();
+    var csv = mvc.perform(get(classPath + "/export").session(owner)).andExpect(status().isOk())
+        .andReturn().getResponse().getContentAsByteArray();
+    assertTrue(csv.length > 0);
     archive(classPath, owner).andExpect(status().isNoContent());
+    em.flush();
     assertNotNull(archiveTime("classrooms", cid));
     assertNull(archiveTime("assignments", openChallenge));
     mvc.perform(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", outsider))
@@ -307,7 +341,7 @@ class ClassroomArchiveIntegrationTest {
     mvc.perform(write(post("/api/instructor/assignments"), owner, challengeBody(cid, "Cannot deliver"))).andExpect(status().isConflict());
     mvc.perform(write(post("/api/instructor/quizzes"), owner, quizBody(cid, "Cannot publish", uid))).andExpect(status().isConflict());
     submitGraph(openProof, learner).andExpect(status().isConflict());
-    mvc.perform(quizSubmit(secondQuiz, quizClaim(), learner)).andExpect(status().isConflict());
+    mvc.perform(quizStart(secondQuiz, learner)).andExpect(status().isConflict());
     String recipients = classPath + "/quizzes/" + secondQuiz + "/recipients";
     mvc.perform(get(recipients).session(owner)).andExpect(status().isConflict());
     mvc.perform(write(post(recipients), owner, Map.of("recipientUserIds", List.of(uid))))
@@ -326,10 +360,13 @@ class ClassroomArchiveIntegrationTest {
     assertEquals(before.path("completedLessons"), after.path("completedLessons"));
     assertEquals(before.path("score"), after.path("score"));
 
-    read(write(put(lockPath), admin, Map.of("locked", false)), 200);
-    mvc.perform(gameAccess).andExpect(status().isNoContent());
-    submitGraph(openProof, learner).andExpect(status().isOk());
-    mvc.perform(quizSubmit(secondQuiz, quizClaim(), learner)).andExpect(status().isConflict());
+    mvc.perform(post(classPath + "/restore").session(owner).with(csrf())).andExpect(status().isNoContent());
+    assertNull(archiveTime("classrooms", cid));
+    assertArrayEquals(csv, mvc.perform(get(classPath + "/export").session(owner)).andExpect(status().isOk())
+        .andReturn().getResponse().getContentAsByteArray());
+    mvc.perform(gameAccess).andExpect(status().isConflict());
+    submitGraph(openProof, learner).andExpect(status().isConflict());
+    mvc.perform(quizStart(secondQuiz, learner)).andExpect(status().isConflict());
     mvc.perform(graphIssue(challenge, learner)).andExpect(status().isConflict());
     mvc.perform(payload(post("/api/learner/classes/join"), Map.of("code", code)).header("Authorization", outsider))
         .andExpect(status().isBadRequest());
@@ -338,7 +375,7 @@ class ClassroomArchiveIntegrationTest {
         .andExpect(status().isCreated());
   }
 
-  @Test void classroomBellUsesOfficialAwardsAndTheLatestVerifiedAttempt() throws Exception {
+  @Test void classroomBellUsesOfficialAwardsWithoutTimeoutOrDeadlineReminders() throws Exception {
     String email = "bell-learner@example.test";
     String token = register(email);
     String outsider = register("bell-outsider@example.test");
@@ -371,10 +408,7 @@ class ClassroomArchiveIntegrationTest {
         where user_id=? and client_attempt_id=?
         """, studentId, id);
     var advice = read(get(path).header("Authorization", token), 200);
-    assertEquals(1, advice.size());
-    assertEquals("lesson_timed_out", advice.get(0).path("kind").asText());
-    assertEquals(id, advice.get(0).path("attemptId").asText());
-    assertEquals("graph-basics", advice.get(0).path("lessonId").asText());
+    assertEquals(0, advice.size());
     assertEquals(1, read(get(detail).header("Authorization", token), 200).at("/lessons/0/timedOutStages").asInt(-1));
     assertEquals(0, read(get(path).header("Authorization", outsider), 200).size());
     var now = ZonedDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -383,9 +417,10 @@ class ClassroomArchiveIntegrationTest {
       fixtures.update("update assignments set due = ? where id=?", deadline.toLocalDate(), assignment);
       assignments.findById(assignment).orElseThrow().configureDeadline(deadline.toLocalTime());
       assignments.flush();
-      assertEquals(minutes < 0 ? 0 : 1, read(get(path).header("Authorization", token), 200).size());
+      assertEquals(0, read(get(path).header("Authorization", token), 200).size());
     }
     fixtures.update("update assignments set due = current_date + 2, due_time = null where id=?", assignment);
+    em.clear();
     fixtures.update("""
         insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, received_at, status)
         values (?, ?, 'graph-basics', ?, current_timestamp - interval '6 hours', current_timestamp + interval '1 minute', 'abandoned')
@@ -395,23 +430,41 @@ class ClassroomArchiveIntegrationTest {
     var proof = graphProof(assignment, token);
     submitGraph(proof, token).andExpect(status().isOk());
     submitGraph(proof, token).andExpect(status().isOk());
-    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
+    // This client submitted a valid trace without a score. A later scored play
+    // must still be able to claim the single completion notice for this stage.
+    assertTrue(read(get(path).header("Authorization", token), 200).isEmpty());
+    var scored = graphProof(assignment, token);
+    fixtures.update("""
+        insert into learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,status)
+        values (?,?,'graph-basics',?,current_timestamp,'completed')
+        """,studentId,scored.get("clientAttemptId"),metadata);
+    fixtures.update("""
+        insert into game_stage_scores(user_id,client_attempt_id,lesson_id,stage,time_score,stars,
+            valid_moves,verified_errors,terminal,ranked,earned_at)
+        values (?,?,'graph-basics',1,850,3,4,0,true,false,current_timestamp)
+        """,studentId,scored.get("clientAttemptId"));
+    submitGraph(scored, token).andExpect(status().isOk());
+    submitGraph(scored, token).andExpect(status().isOk());
+    var complete = read(get(path).header("Authorization", token), 200);
+    assertEquals(1, complete.size());
+    assertEquals("STAGE_COMPLETED", complete.get(0).path("kind").asText());
+    assertTrue(complete.get(0).path("message").asText().contains("85/100"));
+    assertEquals("graph-basics", complete.get(0).path("lessonId").asText());
     fixtures.update("""
         insert into completion_records(id, user_id, lesson_id, stage, assignment_id, completed_at, award_recorded, progress_recorded)
         values (?, ?, 'bubble', 1, ?, current_timestamp, true, false)
         """, UUID.randomUUID().toString(), studentId, assignment);
     var praise = read(get(path).header("Authorization", token), 200);
-    assertEquals(1, praise.size());
-    assertEquals("assignment_completed", praise.get(0).path("kind").asText());
+    assertEquals(complete, praise);
     assertEquals(assignment, praise.get(0).path("assignmentId").asText());
     assertEquals(cid, praise.get(0).path("classroomId").asText());
     fixtures.update("update assignments set archived_at = current_timestamp where id=?", assignment);
-    assertEquals(0, read(get(path).header("Authorization", token), 200).size());
+    assertEquals(praise, read(get(path).header("Authorization", token), 200));
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"bubble", "graph-basics"})
-  void bellShowsLatestVerifiedMapResultWithoutConfusingItWithAnAssignment(String lesson) throws Exception {
+  void mapInteractionRecordsAloneDoNotCreateClassroomNotices(String lesson) throws Exception {
     String email = "bell-map@example.test";
     String token = register(email);
     String user = idOf(email);
@@ -441,12 +494,7 @@ class ClassroomArchiveIntegrationTest {
         """, user, id, UUID.randomUUID().toString());
     String path = "/api/learner/game-notifications";
     var result = read(get(path).header("Authorization", token), 200);
-    assertEquals(1, result.size());
-    assertEquals("map_completed", result.get(0).path("kind").asText());
-    assertEquals(id, result.get(0).path("attemptId").asText());
-    assertEquals(lesson, result.get(0).path("lessonId").asText());
-    assertEquals(0, result.get(0).path("level").asInt(-1));
-    assertFalse(result.get(0).hasNonNull("assignmentId"));
+    assertEquals(0, result.size());
     fixtures.update("""
         insert into learning_attempts(user_id, client_attempt_id, lesson_id, metadata, started_at, received_at, status)
         values (?, ?, ?, ?, current_timestamp - interval '6 hours', current_timestamp + interval '1 minute', 'abandoned')
@@ -482,8 +530,22 @@ class ClassroomArchiveIntegrationTest {
         "due", LocalDate.now().plusDays(2), "questions", List.of(question), "materialIds", List.of(), "recipientUserIds", List.of(uid));
   }
 
-  private Map<String, Object> quizClaim() {
-    return Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", 0)));
+  private void finish(String id, MockHttpSession owner, String action) throws Exception {
+    mvc.perform(write(post("/api/instructor/assignments/" + id + "/" + action), owner, Map.of("reason", "End of class")))
+        .andExpect(status().isNoContent());
+    em.flush();
+    em.clear();
+  }
+
+  private MockHttpServletRequestBuilder quizStart(String id, String learner) throws Exception {
+    return payload(post("/api/learner/assignments/" + id + "/start"), Map.of("deviceId", "device"))
+        .header("Authorization", learner);
+  }
+
+  private Map<String, Object> quizClaim(String quiz, String learner) throws Exception {
+    var started = read(quizStart(quiz, learner), 200);
+    return Map.of("clientAttemptId", started.path("clientAttemptId").asText(), "deviceId", "device", "revision", 1,
+        "answers", List.of(Map.of("questionId", "q", "selectedOptionIds", List.of("a"))));
   }
 
   private MockHttpServletRequestBuilder quizSubmit(String quiz, Map<String, Object> claim, String token) throws Exception {
@@ -492,6 +554,7 @@ class ClassroomArchiveIntegrationTest {
 
   private MockHttpServletRequestBuilder graphIssue(String assignment, String token) {
     return post("/api/game/me/graph-challenges").param("lessonId", "graph-basics").param("client", "web")
+        .header("X-Classroom-Device","archive-device")
         .param("level", "0").param("assignmentId", assignment).header("Authorization", token);
   }
 
@@ -502,7 +565,8 @@ class ClassroomArchiveIntegrationTest {
   }
 
   private ResultActions submitGraph(Map<String, Object> claim, String token) throws Exception {
-    return mvc.perform(payload(post("/api/game/me/completions"), claim).header("Authorization", token));
+    return mvc.perform(payload(post("/api/game/me/completions"), claim).header("Authorization", token)
+        .header("X-Classroom-Device","archive-device"));
   }
 
   private ResultActions archive(String path, MockHttpSession session) throws Exception {

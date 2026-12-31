@@ -32,7 +32,7 @@ public class AuditEvent {
     @Column(name = "target_account_id", length = 36)
     private String targetAccountId;
 
-    @Column(name = "changed_fields", length = 255)
+    @Column(name = "changed_fields", columnDefinition = "text")
     private String changedFields;
 
     @Column(name = "previous_role")

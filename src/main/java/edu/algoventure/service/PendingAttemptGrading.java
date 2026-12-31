@@ -96,7 +96,7 @@ public class PendingAttemptGrading {
             if (event.getSequence() != i + 1) return;
             if ("pause".equals(event.getKind())) paused = true;
             if ("resume".equals(event.getKind())) paused = false;
-            var active = raw.path("details").path("activePlayMs");
+            var active = eventActiveTime(events.get(i));
             replay.accept(event.getKind(), session.evaluate(event),
                     active.isIntegralNumber() && active.canConvertToInt() ? active.intValue() : -1,
                     event.getElapsedMs(), i, paused);
@@ -151,6 +151,11 @@ public class PendingAttemptGrading {
                 && issued.id().equals(metadata.path("serverChallengeId").asText());
     }
 
+    private static JsonNode eventActiveTime(Event event) {
+        var verified = event.grade().path("classroomElapsedMs");
+        return verified.isIntegralNumber() ? verified : event.raw().path("details").path("activePlayMs");
+    }
+
     private LessonAttemptScore finalizeInsertion(Issued issued, JsonNode metadata, List<Event> events) {
         var input = issued.input().path("input");
         var terminal = events.getLast();
@@ -165,7 +170,7 @@ public class PendingAttemptGrading {
                 events.stream().map(event -> json.convertValue(event.raw(), GameplayEventRequest.class)).toList()).orElse(null);
         if (moves == null) return null;
         long wallMs = Duration.between(issued.issuedAt(), terminal.receivedAt()).toMillis();
-        var active = terminal.raw().path("details").path("activePlayMs");
+        var active = eventActiveTime(terminal);
         var version = issued.input().path("scoring");
         boolean current = terminal.raw().hasNonNull("clientTimeScore");
         if (active.isIntegralNumber()) {
@@ -228,7 +233,7 @@ public class PendingAttemptGrading {
                 case "stage" -> {
                     roundMistakes = 0;
                     if (course) {
-                        var boundary = raw.path("details").path("activePlayMs");
+                        var boundary = eventActiveTime(event);
                         if (boundary.isMissingNode()) {
                             if (stageStart != null) return null;
                         } else {
@@ -269,7 +274,7 @@ public class PendingAttemptGrading {
         }
         long wallMs = Duration.between(issued.issuedAt(), terminal.receivedAt()).toMillis();
         var reported = bubble && metadata.path("timingRulesVersion").asInt() == 1
-                ? terminal.raw().path("elapsedMs") : terminal.raw().path("details").path("activePlayMs");
+                ? terminal.raw().path("elapsedMs") : eventActiveTime(terminal);
         long activeMs = reported.isIntegralNumber() ? reported.longValue() : wallMs - pausedMs;
         if (pausedAt != null || wallMs < 0 || activeMs < 0 || activeMs > wallMs + 1000
                 || reported.isIntegralNumber() && activeMs > terminal.raw().path("elapsedMs").asLong() + 1000

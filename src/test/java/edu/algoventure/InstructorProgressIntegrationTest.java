@@ -80,6 +80,138 @@ class InstructorProgressIntegrationTest {
     @Autowired ObjectMapper json;
     private MockHttpSession session;
 
+    @Test
+    void weightedReceiptsKeepTheirPrecisionAcrossRosterHistoryAndAttemptDetail() throws Exception {
+        session = login(INSTRUCTOR, "Instructor@Test123");
+        String room = classroom(accounts.byEmail(INSTRUCTOR).id(), "Exact score");
+        String learner = createAccount("precision-report@example.test", UserRole.LEARNER);
+        String member = enroll(room, learner);
+        String work = id(), receipt = id();
+        var quiz = new Quiz(work, room, "Three points", "", QuizStatus.CLOSED, PAST_DUE,
+                QUESTIONS.replace("\"points\":3", "\"points\":1"));
+        quiz.setPublicationRecipients(List.of(learner), null, null);
+        em.persist(quiz);
+        em.persist(new QuizAttempt(receipt, learner, work, id(), FIRST,
+                "{\"earnedPoints\":2,\"maxPoints\":3,\"reason\":\"SUBMITTED\"}", 67));
+        em.flush();
+        var exact = org.hamcrest.Matchers.closeTo(200.0 / 3.0, 1e-10);
+        report("/student-results?classId=" + room).andExpect(status().isOk())
+                .andExpect(jsonPath("$.students[0].score").value(exact));
+        String history = student(room,member)+"/quizzes/"+work;
+        report(history).andExpect(status().isOk())
+                .andExpect(jsonPath("$.quiz.officialScore").value(exact))
+                .andExpect(jsonPath("$.quiz.statistics.bestScore").value(exact))
+                .andExpect(jsonPath("$.quiz.statistics.latestScore").value(exact))
+                .andExpect(jsonPath("$.attempts.items[0].score").value(exact))
+                .andExpect(jsonPath("$.attempts.items[0].durationSeconds").isEmpty());
+        report(history+"/attempts/"+receipt).andExpect(status().isOk())
+                .andExpect(jsonPath("$.attempt.score").value(exact));
+    }
+
+    @Test
+    void allSubmittedPapersContributeToQuestionCountsButOnlyTheBestCountsForTheStudent() throws Exception {
+        session = login(INSTRUCTOR, "Instructor@Test123");
+        String room = classroom(accounts.byEmail(INSTRUCTOR).id(), "Submission statistics");
+        String learner = createAccount("quiz-report@example.test", UserRole.LEARNER);
+        String member = enroll(room, learner);
+        String work = quiz(room, "Repeated quiz", QuizStatus.CLOSED, PAST_DUE, learner);
+        String original = id(), replacement = id();
+        em.persist(new QuizAttempt(id(), learner, work, original, FIRST, ANSWERS.replace("{\"answers\"",
+                "{\"reason\":\"SUBMITTED\",\"answers\""), 60));
+        em.persist(new QuizAttempt(id(), learner, work, replacement, LATEST, """
+                {"reason":"DEVICE_CHANGED","answers":[{"questionId":"q1","selectedOptionIds":[]},
+                 {"questionId":"q2","selectedOptionIds":[]},{"questionId":"q3","selectedOptionIds":[]}]}
+                """, 0));
+        em.flush();
+        for (var entry : Map.of(original, FIRST, replacement, LATEST).entrySet()) {
+            fixtures.update("""
+                    insert into quiz_sessions(id,quiz_id,user_id,device_id,started_at,ended_at,end_reason,presentation)
+                    values (?,?,?,'test',?,?,?,'[]')
+                    """, entry.getKey(), work, learner, entry.getValue().minusSeconds(60), entry.getValue(),
+                    entry.getKey().equals(original) ? "SUBMITTED" : "DEVICE_CHANGED");
+        }
+        fixtures.update("insert into classroom_pauses(scope,started_at,ended_at) values ('platform',?,?),(?,?,?)",
+                LATEST.minusSeconds(50), LATEST.minusSeconds(25), "class:"+room,
+                LATEST.minusSeconds(35), LATEST.minusSeconds(20));
+        report("/classes/" + room + "/quizzes/" + work + "/results/questions").andExpect(status().isOk())
+                .andExpect(jsonPath("$.submissions").value(2))
+                .andExpect(jsonPath("$.latestSubmissions").value(1))
+                .andExpect(jsonPath("$.timedSubmissions").value(2))
+                .andExpect(jsonPath("$.totalDurationSeconds").value(90))
+                .andExpect(jsonPath("$.averageDurationSeconds").value(45))
+                .andExpect(jsonPath("$.manualSubmissions").value(1))
+                .andExpect(jsonPath("$.automaticSubmissions").value(1))
+                .andExpect(jsonPath("$.questions[?(@.questionId=='q1')].comparable", contains(2)))
+                .andExpect(jsonPath("$.questions[?(@.questionId=='q1')].correct", contains(1)))
+                .andExpect(jsonPath("$.questions[?(@.questionId=='q1')].blank", contains(1)));
+        report(student(room,member)+"/quizzes/"+work).andExpect(status().isOk())
+                .andExpect(jsonPath("$.student.userId").value(learner))
+                .andExpect(jsonPath("$.quiz.officialScore").value(60))
+                .andExpect(jsonPath("$.quiz.submittedAt").value(FIRST.toInstant().toString()))
+                .andExpect(jsonPath("$.quiz.statistics.latestSubmittedAt").value(LATEST.toInstant().toString()))
+                .andExpect(jsonPath("$.attempts.items[0].durationSeconds").value(30));
+    }
+
+    @Test
+    void onlyReceiptsAwardProgressAndActivityCountsEachActualGameOnce() throws Exception {
+        session = login(INSTRUCTOR, "Instructor@Test123");
+        String owner = accounts.byEmail(INSTRUCTOR).id();
+        String room = classroom(owner, "Activity");
+        String learner = createAccount("practice-report@example.test", UserRole.LEARNER);
+        String member = enroll(room,learner);
+        String work = assignment(room,owner,"Started",AssignmentStatus.ACTIVE,learner,
+                LocalDate.of(2099,1,1),"[\"bubble\",\"selection\"]").getId();
+        String timed = id();
+        var attempt = new LearningAttempt(learner, timed, "bubble",
+                json.writeValueAsString(Map.of("source","classroom","assignmentId",work,"stage",1)),FIRST.toInstant());
+        attempt.acknowledge(AttemptStatus.TIMED_OUT, 1, null);
+        em.persist(attempt);
+        em.persist(new GameChallenge(timed, learner, "bubble", work,"easy","{}",30));
+        practice(learner,work,"classroom","supplementary");
+        practice(learner,work,"free","minigame");
+        // One complete board appears in all three stores, including a stage with an active clock.
+        String finished = id();
+        em.persist(new GameChallenge(finished, learner, "bubble", work, "easy", "{}", 30));
+        var completed = new LearningAttempt(learner, finished, "bubble",
+                json.writeValueAsString(Map.of("source","classroom","assignmentId",work,"serverChallengeId",finished)),
+                LATEST.toInstant());
+        completed.acknowledge(AttemptStatus.COMPLETED, 1, null);
+        em.persist(completed);
+        em.persist(AcceptedAttempt.accepted(learner,finished,"bubble",1,work,null,LATEST.toInstant(),
+                new LessonAttemptScore(finished,null,3,2,900,3,900)));
+        practiceScore(learner,work,"bubble",FIRST.toInstant(),700,700);
+        em.flush();
+        em.persist(new LearningInteraction(learner,finished,1,id(),"completed",LATEST.toInstant(),
+                "{\"elapsedMs\":18000,\"details\":{\"activePlayMs\":10000}}",
+                "{\"attemptOutcome\":{\"verified\":true}}",LATEST.toInstant()));
+        em.persist(new LearningInteraction(learner,timed,1,id(),"move",FIRST.toInstant(),
+                "{\"elapsedMs\":30000}","{\"correct\":false}",FIRST.toInstant()));
+        fixtures.update("""
+                insert into completion_records(id,user_id,lesson_id,stage,assignment_id,award_recorded,
+                    progress_recorded,progress_status,progress_completed_at)
+                values (?,?,'selection',1,?,false,true,'completed',?)
+                """,id(),learner,work,FIRST);
+        fixtures.update("insert into classroom_rights(work_id,user_id,started_at,finished_at,end_reason) values (?,?,?,?,'DEVICE_CHANGED')",
+                work, learner, FIRST, LATEST);
+        report(student(room,member)+"/assignments/"+work).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[1].status").value("NOT_STARTED"))
+                .andExpect(jsonPath("$.items[1].completedAt").isEmpty())
+                .andExpect(jsonPath("$.items[1].score").value(0))
+                .andExpect(jsonPath("$.assignment.completed").value(true))
+                .andExpect(jsonPath("$.assignment.officialScore").value(45))
+                .andExpect(jsonPath("$.assignment.passedStages").value(1))
+                .andExpect(jsonPath("$.assignment.totalStages").value(2));
+        report("/classes/"+room+"/assignments/"+work+"/results/statistics").andExpect(status().isOk())
+                .andExpect(jsonPath("$.attempts").value(3))
+                .andExpect(jsonPath("$.timedAttempts").value(2))
+                .andExpect(jsonPath("$.totalDurationSeconds").value(40))
+                .andExpect(jsonPath("$.averageDurationSeconds").value(20))
+                .andExpect(jsonPath("$.verifiedErrors").value(3))
+                .andExpect(jsonPath("$.timedOutAttempts").value(1))
+                .andExpect(jsonPath("$.deviceChanges").value(1))
+                .andExpect(jsonPath("$.lessons[?(@.lessonId=='selection')].attempts",contains(0)));
+    }
+
     private void practiceScore(String userId, String assignmentId, String lessonId, Instant completedAt,
             int score, Integer timeScore) {
         String attemptId = id();
@@ -97,10 +229,8 @@ class InstructorProgressIntegrationTest {
         String second = createAccount("scoped-second@example.test", UserRole.LEARNER);
         String enrollment = enroll(room, first);
         enroll(room, second);
-        String included = quiz(room, "Closed", QuizStatus.CLOSED, PAST_DUE);
-        String other = quiz(room, "Other", QuizStatus.PUBLISHED, PAST_DUE);
-        em.find(Quiz.class, included).setPublicationRecipients(List.of(first, second), UUID.randomUUID(), json.writeValueAsString(List.of(first, second)));
-        em.find(Quiz.class, other).setPublicationRecipients(List.of(second), UUID.randomUUID(), json.writeValueAsString(List.of(second)));
+        String included = quiz(room, "Closed", QuizStatus.CLOSED, PAST_DUE, first, second);
+        quiz(room, "Other", QuizStatus.PUBLISHED, PAST_DUE, second);
         em.flush();
         em.clear();
         report(student(room, enrollment) + "/progress").andExpect(status().isOk())
@@ -128,11 +258,12 @@ class InstructorProgressIntegrationTest {
                 json.writeValueAsString(Map.of("assignmentId", set.getId(), "source", "classroom")), FIRST.toInstant());
         attempt.acknowledge(AttemptStatus.TIMED_OUT, 1, null);
         em.persist(attempt);
-        quiz(classId, "Overdue quiz", QuizStatus.PUBLISHED, PAST_DUE);
+        quiz(classId, "Overdue quiz", QuizStatus.PUBLISHED, PAST_DUE, first, second);
         em.flush();
 
         report("/state").andExpect(status().isOk())
-                .andExpect(jsonPath("$.students[?(@.id == '%s')].overduePracticeItems", firstEnrollment).value(contains(2)))
+                // A set with confirmed play was automatically submitted at its deadline.
+                .andExpect(jsonPath("$.students[?(@.id == '%s')].overduePracticeItems", firstEnrollment).value(contains(0)))
                 .andExpect(jsonPath("$.students[?(@.id == '%s')].overduePracticeItems", secondEnrollment).value(contains(4)))
                 .andExpect(jsonPath("$.students[?(@.id == '%s')].overdueQuizzes", firstEnrollment).value(contains(1)));
         report(student(classId, firstEnrollment) + "/progress").andExpect(status().isOk())
@@ -174,7 +305,7 @@ class InstructorProgressIntegrationTest {
         practiceScore(userId, selective.getId(), "bubble", FIRST.toInstant(), 0, null);
         practiceScore(userId, selective.getId(), "selection", FIRST.toInstant(), 720, 720);
 
-        String gradedQuiz = quiz(first, "A quiz", QuizStatus.PUBLISHED, PAST_DUE);
+        String gradedQuiz = quiz(first, "A quiz", QuizStatus.PUBLISHED, PAST_DUE, userId, namesake);
         // IDs enforce deterministic ordering when two attempts have the same timestamp.
         String older = "test-attempt-01";
         String newer = "test-attempt-02";
@@ -182,15 +313,15 @@ class InstructorProgressIntegrationTest {
         em.persist(new QuizAttempt(newer, userId, gradedQuiz, id(), LATEST, ANSWERS, 60));
         String foreignAttempt = id();
         em.persist(new QuizAttempt(foreignAttempt, namesake, gradedQuiz, id(), FIRST, "{}", 0));
-        String withoutDue = quiz(first, "No deadline", QuizStatus.PUBLISHED, null);
-        String closedQuiz = quiz(first, "Closed", QuizStatus.CLOSED, PAST_DUE);
+        String withoutDue = quiz(first, "No deadline", QuizStatus.PUBLISHED, null, userId, namesake);
+        String closedQuiz = quiz(first, "Closed", QuizStatus.CLOSED, PAST_DUE, userId, namesake);
         em.persist(new QuizAttempt(id(), userId, closedQuiz, id(), FIRST, "{}", 80));
-        String missingQuiz = quiz(first, "Overdue", QuizStatus.PUBLISHED, PAST_DUE);
+        String missingQuiz = quiz(first, "Overdue", QuizStatus.PUBLISHED, PAST_DUE, userId, namesake);
         var futureDue = LocalDate.of(2099, 1, 1);
-        quiz(first, "Upcoming", QuizStatus.PUBLISHED, futureDue);
-        String archivedQuiz = quiz(first, "Archived", QuizStatus.PUBLISHED, PAST_DUE);
+        quiz(first, "Upcoming", QuizStatus.PUBLISHED, futureDue, userId, namesake);
+        String archivedQuiz = quiz(first, "Archived", QuizStatus.PUBLISHED, PAST_DUE, userId, namesake);
         em.find(Quiz.class, archivedQuiz).archive(LATEST);
-        String otherQuiz = quiz(second, "Other class quiz", QuizStatus.PUBLISHED, null);
+        String otherQuiz = quiz(second, "Other class quiz", QuizStatus.PUBLISHED, null, userId);
         em.persist(new QuizAttempt(id(), userId, otherQuiz, id(), FIRST, "{}", 20));
 
         String gameplay = practice(userId, selective.getId(), "classroom", "minigame");
@@ -213,27 +344,28 @@ class InstructorProgressIntegrationTest {
         String other = student(first, otherEnrollment);
         String history = student + "/quizzes/" + gradedQuiz;
         report("/state").andExpect(status().isOk())
-                .andExpect(jsonPath("$.students[?(@.id == '%s')].overdueAssignments", enrollment).value(contains(1)))
+                .andExpect(jsonPath("$.students[?(@.id == '%s')].overdueAssignments", enrollment).value(contains(0)))
                 .andExpect(jsonPath("$.students[?(@.id == '%s')].overdueQuizzes", enrollment).value(contains(1)))
                 .andExpect(jsonPath("$.students[?(@.id == '%s')].nextDue", enrollment).value(contains(futureDue.toString())))
                 .andExpect(jsonPath("$.students[?(@.id == '%s')].assignedLessons", otherEnrollment).value(contains(0)));
         report(student + "/progress").andExpect(status().isOk())
                 .andExpect(jsonPath("$.student.email").value("report-first@algoventure.edu"))
-                .andExpect(jsonPath("$.score").value(80))
+                // Two earned 80s plus two unattempted quizzes whose deadlines passed, one archived.
+                .andExpect(jsonPath("$.score").value(40))
                 .andExpect(jsonPath("$.quizzesSubmitted").value(2))
-                .andExpect(jsonPath("$.completedItems").value(3))
+                .andExpect(jsonPath("$.completedItems").value(4))
                 .andExpect(jsonPath("$.assignedItems").value(6))
-                .andExpect(jsonPath("$.overdueAssignments").value(1))
+                .andExpect(jsonPath("$.overdueAssignments").value(0))
                 .andExpect(jsonPath("$.overdueQuizzes").value(1))
-                .andExpect(jsonPath("$.hasUnverifiedQuizHistory").value(true))
+                .andExpect(jsonPath("$.hasUnverifiedQuizHistory").value(false))
                 .andExpect(jsonPath("$.assignments.length()").value(3))
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].lessonId", closed.getId()).value("bubble"))
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].completedAt", closed.getId()).value(FIRST.toInstant().toString()))
-                .andExpect(jsonPath("$.assignmentItems['%s'][0].score", closed.getId()).value(906))
+                .andExpect(jsonPath("$.assignmentItems['%s'][0].score", closed.getId()).value(90.6))
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].score", archived.getId()).isEmpty())
                 .andExpect(jsonPath("$.assignmentItems['%s'][0].score", selective.getId()).value(0))
-                .andExpect(jsonPath("$.assignmentItems['%s'][1].score", selective.getId()).value(720))
-                .andExpect(jsonPath("$.assignmentItems['%s'][1].status", selective.getId()).value("GRADED"))
+                .andExpect(jsonPath("$.assignmentItems['%s'][1].score", selective.getId()).value(72))
+                .andExpect(jsonPath("$.assignmentItems['%s'][1].status", selective.getId()).value("COMPLETED"))
                 .andExpect(jsonPath("$.assignmentItems['%s'][1].lessonId", closed.getId()).value("selection"))
                 .andExpect(jsonPath("$.assignmentItems['%s'][1].completedAt", closed.getId()).isEmpty());
         report(other + "/progress").andExpect(status().isOk())
@@ -247,9 +379,9 @@ class InstructorProgressIntegrationTest {
         report(deliveryResults).andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].student.enrollmentId").value(enrollment))
-                .andExpect(jsonPath("$.items[0].assignment.completedItems").value(1))
+                .andExpect(jsonPath("$.items[0].assignment.completedItems").value(2))
                 .andExpect(jsonPath("$.items[0].assignment.assignedItems").value(2))
-                .andExpect(jsonPath("$.items[0].assignment.timing").value("OVERDUE"));
+                .andExpect(jsonPath("$.items[0].assignment.timing").value("NONE"));
         report(deliveryResults + "?page=1").andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items").isEmpty());
@@ -268,9 +400,9 @@ class InstructorProgressIntegrationTest {
 
         report(student + "/assignments/" + selective.getId()).andExpect(status().isOk())
                 .andExpect(jsonPath("$.assignment.cutoff").value("2020-01-01T17:00:00Z"))
-                .andExpect(jsonPath("$.assignment.timing").value("OVERDUE"))
+                .andExpect(jsonPath("$.assignment.timing").value("NONE"))
                 .andExpect(jsonPath("$.items[0].completedAt").value(FIRST.toInstant().toString()))
-                .andExpect(jsonPath("$.items[1].completedAt").isEmpty())
+                .andExpect(jsonPath("$.items[1].completedAt").value(FIRST.toInstant().toString()))
                 .andExpect(jsonPath("$.practiceEvidence[0].minigameAttempts").value(1))
                 .andExpect(jsonPath("$.practiceEvidence[0].supplementaryAttempts").value(1))
                 .andExpect(jsonPath("$.practiceEvidence[0].latestReceivedAt").isNotEmpty())
@@ -280,7 +412,7 @@ class InstructorProgressIntegrationTest {
                 .andExpect(jsonPath("$.students[?(@.userId == '%s')].minigameAttempts", userId).value(contains(1)))
                 .andExpect(jsonPath("$.students[?(@.userId == '%s')].minigameAttempts", namesake).value(contains(0)));
         report(student + "/assignments/" + closed.getId()).andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].score").value(906))
+                .andExpect(jsonPath("$.items[0].score").value(90.6))
                 .andExpect(jsonPath("$.assignment.reception").value("CLOSED"))
                 .andExpect(jsonPath("$.assignment.timing").value("NONE"));
         report(student + "/assignments/" + archived.getId()).andExpect(status().isOk())
@@ -316,13 +448,13 @@ class InstructorProgressIntegrationTest {
         report(student + "/quizzes/" + missingQuiz).andExpect(status().isOk())
                 .andExpect(jsonPath("$.quiz.timing").value("OVERDUE"));
         report(other + "/quizzes/" + closedQuiz).andExpect(status().isOk())
-                .andExpect(jsonPath("$.quiz.applicabilityKnown").value(false));
+                .andExpect(jsonPath("$.quiz.applicabilityKnown").value(true));
         report(other + "/progress?quizId=" + closedQuiz).andExpect(status().isOk())
-                .andExpect(jsonPath("$.quizzes[?(@.id == '%s')].applicabilityKnown", closedQuiz).value(contains(false)));
+                .andExpect(jsonPath("$.quizzes[?(@.id == '%s')].applicabilityKnown", closedQuiz).value(contains(true)));
         report("/classes/" + first + "/quizzes/" + gradedQuiz + "/results").andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(2))
                 .andExpect(jsonPath("$.items[?(@.student.enrollmentId == '%s')].quiz.statistics.latestScore",
-                        otherEnrollment).value(contains(0)));
+                        otherEnrollment).value(contains(0.0)));
         report("/classes/" + first + "/quizzes/" + gradedQuiz + "/results?q=report-second").andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].quiz.statistics.bestScore").value(0));
@@ -335,10 +467,11 @@ class InstructorProgressIntegrationTest {
                 .andExpect(jsonPath("$.items[0].quiz.timing").value("OVERDUE"));
         report("/classes/" + first + "/quizzes/" + gradedQuiz + "/results/questions").andExpect(status().isOk())
                 .andExpect(jsonPath("$.latestSubmissions").value(2))
+                .andExpect(jsonPath("$.submissions").value(3))
                 .andExpect(jsonPath("$.questions[0].questionId").value("q3"))
                 .andExpect(jsonPath("$.questions[0].incorrect").value(1))
                 .andExpect(jsonPath("$.questions[0].comparable").value(1))
-                .andExpect(jsonPath("$.questions[0].unknown").value(1))
+                .andExpect(jsonPath("$.questions[0].unknown").value(2))
                 .andExpect(jsonPath("$.questions[?(@.questionId == 'q2')].blank", contains(1)));
 
         report(student + "/assignments/" + draft.getId()).andExpect(status().isNotFound());
@@ -368,18 +501,25 @@ class InstructorProgressIntegrationTest {
         String quizId = id();
         var question = Map.of("id", "q1", "prompt", "Select A", "correctOptionId", "a", "points", 5,
                 "explanation", "", "options", List.of(Map.of("id", "a", "text", "A"), Map.of("id", "b", "text", "B")));
-        em.persist(new Quiz(quizId, classId, "Five points", "", QuizStatus.PUBLISHED, null,
-                json.writeValueAsString(List.of(question))));
+        var fivePoints = new Quiz(quizId, classId, "Five points", "", QuizStatus.PUBLISHED, LocalDate.of(2099, 1, 1),
+                json.writeValueAsString(List.of(question)));
+        fivePoints.setPublicationRecipients(List.of(full, zero, pending), null, null);
+        em.persist(fivePoints);
         em.flush();
         for (var learner : Map.of(fullEmail, 0, zeroEmail, 1).entrySet()) {
+            String bearer = gameToken(learner.getKey());
+            String attempt = json.readTree(mvc.perform(post("/api/learner/assignments/" + quizId + "/start")
+                    .header("Authorization", bearer).contentType("application/json").content("{\"deviceId\":\"test\"}"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("clientAttemptId").asText();
             mvc.perform(post("/api/learner/assignments/" + quizId + "/attempts")
-                    .header("Authorization", gameToken(learner.getKey()))
+                    .header("Authorization", bearer)
                     .contentType("application/json").content(json.writeValueAsString(Map.of(
-                            "clientAttemptId", id(), "answers", List.of(Map.of("questionId", "q1", "selectedIndex", learner.getValue()))))))
+                            "clientAttemptId", attempt, "deviceId", "test", "revision", 1,
+                            "answers", List.of(Map.of("questionId", "q1", "selectedOptionIds", List.of(learner.getValue()==0 ? "a" : "b")))))))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.scorePercent").value(learner.getValue() == 0 ? 100 : 0))
-                    .andExpect(jsonPath("$.earnedPoints").value(learner.getValue() == 0 ? 5 : 0))
-                    .andExpect(jsonPath("$.maxPoints").value(5));
+                    .andExpect(jsonPath("$.answers").isEmpty())
+                    .andExpect(jsonPath("$.correctCount").doesNotExist());
         }
         assertEquals("5/5", fixtures.scalar("""
                 SELECT (result::jsonb ->> 'earnedPoints') || '/' || (result::jsonb ->> 'maxPoints')
@@ -414,8 +554,10 @@ class InstructorProgressIntegrationTest {
             questions.add(weighted);
             correct.add(Map.of("questionId", questionId, "selectedIndex", 0));
         }
-        em.persist(new Quiz(weightedId, classId, "Weighted points", "", QuizStatus.PUBLISHED, null,
-                json.writeValueAsString(questions)));
+        var weightedQuiz = new Quiz(weightedId, classId, "Weighted points", "", QuizStatus.PUBLISHED, null,
+                json.writeValueAsString(questions));
+        weightedQuiz.setPublicationRecipients(List.of(full, zero), null, null);
+        em.persist(weightedQuiz);
         em.persist(new QuizAttempt(id(), full, weightedId, id(), FIRST,
                 json.writeValueAsString(Map.of("answers", correct, "total", 11, "correctCount", 11)), 100));
         var almost = new ArrayList<>(correct);
@@ -452,6 +594,7 @@ class InstructorProgressIntegrationTest {
                 LocalDate.now().plusDays(2), "[\"selection\",\"insertion\",\"bubble\",\"merge\",\"quick\",\"binary\",\"linear\"]").getId();
         String token = gameToken(email);
         var issued = json.readTree(mvc.perform(post("/api/game/me/sort-challenges").header("Authorization", token)
+                        .header("X-Classroom-Device", "test")
                         .param("lessonId", "insertion").param("assignmentId", assignmentId))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
         String insertionAttempt = issued.path("clientAttemptId").asText();
@@ -465,13 +608,15 @@ class InstructorProgressIntegrationTest {
         ended.put("clientTimeScore", 0);
         var upload = Map.ofEntries(Map.entry("schemaVersion", 1), Map.entry("engineVersion", "gameplay-v1"),
                 Map.entry("source", "classroom"), Map.entry("lessonId", "insertion"), Map.entry("mode", "play"),
-                Map.entry("difficulty", "hard"), Map.entry("stage", 1), Map.entry("startedAt", now),
+                Map.entry("difficulty", issued.path("difficulty").asText()), Map.entry("stage", 1), Map.entry("startedAt", now),
                 Map.entry("assignmentId", assignmentId), Map.entry("serverChallengeId", insertionAttempt),
                 Map.entry("events", List.of(started, ended)));
         mvc.perform(put("/api/game/me/learning-attempts/" + insertionAttempt).param("format", "gameplay-v1")
+                .header("X-Classroom-Device", "test")
                 .header("Authorization", token).contentType("application/json").content(json.writeValueAsString(upload)))
                 .andExpect(status().isOk());
         mvc.perform(post("/api/game/me/completions").header("Authorization", token).contentType("application/json")
+                .header("X-Classroom-Device", "test")
                 .content(json.writeValueAsString(Map.of("clientAttemptId", insertionAttempt, "assignmentId", assignmentId,
                         "lessonId", "insertion", "stage", 1, "actions", List.of()))))
                 .andExpect(status().isBadRequest());
@@ -520,14 +665,14 @@ class InstructorProgressIntegrationTest {
                     .andExpect(jsonPath(items + "[1].score").isEmpty())
                     .andExpect(jsonPath(items + "[1].latestAttemptAt").isNotEmpty())
                     .andExpect(jsonPath(items + "[1].hasAttemptHistory").value(true))
-                    .andExpect(jsonPath(items + "[2].status").value("GRADED"))
-                    .andExpect(jsonPath(items + "[2].score").value(0))
+                    .andExpect(jsonPath(items + "[2].status").value("ATTEMPTED"))
+                    .andExpect(jsonPath(items + "[2].score").isEmpty())
                     .andExpect(jsonPath(items + "[2].completedAt").isEmpty())
                     .andExpect(jsonPath(items + "[3].status").value("TIMED_OUT"))
                     .andExpect(jsonPath(items + "[4].status").value("ABANDONED"))
                     .andExpect(jsonPath(items + "[5].status").value("STARTED"))
-                    .andExpect(jsonPath(items + "[6].status").value("GRADED"))
-                    .andExpect(jsonPath(items + "[6].score").value(0));
+                    .andExpect(jsonPath(items + "[6].status").value("ABANDONED"))
+                    .andExpect(jsonPath(items + "[6].score").isEmpty());
         }
         report(details + "/lessons/insertion/attempts").andExpect(status().isOk())
                 .andExpect(jsonPath("$.attempts.items[0].id").value(insertionAttempt));
@@ -723,9 +868,11 @@ class InstructorProgressIntegrationTest {
         return assignment;
     }
 
-    private String quiz(String classId, String title, QuizStatus status, LocalDate due) {
+    private String quiz(String classId, String title, QuizStatus status, LocalDate due, String... recipients) {
         String id = id();
-        em.persist(new Quiz(id, classId, title, "", status, due, QUESTIONS));
+        var work = new Quiz(id, classId, title, "", status, due, QUESTIONS);
+        work.setPublicationRecipients(List.of(recipients), null, null);
+        em.persist(work);
         return id;
     }
 

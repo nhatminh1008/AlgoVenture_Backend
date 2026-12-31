@@ -19,7 +19,7 @@ public interface GameChallengeRepository extends JpaRepository<GameChallenge, St
 
     @Query("""
             select distinct challenge.assignmentId as assignmentId, challenge.lessonId as lessonId,
-                   challenge.difficulty as difficulty
+                   challenge.difficulty as difficulty, challenge.classroomStage as classroomStage
             from GameChallenge challenge
             where challenge.userId = :userId and challenge.assignmentId in :assignmentIds
             """)
@@ -29,16 +29,13 @@ public interface GameChallengeRepository extends JpaRepository<GameChallenge, St
         String getAssignmentId();
         String getLessonId();
         String getDifficulty();
+        Integer getClassroomStage();
     }
 
     @Query(value = """
             select challenge.user_id as "userId", challenge.assignment_id as "assignmentId", challenge.lesson_id as "lessonId",
-                   max(challenge.issued_at) as "latestIssuedAt",
-                   max(result.time_score) as score, max(result.earned_at) as "latestGradedAt"
+                   max(challenge.issued_at) as "latestIssuedAt"
               from game_challenges challenge
-              left join game_stage_scores result on result.user_id = challenge.user_id
-                   and result.client_attempt_id = challenge.id and result.lesson_id = challenge.lesson_id
-                   and result.terminal
              where challenge.user_id in (:userIds) and challenge.assignment_id in (:assignmentIds)
              group by challenge.user_id, challenge.assignment_id, challenge.lesson_id
             """, nativeQuery = true)
@@ -49,8 +46,6 @@ public interface GameChallengeRepository extends JpaRepository<GameChallenge, St
         String getAssignmentId();
         String getLessonId();
         Instant getLatestIssuedAt();
-        Integer getScore();
-        Instant getLatestGradedAt();
     }
 
     default Optional<GameChallenge> findIssued(String attemptId, String userId, String lessonId, String assignmentId) {

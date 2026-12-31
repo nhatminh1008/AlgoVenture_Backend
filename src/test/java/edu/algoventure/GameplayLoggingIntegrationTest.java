@@ -49,7 +49,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
-@Import(PersistenceFixture.class)
+@Import({PersistenceFixture.class, ClassroomDeviceFixture.class})
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class GameplayLoggingIntegrationTest {
   @BeforeEach void openReplayDifficulties() {

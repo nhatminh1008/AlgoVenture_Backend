@@ -39,7 +39,7 @@ import db.migration.V10__Split_tree_traversal;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.ResultActions;
 
-@Import({PersistenceFixture.class, HistoricalSchemaFixture.class})
+@Import({PersistenceFixture.class, HistoricalSchemaFixture.class, ClassroomDeviceFixture.class})
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class TreeIntegrationTest {
   @Autowired PersistenceFixture fixtures;
@@ -303,6 +303,7 @@ class TreeIntegrationTest {
   private ResultActions selectionCompletion(String token, String assignmentId) throws Exception {
     var issue = post("/api/game/me/sort-challenges").header("Authorization", token).param("lessonId", "selection");
     if (assignmentId != null) issue.param("assignmentId", assignmentId);
+    else issue.param("difficulty", "easy"); // A new learner has no personal unlocks for Selection Sort yet.
     var challenge = json.readTree(mvc.perform(issue).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
     var cards = new ArrayList<Integer>();
     var input = SortOrder.normalize(SortOrder.values(challenge), SortOrder.issued(challenge));

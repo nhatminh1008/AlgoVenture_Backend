@@ -9,6 +9,7 @@ import edu.algoventure.dto.request.UploadBubbleAttemptRequest;
 import edu.algoventure.dto.request.UploadGameplayAttemptRequest;
 
 import edu.algoventure.service.LearningLogService;
+import edu.algoventure.service.ClassroomGames;
 import jakarta.validation.Valid;
 
 import java.util.UUID;
@@ -24,13 +25,17 @@ import org.springframework.web.bind.annotation.*;
 public class LearningLogController {
 
     private final LearningLogService learningLogService;
+    private final ClassroomGames games;
 
     // Gửi nhật ký chơi bubble sort của guest đồng bộ với log khi đăng ký tài khoản
     @PutMapping(value = "/{attemptId}", params = "!format")
     public ResponseEntity<LearningUploadResponse> uploadBubbleAttempt(Authentication authentication,
                                                                       @PathVariable UUID attemptId,
                                                                       @Valid @RequestBody UploadBubbleAttemptRequest uploadRequest) {
-        return ResponseEntity.ok(learningLogService.upload(authentication, attemptId, uploadRequest));
+        UUID work = uploadRequest.getAssignmentId();
+        return ResponseEntity.ok(games.write(authentication.getName(), work == null ? null : work.toString(),
+                uploadRequest.getLessonId(), attemptId, attemptId, uploadRequest.getEvents().size(),
+                () -> learningLogService.upload(authentication, attemptId, uploadRequest)));
     }
 
     // Gửi nhật ký một lượt chơi theo định dạng dùng chung.
@@ -38,7 +43,10 @@ public class LearningLogController {
     public ResponseEntity<LearningUploadResponse> uploadGameplayAttempt(Authentication authentication,
                                                                         @PathVariable UUID attemptId,
                                                                         @Valid @RequestBody UploadGameplayAttemptRequest uploadRequest) {
-        return ResponseEntity.ok(learningLogService.uploadGameplay(authentication, attemptId, uploadRequest));
+        UUID work = uploadRequest.getAssignmentId(), challenge = uploadRequest.getServerChallengeId();
+        return ResponseEntity.ok(games.write(authentication.getName(), work == null ? null : work.toString(),
+                uploadRequest.getLessonId(), challenge == null ? attemptId : challenge, attemptId,
+                uploadRequest.getEvents().size(), () -> learningLogService.uploadGameplay(authentication, attemptId, uploadRequest)));
     }
 
     // Lấy chi tiết một lượt chơi đã lưu.

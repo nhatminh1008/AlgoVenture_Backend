@@ -84,6 +84,17 @@ public final class MatrixTrace {
         return IntStream.range(0, 3).mapToObj(round -> createBoard(lesson, round)).toList();
     }
 
+    public static Board issueStage(String lesson, int stage) {
+        if (!supports(lesson) || stage < 1 || stage > 3) throw new IllegalArgumentException("Invalid Matrix stage.");
+        return createBoard(lesson, stage - 1);
+    }
+
+    public static boolean verifiesStage(String lesson, JsonNode board, int stage, List<GameplayActionRequest> actions) {
+        return actions != null && !actions.isEmpty() && matchesCourseStage(lesson, board, stage)
+                && new GameplayActionRequest("round", stage - 1).equals(actions.getFirst())
+                && verifies(lesson, board, actions.subList(1, actions.size()));
+    }
+
     private static Board createBoard(String lesson, int round) {
         boolean rowTraversal = "matrix".equals(lesson);
         boolean transpose = "matrix-transpose".equals(lesson);

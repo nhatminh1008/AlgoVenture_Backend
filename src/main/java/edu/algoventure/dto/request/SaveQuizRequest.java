@@ -36,6 +36,8 @@ public class SaveQuizRequest {
     private QuizStatus status;
     private LocalDate due;
     private LocalTime dueTime;
+    @Min(1)
+    private Integer durationMinutes;
     @Min(1) @Max(100)
     private Integer maxAttempts;
     private Boolean allowRetake;

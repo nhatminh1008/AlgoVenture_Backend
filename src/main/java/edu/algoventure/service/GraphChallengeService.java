@@ -38,7 +38,7 @@ public class GraphChallengeService {
                                       boolean dijkstraNumberLine, boolean dijkstraTraceBack, String exerciseId, UUID clientRequestId,
                                       boolean acceptAssignedDifficulty) {
         if (!GraphTrace.supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = issuance.publishedLesson(lessonId);
+        var algorithm = issuance.publishedLesson(lessonId, assignmentId);
         boolean web = "web".equals(client);
         boolean generated = randomInput && "unity".equals(client);
         boolean stackDfs = dfsStack && generated && "dfs".equals(lessonId);

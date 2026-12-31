@@ -38,6 +38,13 @@ public final class TreeWorkTrace {
         return IntStream.range(0, 3).mapToObj(round -> issueBst(lesson, round)).toList();
     }
 
+    public static Round issueStage(String lesson, int stage) {
+        if (!supports(lesson) || stage < 1 || stage > 3) throw new IllegalArgumentException("Invalid tree stage.");
+        return "tree-basics".equals(lesson)
+                ? basics(randomizedNodes(stage == 1 ? Set.of(0, 1, 2) : Set.of(0, 1, 2, 3, 4, 5, 6)))
+                : issueBst(lesson, stage - 1);
+    }
+
     private static Round basics(Map<Integer, Integer> nodes) {
         return new Round(nodes, List.of(), nodes.keySet().stream().sorted().toList());
     }

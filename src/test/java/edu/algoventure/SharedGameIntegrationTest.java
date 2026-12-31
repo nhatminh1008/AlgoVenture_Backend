@@ -65,7 +65,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.web.servlet.ResultActions;
 
-@Import({PersistenceFixture.class, HistoricalSchemaFixture.class})
+@Import({PersistenceFixture.class, HistoricalSchemaFixture.class, ClassroomDeviceFixture.class})
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class SharedGameIntegrationTest {
   // These existing replay proofs exercise ascending challenges explicitly.
@@ -97,6 +97,34 @@ class SharedGameIntegrationTest {
   String bearer(JsonNode auth) { return "Bearer "+auth.path("token").asText(); }
   JsonNode getState(String token) throws Exception { return json.readTree(mvc.perform(get("/api/game/me/state").header("Authorization",token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()); }
   String body(Object v) throws Exception { return json.writeValueAsString(v); }
+
+  @ParameterizedTest
+  @ValueSource(strings={"admin","instructor","learner"})
+  void onlyLearnersGetOneMapNoticeForAScoredCompletion(String role) throws Exception {
+    boolean learner="learner".equals(role);
+    var account=learner ? register("map-notice@example.test")
+        : json.readTree(mvc.perform(post("/api/game/auth/login").contentType("application/json")
+            .content(body(Map.of("email",role+"@algoventure.edu",
+                "password","admin".equals(role)?"Admin@Test123":"Instructor@Test123"))))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+    String token=bearer(account), uid=account.path("userId").asText();
+    var linear=searchCompletion(issueMapChallenge(token,"search","linear","hard"),"linear");
+    submitSearch(token,linear).andExpect(status().isOk());
+    submitSearch(token,linear).andExpect(status().isOk());
+    String query="select message from classroom_notices where user_id=? and kind='MAP_COMPLETED'";
+    assertTrue(jdbc.queryForList(query,String.class,uid).isEmpty());
+
+    seedInsertionPrerequisites(uid);
+    String id=fiveMoveInsertionDeck(token);
+    uploadInsertionLog(token,id,id,"completed");
+    submitInsertion(token,id).andExpect(status().isOk());
+    submitInsertion(token,id).andExpect(status().isOk());
+    var messages=jdbc.queryForList(query,String.class,uid);
+    assertEquals(learner?1:0,messages.size());
+    if (learner) assertTrue(messages.getFirst().contains("45/100"));
+    mvc.perform(get("/api/learner/game-notifications").header("Authorization",token))
+        .andExpect("admin".equals(role)?status().isForbidden():status().isOk());
+  }
 
   @Test void proofOnlyLinearMustUseTheIssuedDeadline() throws Exception {
     var learner = register("linear-proof-deadline@example.test");
@@ -183,7 +211,7 @@ class SharedGameIntegrationTest {
   }
 
   @Test
-  void onlyOneOfThePreviouslyIssuedChallengesCanComplete() throws Exception {
+  void multipleVerifiedChallengesShareOneCompletion() throws Exception {
     var learner = register("assignment-retake@example.test");
     String userId = learner.path("userId").asText();
     String token = bearer(learner);
@@ -211,7 +239,8 @@ class SharedGameIntegrationTest {
 
     submitSearch(token, claim).andExpect(status().isOk());
     submitSearch(token, claim).andExpect(status().isOk());
-    submitSearch(token, otherClaim).andExpect(status().isConflict());
+    submitSearch(token, otherClaim).andExpect(status().isOk());
+    assertEquals(2,fixtures.scalar("SELECT count(*) FROM accepted_attempts WHERE assignment_id=? AND user_id=? AND receipt_recorded", Integer.class,assignmentId,userId));
     assertEquals(1, fixtures.scalar(
         "SELECT count(*) FROM completion_records WHERE assignment_id=? AND user_id=? AND award_recorded",
         Integer.class, assignmentId, userId));
@@ -1185,7 +1214,8 @@ class SharedGameIntegrationTest {
       var expected = settings.get(lesson);
       var issued = json.readTree(mvc.perform(post("/api/game/me/collection-challenges").header("Authorization", token)
           .param("lessonId", lesson).param("assignmentId", assignmentId))
-          .andExpect(status().isCreated()).andExpect(jsonPath("$.difficulty").value(expected.get("difficulty")))
+          .andExpect(status().isCreated()).andExpect(expected.containsKey("input")
+              ? jsonPath("$.difficulty").doesNotExist() : jsonPath("$.difficulty").value(expected.get("difficulty")))
           .andExpect(jsonPath("$.timeLimitSeconds").value(expected.get("timeLimitSeconds")))
           .andReturn().getResponse().getContentAsString());
       if (expected.containsKey("input")) assertEquals(json.valueToTree(fixedInput), issued.path("input"));
@@ -1408,23 +1438,25 @@ class SharedGameIntegrationTest {
     var assignment = assignments.save(teacher, null, new SaveAssignmentRequest(classId, "Traversal", "",
         AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("linked-traversal"),
         Map.of("linked-traversal", new AssignmentLessonConfigRequest(75, GameDifficulty.MEDIUM, null))));
-    var traversalFirst = linkedRoute(token, "linked-traversal", 1, assignment.getId());
-    var traversalSecond=linkedRoute(token, "linked-traversal", 2, assignment.getId());
-    var traversalThird=linkedRoute(token, "linked-traversal", 3, assignment.getId());
-    mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(traversalThird)))
-      .andExpect(status().isBadRequest());
-    for(var stage:List.of(traversalFirst,traversalSecond)) {
+    mvc.perform(post("/api/game/me/linked-route-challenges").header("Authorization", token)
+        .param("lessonId","linked-traversal").param("stage","3").param("assignmentId",assignment.getId()))
+        .andExpect(status().isConflict());
+    for(int number:List.of(1,2)) {
+      var stage=linkedRoute(token, "linked-traversal", number, assignment.getId());
       mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(body(stage)))
         .andExpect(status().isOk()).andExpect(jsonPath("$.completed['linked-traversal']").doesNotExist());
       assertEquals(0,fixtures.scalar("SELECT COUNT(*) FROM completion_records WHERE assignment_id IS NOT NULL AND award_recorded AND assignment_id=? AND user_id=?",Integer.class,assignment.getId(),uid));
     }
+    var traversalThird=linkedRoute(token, "linked-traversal", 3, assignment.getId());
     var secondAssignment = assignments.save(teacher, null, new SaveAssignmentRequest(classId, "Second traversal", "",
         AssignmentStatus.ACTIVE, LocalDate.now().plusDays(7), List.of("linked-traversal")));
     mvc.perform(get("/api/learner/assignments/" + assignment.getId()).header("Authorization", token))
         .andExpect(status().isOk()).andExpect(jsonPath("$.linkedLevels['linked-traversal'].length()").value(2));
     mvc.perform(get("/api/learner/assignments/" + secondAssignment.getId()).header("Authorization", token))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.linkedLevels").doesNotExist());
-    submitLinked(token, linkedRoute(token, "linked-traversal", 3, secondAssignment.getId())).andExpect(status().isBadRequest());
+        .andExpect(status().isOk()).andExpect(jsonPath("$.linkedLevels['linked-traversal']").isEmpty());
+    mvc.perform(post("/api/game/me/linked-route-challenges").header("Authorization", token)
+        .param("lessonId","linked-traversal").param("stage","3").param("assignmentId",secondAssignment.getId()))
+        .andExpect(status().isConflict());
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json")
         .content(body(linkedRoute(token, "linked-search", 1))))
       .andExpect(status().isBadRequest());

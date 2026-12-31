@@ -1,5 +1,6 @@
 package edu.algoventure.repository;
 
+import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.enums.AssignmentStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
@@ -19,17 +20,28 @@ public interface AssignmentRepository extends JpaRepository<Assignment, String> 
   interface OpenLesson {
     String getLesson();
     String getAssignmentId();
-    java.time.LocalDate getDue();
-    java.time.LocalTime getDueTime();
   }
 
-  @Query("""
-      select item.algorithmId as lesson, a.id as assignmentId, a.due as due, a.dueTime as dueTime
-      from Assignment a join a.assignmentTemplate.algorithms item join Classroom c on c.id = a.classId
-      where a.status = edu.algoventure.enums.AssignmentStatus.ACTIVE and a.archivedAt is null
-        and c.archivedAt is null and (a.due is null or a.due >= :today)
-      """)
-  List<OpenLesson> openLessons(java.time.LocalDate today);
+  // A published delivery without recipients is open until its common deadline.
+  // Otherwise require at least one current recipient with access to this lesson.
+  @Query(value = """
+      select distinct item.algorithm_id as lesson, a.id as "assignmentId"
+        from assignments a
+        join assignment_template_algorithms item on item.assignment_template_id=a.assignment_template_id
+        join classrooms c on c.id=a.class_id
+        join classroom_work w on w.assignment_id=a.id
+        left join assignment_recipients p on p.assignment_id=a.id
+        left join enrollments e on e.class_id=c.id and e.user_id=p.user_id
+        left join classroom_rights r on r.work_id=w.id and r.user_id=p.user_id
+       where a.status='Active' and a.archived_at is null and w.canceled_at is null
+         and c.archived_at is null and c.exported_at is null and c.locked_at is null
+         and (p.user_id is null or e.user_id is not null)
+         and r.end_reason is null and r.finished_at is null
+         and (coalesce(r.stage_scope,w.stage_scope) is null
+              or jsonb_array_length(coalesce(r.stage_scope,w.stage_scope)->item.algorithm_id)>0)
+         and ((a.due is null and r.deadline is null) or
+      """ + ClassroomDeadline.GAME_CUTOFF_SQL + " > :now)", nativeQuery = true)
+  List<OpenLesson> openLessons(java.time.Instant now);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   Optional<Assignment> findByIdAndClassId(String id, String classId);

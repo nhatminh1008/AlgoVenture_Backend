@@ -42,7 +42,7 @@ public class SearchChallengeService {
     public SearchChallengeResponse issue(Authentication auth, String lessonId, String assignmentId, GameDifficulty requestedDifficulty,
                                          String exerciseId, UUID clientRequestId, boolean acceptAssignedDifficulty) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = issuance.publishedLesson(lessonId);
+        var algorithm = issuance.publishedLesson(lessonId, assignmentId);
         String userId = issuingUser(auth);
         var request = issuance.open(userId, lessonId, assignmentId, 1, exerciseId, clientRequestId);
         GameDifficulty difficulty = assignmentId == null ? requestedDifficulty

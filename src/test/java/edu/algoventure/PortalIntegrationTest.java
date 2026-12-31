@@ -859,6 +859,7 @@ class PortalIntegrationTest {
             "",
             "status",
             "Published",
+            "due", "2099-11-10",
             "questions",
             List.of(question),
             "materialIds",
@@ -910,6 +911,10 @@ class PortalIntegrationTest {
                 .contentType("application/json")
                 .content(json.writeValueAsString(quiz)))
         .andExpect(status().isBadRequest());
+    mvc.perform(delete("/api/instructor/quizzes/" + qid).session(instructor).with(csrf()))
+        .andExpect(status().isConflict());
+    mvc.perform(post("/api/instructor/assignments/" + qid + "/cancel").session(instructor).with(csrf())
+        .contentType("application/json").content("{\"reason\":\"Sent by mistake\"}")).andExpect(status().isNoContent());
     mvc.perform(delete("/api/instructor/quizzes/" + qid).session(instructor).with(csrf()))
         .andExpect(status().isNoContent());
     mvc.perform(delete("/api/instructor/assignments/" + qid).session(instructor).with(csrf()))

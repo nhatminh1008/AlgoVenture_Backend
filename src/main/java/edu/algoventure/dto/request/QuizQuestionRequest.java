@@ -30,12 +30,12 @@ public class QuizQuestionRequest {
     @Size(max = 2000, message = "nội dung câu hỏi tối đa 2000 ký tự.")
     private String prompt;
     @NotNull(message = "cần từ 2 đến 6 lựa chọn.")
-    @Size(min = 2, max = 6, message = "cần từ 2 đến 6 lựa chọn.")
+    @Size(max = 6, message = "cần từ 2 đến 6 lựa chọn.")
     private List<@NotNull @Valid QuizOptionRequest> options;
-    @NotNull(message = "chọn một đáp án đúng.")
     @Size(max = 100, message = "đáp án đúng không còn trong các lựa chọn.")
     private String correctOptionId;
-    @NotNull(message = "giải thích tối đa 2000 ký tự.")
+    @Size(max = 6)
+    private List<@NotBlank @Size(max = 100) String> correctOptionIds;
     @Size(max = 2000, message = "giải thích tối đa 2000 ký tự.")
     private String explanation;
     @NotNull(message = INVALID_POINTS)
@@ -43,4 +43,9 @@ public class QuizQuestionRequest {
     @Max(value = 20, message = INVALID_POINTS)
     @Digits(integer = 2, fraction = 0, message = INVALID_POINTS)
     private BigDecimal points;
+
+    public List<String> getCorrectOptionIds() {
+        if (correctOptionIds != null) return correctOptionIds;
+        return correctOptionId == null || correctOptionId.isBlank() ? List.of() : List.of(correctOptionId);
+    }
 }

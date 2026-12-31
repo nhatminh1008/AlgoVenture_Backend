@@ -27,4 +27,7 @@ public class AlgorithmResponse {
     boolean hasOfficialResult;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     InsertionScoringVersion scoring;
+    java.time.Instant maintenanceEstimatedEndAt;
+    int sceneVersion;
+    int minimumSceneVersion;
 }

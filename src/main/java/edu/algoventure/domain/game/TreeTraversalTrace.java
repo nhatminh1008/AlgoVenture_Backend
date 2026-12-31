@@ -29,7 +29,12 @@ public final class TreeTraversalTrace {
     public record Board(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes,
                         @JsonInclude(JsonInclude.Include.NON_NULL) List<Round> rounds,
                         @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits,
-                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer treeActionVersion) {
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer treeActionVersion,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer classroomStage) {
+        public Board(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes, List<Round> rounds,
+                     List<Integer> stageTimeLimits, Integer treeActionVersion) {
+            this(breadthFirst, flexibleWithinLevel, sizes, rounds, stageTimeLimits, treeActionVersion, null);
+        }
         public Board(boolean breadthFirst, boolean flexibleWithinLevel, List<Integer> sizes, List<Round> rounds) {
             this(breadthFirst, flexibleWithinLevel, sizes, rounds, null, null);
         }
@@ -60,19 +65,25 @@ public final class TreeTraversalTrace {
     }
 
     public static Board issue(boolean breadthFirst, boolean includeNodes, boolean randomRules) {
+        return issue(breadthFirst, includeNodes, randomRules, null);
+    }
+
+    public static Board issue(boolean breadthFirst, boolean includeNodes, boolean randomRules, Integer stage) {
+        int start = stage == null ? 0 : stage - 1;
+        int end = stage == null ? 3 : stage;
         if (!randomRules) {
-            var sizes = IntStream.range(0, 3).mapToObj(i -> legacySize(breadthFirst, i)).toList();
+            var sizes = IntStream.range(start, end).mapToObj(i -> legacySize(breadthFirst, i)).toList();
             var rounds = includeNodes ? sizes.stream().map(size -> {
                 var shape = new HashSet<Integer>();
                 for (int slot = 0; slot < size; slot++) shape.add(slot);
                 return new Round(TreeWorkTrace.randomizedNodes(shape), null);
             }).toList() : null;
-            return new Board(breadthFirst, false, sizes, rounds);
+            return new Board(breadthFirst, false, sizes, rounds, null, null, stage);
         }
         var random = ThreadLocalRandom.current();
         var orders = breadthFirst ? BFS_ORDERS : DFS_ORDERS;
         var rounds = new ArrayList<Round>();
-        for (int i = 0; i < 3; i++) {
+        for (int i = start; i < end; i++) {
             int size = random.nextInt(5 + 3 * i, 8 + 3 * i);
             // Both root children make the BFS direction visible on every board.
             var shape = new HashSet<>(List.of(0, 1, 2));
@@ -87,7 +98,7 @@ public final class TreeTraversalTrace {
             }
             rounds.add(new Round(TreeWorkTrace.randomizedNodes(shape), orders.get(random.nextInt(orders.size()))));
         }
-        return new Board(breadthFirst, false, rounds.stream().map(round -> round.nodes().size()).toList(), List.copyOf(rounds));
+        return new Board(breadthFirst, false, rounds.stream().map(round -> round.nodes().size()).toList(), List.copyOf(rounds), null, null, stage);
     }
 
     public static boolean matches(Board board, List<GameplayActionRequest> actions, int roundOffset, boolean requireComplete) {
@@ -119,7 +130,7 @@ public final class TreeTraversalTrace {
 
     /** The expected input for one round. Rejected moves leave the next decision unchanged. */
     public static List<GameplayActionRequest> roundActions(Board board, int round) {
-        var plan = board.rounds().get(round);
+        var plan = board.rounds().get(board.rounds().size() == 1 ? 0 : round);
         IntPredicate exists = plan.nodes()::containsKey;
         var order = orderFor(board.breadthFirst(), plan, round);
         var actions = new ArrayList<GameplayActionRequest>();

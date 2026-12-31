@@ -91,6 +91,7 @@ public class ClassroomJoinCodeService {
     }
 
     private static void requireActive(Classroom classroom) {
+        if (classroom.getLockedAt() != null) throw ApplicationException.classroomLocked();
         if (classroom.getArchivedAt() != null)
             throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
     }

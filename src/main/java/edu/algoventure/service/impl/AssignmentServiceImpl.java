@@ -29,6 +29,8 @@ import edu.algoventure.repository.EnrollmentRepository;
 import edu.algoventure.service.AssignmentService;
 import edu.algoventure.service.AuditService;
 import edu.algoventure.service.PortalService;
+import edu.algoventure.service.ClassroomLifecycle;
+import edu.algoventure.service.ClassroomSubmissionLocks;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -52,6 +54,8 @@ public class AssignmentServiceImpl implements AssignmentService {
   private final AlgorithmRepository algorithms;
   private final EnrollmentRepository enrollments;
   private final PortalService portal;
+  private final ClassroomLifecycle lifecycle;
+  private final ClassroomSubmissionLocks submissions;
   private final AuditService auditService;
 
   @Override
@@ -72,8 +76,12 @@ public class AssignmentServiceImpl implements AssignmentService {
   public void archive(String owner, String assignmentId) {
     var classroom = portal.ownedAssignmentClassForWrite(assignmentId, owner);
     var assignment = assignments.findByIdAndClassId(assignmentId, classroom.getId()).orElseThrow(ResourceNotFoundException::new);
+    if (classroom.getLockedAt()!=null) throw ApplicationException.classroomLocked();
     if (assignment.getArchivedAt() != null) return;
     if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
+    if (assignment.getStatus() == AssignmentStatus.ACTIVE)
+      throw ApplicationException.resourceConflict("Hãy đóng hoặc hủy bài trước khi lưu trữ.");
+    submissions.requireSettledAssignment(assignmentId);
     assignment.archive(OffsetDateTime.now(ZoneOffset.UTC));
     auditService.log(owner, "assignment.archive");
   }
@@ -84,6 +92,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     boolean delivering = request.getStatus() == AssignmentStatus.ACTIVE;
     if (request.getDueTime() != null && request.getDue() == null)
       throw ApplicationException.validationFailed("Select a date before setting a deadline time.");
+    if (delivering) lifecycle.requireWritable(request.getClassId());
     if (delivering) requireFutureDeadline(request.getDue(), request.getDueTime());
     if (request.getStatus() == AssignmentStatus.CLOSED) throw ApplicationException.validationFailed("Chỉ có thể lưu bản nháp hoặc giao bài.");
     var lessonRows = delivering ? requirePublished(request.getLessonIds()) : algorithms.findAllById(configs.keySet());
@@ -164,7 +173,8 @@ public class AssignmentServiceImpl implements AssignmentService {
     portal.ownedClass(classroomId, instructorId);
     if (!assignmentTemplates.existsByIdAndInstructorIdAndArchivedAtIsNull(templateId, instructorId))
       throw new ResourceNotFoundException();
-    return assignments.findDeliveredRecipientIds(classroomId, templateId);
+    // New deliveries are independent. Supplemental recipients belong to the original delivery.
+    return Set.of();
   }
 
   @Override
@@ -173,12 +183,16 @@ public class AssignmentServiceImpl implements AssignmentService {
     var template = assignmentTemplates.findByIdAndInstructorId(request.assignmentTemplateId(), instructorId)
         .orElseThrow(ResourceNotFoundException::new);
     var recipientUserIds = new HashSet<>(request.recipientUserIds());
+    String intent=portal.encode(List.of(request.due().toString(),Objects.toString(request.dueTime(),""),
+            request.recipientUserIds().stream().sorted().toList()));
     var existing = assignments.findByDeliveryRequestId(request.deliveryRequestId());
     if (existing.isPresent()) {
       var assignment = existing.get();
       if (!classroomId.equals(assignment.getClassId()) || !template.getId().equals(assignment.getAssignmentTemplate().getId())
-          || !request.due().equals(assignment.getDue()) || !Objects.equals(request.dueTime(), assignment.getDueTime())
-          || !recipientUserIds.equals(assignment.getRecipientUserIds())) {
+          || (assignment.getOriginalDelivery()!=null
+              ? !intent.equals(assignment.getOriginalDelivery())
+              : !request.due().equals(assignment.getDue()) || !Objects.equals(request.dueTime(), assignment.getDueTime())
+                || !recipientUserIds.equals(assignment.getRecipientUserIds()))) {
         throw ApplicationException.resourceConflict("Mã giao bài đã được dùng với thông tin khác.");
       }
       return portal.assignment(assignment);
@@ -186,6 +200,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     if (template.getArchivedAt() != null) throw new ResourceNotFoundException();
     if (classroom.getArchivedAt() != null)
       throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
+    lifecycle.requireWritable(classroomId);
     requireFutureDeadline(request.due(), request.dueTime());
     if (recipientUserIds.isEmpty() || recipientUserIds.size() != request.recipientUserIds().size()
         || !enrollments.findLearnerIds(classroomId).containsAll(recipientUserIds)) {
@@ -195,16 +210,13 @@ public class AssignmentServiceImpl implements AssignmentService {
       throw ApplicationException.validationFailed("Bộ thử thách cần có ít nhất một thuật toán.");
     var lessonIds = template.getAlgorithms().stream().map(AssignmentTemplateAlgorithm::getAlgorithmId).toList();
     var lessonRows = requirePublished(lessonIds);
-    // The template write lock serializes the history check and insert across deliveries.
-    if (!Collections.disjoint(recipientUserIds, assignments.findDeliveredRecipientIds(classroomId, template.getId()))) {
-      throw ApplicationException.resourceConflict("Một số sinh viên đã nhận bộ thử thách này. Hãy chọn sinh viên chưa nhận.");
-    }
     Map<String, AssignmentLessonConfigRequest> configs = portal.decode(template.getLessonConfigs(), new TypeReference<>() {});
     String snapshot = sortedLessonConfigsSnapshot(configs, lessonRows);
     template.lock(OffsetDateTime.now(ZoneOffset.UTC));
     var assignment = new Assignment(portal.id(), classroomId, template, AssignmentStatus.ACTIVE,
         request.due(), recipientUserIds, request.deliveryRequestId());
     if (snapshot != null) assignment.snapshotLessonConfigs(snapshot);
+    assignment.rememberDelivery(intent);
     assignment.configureDeadline(request.dueTime());
     assignments.saveAndFlush(assignment);
     auditService.log(instructorId, "assignment.deliver");
@@ -230,7 +242,7 @@ public class AssignmentServiceImpl implements AssignmentService {
         .forEach(lesson -> published.add(lesson.getId()));
     var unavailable = lessonIds.stream().filter(id -> !published.contains(id)).toList();
     if (!unavailable.isEmpty()) {
-      throw ApplicationException.validationFailed("Không thể giao bộ thử thách. Bài chưa công bố hoặc đã ngừng công bố: "
+      throw ApplicationException.validationFailed("Chưa thể giao bộ thử thách. Thuật toán đang bảo trì hoặc không khả dụng: "
           + String.join(", ", unavailable));
     }
     return lessons;
@@ -243,7 +255,21 @@ public class AssignmentServiceImpl implements AssignmentService {
   }
 
   private String sortedLessonConfigsSnapshot(Map<String, AssignmentLessonConfigRequest> configs, List<Algorithm> lessons) {
-    return validateStartingOrder(configs, lessons, true) ? portal.encode(configs) : null;
+    validateStartingOrder(configs, lessons, true);
+    var fixed = new LinkedHashMap<>(configs);
+    for (Algorithm lesson : lessons) {
+      var config = fixed.computeIfAbsent(lesson.getId(), key -> {
+        var defaults = new AssignmentLessonConfigRequest();
+        if(LessonConfiguration.isSearchOrGraph(key))
+          defaults.setDifficulty(LessonConfiguration.assignedSearchOrGraphDifficulty(key,null));
+        return defaults;
+      });
+      if (config.getTimeLimitSeconds() == null) config.setTimeLimitSeconds(300);
+      if (SortOrder.supports(lesson.getId()) && config.getSortOrder() == null)
+        config.setSortOrder(SortOrder.policy(LessonConfiguration.from(
+            portal.decode(lesson.getConfig(), JsonNode.class)).sortOrder()));
+    }
+    return portal.encode(fixed);
   }
 
   private boolean validateStartingOrder(Map<String, AssignmentLessonConfigRequest> configs, List<Algorithm> lessons,
@@ -319,7 +345,20 @@ public class AssignmentServiceImpl implements AssignmentService {
         && !SortOrder.supports(entry.getKey())))
       throw ApplicationException.validationFailed("Chiều sắp xếp chỉ áp dụng cho các bài sắp xếp.");
     configs.forEach((lesson, config) -> {
+      if (config.getStages()!=null) {
+        if (config.getInput()!=null || CollectionTrace.singleOperation(lesson))
+          throw ApplicationException.validationFailed("Bài nhập dãy tay hoặc thao tác đơn không có nhiều chặng.");
+        var stages=config.getStages().stream()
+            .sorted(java.util.Comparator.comparingInt(AssignmentLessonConfigRequest.Stage::stage))
+            .map(s->new AssignmentLessonConfigRequest.Stage(s.stage(),s.timeLimitSeconds()==null?300:s.timeLimitSeconds())).toList();
+        if (stages.isEmpty() || stages.stream().map(AssignmentLessonConfigRequest.Stage::stage).distinct().count()!=stages.size())
+          throw ApplicationException.validationFailed("Các chặng phải khác nhau.");
+        config.setStages(stages);
+        config.setDifficulty(GameDifficulty.values()[stages.getFirst().stage()-1]);
+        config.setTimeLimitSeconds(stages.getFirst().timeLimitSeconds());
+      }
       if (CollectionTrace.singleOperation(lesson)) config.setDifficulty(GameDifficulty.EASY);
+      if (config.getInput()!=null) config.setDifficulty(null);
     });
     return configs;
   }

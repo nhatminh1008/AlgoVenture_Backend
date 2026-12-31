@@ -21,11 +21,11 @@ public class ChallengeSetFeedbackService {
     private final AdaptiveService adaptive;
     private final JdbcTemplate jdbc;
 
-    private record Attempt(String id, String lessonId, String difficulty, boolean timedOut, int correct, int incorrect) {}
+    private record Attempt(String id, String lessonId, int stage, String difficulty, boolean timedOut, int correct, int incorrect) {}
 
     public ChallengeSetFeedback feedback(Authentication auth, String assignmentId) {
         var assignment = challenge(auth, assignmentId);
-        var attempts = latestAttempts(learner.user(auth), assignmentId);
+        var attempts = latestAttempts(learner.user(auth), assignment);
         var lessonIds = assignment.getLessonIds();
         var feedback = lessonIds.stream().map(id -> {
             var rows = attempts.stream().filter(attempt -> id.equals(attempt.lessonId())).toList();
@@ -42,9 +42,9 @@ public class ChallengeSetFeedbackService {
         var assignment = challenge(auth, assignmentId);
         if (!assignment.getLessonIds().contains("bubble")) return null;
         String userId = learner.user(auth);
-        var attempt = latestAttempts(userId, assignmentId).stream()
-                .filter(row -> "bubble".equals(row.lessonId())).findFirst().orElse(null);
-        if (attempt == null || attempt.incorrect() == 0) return null;
+        var attempt = latestAttempts(userId, assignment).stream()
+                .filter(row -> "bubble".equals(row.lessonId()) && row.incorrect() > 0).findFirst().orElse(null);
+        if (attempt == null) return null;
         String difficulty = assignedDifficulty(assignment, "bubble", attempt.difficulty());
         var maximum = switch (difficulty == null ? "" : difficulty) {
             case "medium" -> GameDifficulty.MEDIUM;
@@ -62,26 +62,33 @@ public class ChallengeSetFeedbackService {
     }
 
     private static String assignedDifficulty(LearnerAssignmentResponse assignment, String lesson, String fallback) {
-        // The submitted board may predate a difficulty rule change. Prefer its recorded level.
-        if (fallback != null) return fallback;
         var configs = assignment.getLessonConfigs();
         var config = configs == null ? Map.<String, Object>of() : configs.getOrDefault(lesson, Map.of());
+        // The recorded engine level is not an assigned difficulty for manual or mixed-stage work.
+        if (config.get("input") != null || config.get("stages") instanceof List<?> levels && levels.size() > 1)
+            return null;
+        if (fallback != null) return fallback;
         return Objects.toString(config.get("difficulty"), fallback);
     }
 
-    private List<Attempt> latestAttempts(String userId, String assignmentId) {
+    private List<Attempt> latestAttempts(String userId, LearnerAssignmentResponse assignment) {
+        var assigned = assignment.getAssignedStages();
+        // Bubble logs do not carry the classroom stage. Use the same board identity as INS statistics.
         return jdbc.query("""
                 with latest as (
-                    select distinct on (a.lesson_id, coalesce(m.stage, 1))
-                           a.user_id, a.client_attempt_id, a.lesson_id, a.status, a.event_count, m.difficulty
+                    select distinct on (a.lesson_id, coalesce(g.classroom_stage, m.stage, 1))
+                           a.user_id, a.client_attempt_id, a.lesson_id, a.status, a.event_count, m.difficulty,
+                           coalesce(g.classroom_stage, m.stage, 1) as stage, a.started_at
                       from learning_attempts a
                       cross join lateral jsonb_to_record(a.metadata::jsonb)
-                          as m(source text, "assignmentId" text, activity text, stage int, difficulty text)
+                          as m(source text, "assignmentId" text, activity text, stage int, difficulty text, "serverChallengeId" text)
+                      left join game_challenges g on g.id=coalesce(m."serverChallengeId",a.client_attempt_id)
+                          and g.user_id=a.user_id and g.lesson_id=a.lesson_id and g.assignment_id=m."assignmentId"
                      where a.user_id = ? and m."assignmentId" = ? and m.source = 'classroom'
                        and (m.activity is null or m.activity = 'minigame')
-                     order by a.lesson_id, coalesce(m.stage, 1), a.started_at desc, a.client_attempt_id desc
+                     order by a.lesson_id, coalesce(g.classroom_stage, m.stage, 1), a.started_at desc, a.client_attempt_id desc
                 )
-                select a.client_attempt_id, a.lesson_id, a.difficulty, graded.correct, graded.incorrect,
+                select a.client_attempt_id, a.lesson_id, a.stage, a.difficulty, graded.correct, graded.incorrect,
                        a.status = 'timed_out' and terminal.kind = 'timed_out'
                            and terminal.evaluation::jsonb->'attemptOutcome' @>
                                '{"schemaVersion":1,"status":"timed_out","verified":true}'::jsonb as timed_out
@@ -98,8 +105,11 @@ public class ChallengeSetFeedbackService {
                          and i.kind in ('move', 'action') and e."firstResponse"
                          and (e."serverVerified" or (a.lesson_id = 'bubble' and e."serverVerified" is null))
                   ) graded where a.status in ('completed', 'timed_out')
+                 order by a.started_at desc, a.client_attempt_id desc
                 """, (row, n) -> new Attempt(row.getString("client_attempt_id"), row.getString("lesson_id"),
-                row.getString("difficulty"), row.getBoolean("timed_out"),
-                row.getInt("correct"), row.getInt("incorrect")), userId, assignmentId);
+                row.getInt("stage"), row.getString("difficulty"), row.getBoolean("timed_out"),
+                row.getInt("correct"), row.getInt("incorrect")), userId, assignment.getId()).stream()
+                .filter(row -> assigned == null || assigned.getOrDefault(row.lessonId(), List.of()).contains(row.stage()))
+                .toList();
     }
 }

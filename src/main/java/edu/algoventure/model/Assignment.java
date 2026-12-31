@@ -20,6 +20,10 @@ import org.hibernate.type.SqlTypes;
 public class Assignment {
     @Id @Column(length = 36)
     private String id;
+    @org.hibernate.annotations.Formula("(select cw.parent_id from classroom_work cw where cw.assignment_id=id)")
+    private String parentId;
+    @org.hibernate.annotations.Formula("(select cw.stage_scope from classroom_work cw where cw.assignment_id=id)")
+    private String stageScope;
     @Column(name = "class_id", nullable = false, length = 36)
     private String classId;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -27,6 +31,13 @@ public class Assignment {
     private AssignmentTemplate assignmentTemplate;
     @Column(name = "delivery_request_id")
     private UUID deliveryRequestId;
+    @Column(name = "original_delivery", updatable = false)
+    private String originalDelivery;
+
+    public void rememberDelivery(String value) {
+        if(originalDelivery!=null) throw new IllegalStateException("Delivery is already recorded");
+        originalDelivery=value;
+    }
     @Column(name = "delivered_lesson_configs")
     private String deliveredLessonConfigs;
     @Column(nullable = false, length = 100)
@@ -42,7 +53,7 @@ public class Assignment {
     @Column(name = "max_attempts", nullable = false)
     private int maxAttempts = 1;
     @Column(name = "allow_retake", nullable = false)
-    private boolean allowRetake;
+    private boolean allowRetake = true;
     @Column(name = "archived_at")
     private OffsetDateTime archivedAt;
     @ElementCollection

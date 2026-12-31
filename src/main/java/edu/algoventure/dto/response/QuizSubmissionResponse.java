@@ -14,24 +14,29 @@ public class QuizSubmissionResponse {
     String assignmentId;
     String submittedAt;
     List<QuizSubmissionAnswerResponse> answers;
-    int correctCount;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    Integer correctCount;
     int total;
     int scorePercent;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     Integer earnedPoints;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     Integer maxPoints;
+    double score;
+    String reason;
 
     @JsonCreator
     public QuizSubmissionResponse(@JsonProperty("id") String id,
                                   @JsonProperty("assignmentId") String assignmentId,
                                   @JsonProperty("submittedAt") String submittedAt,
                                   @JsonProperty("answers") List<QuizSubmissionAnswerResponse> answers,
-                                  @JsonProperty("correctCount") int correctCount,
+                                  @JsonProperty("correctCount") Integer correctCount,
                                   @JsonProperty("total") int total,
                                   @JsonProperty("scorePercent") int scorePercent,
                                   @JsonProperty("earnedPoints") Integer earnedPoints,
-                                  @JsonProperty("maxPoints") Integer maxPoints) {
+                                  @JsonProperty("maxPoints") Integer maxPoints,
+                                  @JsonProperty("score") Double score,
+                                  @JsonProperty("reason") String reason) {
         this.id = id;
         this.assignmentId = assignmentId;
         this.submittedAt = submittedAt;
@@ -41,5 +46,15 @@ public class QuizSubmissionResponse {
         this.scorePercent = scorePercent;
         this.earnedPoints = earnedPoints;
         this.maxPoints = maxPoints;
+        this.score = earnedPoints != null && maxPoints != null && maxPoints > 0
+                ? Math.round(earnedPoints * 10000.0 / maxPoints) / 100.0
+                : score == null ? scorePercent : score;
+        this.reason = reason == null ? "SUBMITTED" : reason;
+    }
+
+    public QuizSubmissionResponse visible(boolean published, boolean canceled) {
+        if (published && !canceled) return this;
+        return new QuizSubmissionResponse(id, assignmentId, submittedAt, List.of(), null, total,
+                canceled ? 0 : scorePercent, null, null, canceled ? 0.0 : score, canceled ? "CANCELED" : reason);
     }
 }

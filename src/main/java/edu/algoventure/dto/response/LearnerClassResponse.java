@@ -11,4 +11,6 @@ public class LearnerClassResponse {
     String joinedAt;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     String archivedAt;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    String lockedAt;
 }

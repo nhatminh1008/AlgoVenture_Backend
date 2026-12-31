@@ -8,7 +8,6 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -16,7 +15,6 @@ import lombok.NoArgsConstructor;
 @Table(name = "algorithms")
 @Getter
 @NoArgsConstructor
-@AllArgsConstructor
 public class Algorithm {
     @Id
     @Column(length = 50)
@@ -31,6 +29,26 @@ public class Algorithm {
     private AlgorithmStatus status;
     @Column(nullable = false, columnDefinition = "text")
     private String config;
+    @Column(name = "maintenance_estimated_end_at")
+    private java.time.Instant maintenanceEstimatedEndAt;
+    @Column(name = "scene_version", nullable = false)
+    private int sceneVersion = 1;
+    @Column(name = "minimum_scene_version", nullable = false)
+    private int minimumSceneVersion = 1;
+
+    public Algorithm(String id, String topicId, String name, AlgorithmDifficulty difficulty,
+                     AlgorithmStatus status, String config) {
+        this.id = id;
+        this.topicId = topicId;
+        this.name = name;
+        configure(difficulty, status, config);
+    }
+
+    public void updateScene(int version, boolean compatible, java.time.Instant estimatedEnd) {
+        sceneVersion = version;
+        if (!compatible) minimumSceneVersion = version;
+        maintenanceEstimatedEndAt = estimatedEnd;
+    }
 
     public void configure(AlgorithmDifficulty difficulty, AlgorithmStatus status, String config) {
         this.difficulty = difficulty;

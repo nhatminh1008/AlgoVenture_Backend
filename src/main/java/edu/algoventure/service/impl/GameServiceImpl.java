@@ -1,6 +1,9 @@
 package edu.algoventure.service.impl;
 
+import edu.algoventure.domain.ClassroomDeadline;
 import edu.algoventure.domain.game.SortOrder;
+import edu.algoventure.service.ClassroomLifecycle;
+import edu.algoventure.service.GameDatabaseClock;
 import edu.algoventure.leaderboard.LeaderboardService;
 import edu.algoventure.cache.VersionedCache;
 import org.springframework.transaction.annotation.Propagation;
@@ -66,6 +69,9 @@ public class GameServiceImpl implements GameService {
     private static final Random challengeRandom = new SecureRandom();
 
     private final PortalService s;
+    private final ClassroomLifecycle classroomLifecycle;
+    private final edu.algoventure.service.ClassroomScenes classroomScenes;
+    private final GameDatabaseClock gameClock;
 
     private final AccountService users;
 
@@ -142,14 +148,22 @@ public class GameServiceImpl implements GameService {
     }
 
     @Override
-    public void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId, Integer stage, boolean starting) {
+    public AssignmentTiming requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId,
+                                                         Integer stage, boolean starting, boolean timing, UUID clientAttemptId) {
         String userId = users.idByEmail(auth.getName());
-        if (stage != null && (stage < 1 || stage > 3 || stage != 1 && !lessonId.startsWith("linked-")))
+        if (stage != null && (stage < 1 || stage > 3))
             throw ApplicationException.validationFailed("Chặng của bài giao không hợp lệ.");
-        if (starting) s.learnerAssignmentForAttempt(userId, assignmentId, lessonId, stage == null ? 1 : stage);
-        else s.learnerAssignment(userId, assignmentId, lessonId);
-        if (algorithms.findByIdAndStatus(lessonId, AlgorithmStatus.PUBLISHED).isEmpty())
-            throw new ResourceNotFoundException();
+        var work = starting ? s.learnerAssignmentForAttempt(userId, assignmentId, lessonId, stage == null ? 1 : stage)
+                : s.learnerAssignment(userId, assignmentId, lessonId);
+        classroomScenes.require(lessonId, null, false);
+        if (!timing && clientAttemptId == null) return null;
+        var now = gameClock.now();
+        Long elapsed = clientAttemptId == null ? null : issuance.elapsedForAccess(
+                clientAttemptId, userId, lessonId, assignmentId, stage, now);
+        if (!timing) return null;
+        var common = work.getDue().isBlank() ? null
+                : ClassroomDeadline.cutoff(java.time.LocalDate.parse(work.getDue()), work.getDueTime());
+        return new AssignmentTiming(classroomLifecycle.cutoff(assignmentId, userId, common), now, elapsed);
     }
 
     public GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v) {
@@ -165,8 +179,7 @@ public class GameServiceImpl implements GameService {
         String uid = user(auth);
         if (adaptiveWarmup && (assignmentId != null || requestedDifficulty == null))
             throw ApplicationException.validationFailed("Minigame khởi động AI cần độ khó và chỉ dùng cho lượt chơi cá nhân.");
-        var algorithm = algorithms.findByIdAndStatus("bubble", AlgorithmStatus.PUBLISHED)
-                .orElseThrow(ResourceNotFoundException::new);
+        var algorithm = issuance.publishedLesson("bubble", assignmentId);
         if (clientRequestId != null && (assignmentId == null || requestedDifficulty != null))
             throw ApplicationException.validationFailed("Mã yêu cầu này chỉ dùng để nhận đề Bubble của lớp.");
         var request = issuance.open(uid, "bubble", assignmentId, 1, null, clientRequestId);
@@ -174,7 +187,7 @@ public class GameServiceImpl implements GameService {
         var challenge = request.previous();
         if (challenge != null) {
             var deck = s.decode(challenge.getInputJson(), JsonNode.class);
-            return new BubbleChallengeResponse(id, SortOrder.values(deck), challenge.getDifficulty(), challenge.getTimeLimitSeconds(),
+            return new BubbleChallengeResponse(id, SortOrder.values(deck), request.visibleDifficulty(challenge.getDifficulty()), challenge.getTimeLimitSeconds(),
                     SortOrder.issued(deck), request.elapsedSinceIssueMs());
         }
         var configuration = LessonConfiguration.from(s.decode(algorithm.getConfig(), JsonNode.class));
@@ -195,7 +208,7 @@ public class GameServiceImpl implements GameService {
                 if (custom.get("input") instanceof List<?> values)
                     input = values.stream().map(n -> ((Number) n).intValue()).toList();
                 if (custom.get("difficulty") instanceof String value) difficulty = GameDifficulty.fromValue(value);
-                else difficulty = GameDifficulty.EASY;
+                else if (custom.get("input") != null) difficulty = GameDifficulty.EASY;
                 if (custom.get("input") == null)
                     input = new ArrayList<>(pool.subList(0, bubbleSize(difficulty)));
             }
@@ -211,8 +224,8 @@ public class GameServiceImpl implements GameService {
             Collections.reverse(input);
         if (custom == null || custom.get("input") == null)
             input = SortOrder.ensureUnsortedGeneratedInput(input, sortOrder);
-        challenges.save(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(Map.of("input", input, "sortOrder", sortOrder)), timeLimitSeconds));
-        return new BubbleChallengeResponse(id, input, assignmentId == null && requestedDifficulty == null ? null : difficulty.value(),
+        issuance.persist(new GameChallenge(id, uid, "bubble", assignmentId, difficulty.value(), s.encode(Map.of("input", input, "sortOrder", sortOrder)), timeLimitSeconds));
+        return new BubbleChallengeResponse(id, input, assignmentId == null && requestedDifficulty == null ? null : request.visibleDifficulty(difficulty.value()),
                 assignmentId == null && timeLimitSeconds == LessonConfiguration.DEFAULT_TIME_SECONDS
                         ? null : timeLimitSeconds, sortOrder, null);
     }
@@ -246,7 +259,7 @@ public class GameServiceImpl implements GameService {
         var receipt = acceptedAttempts.findById(new AcceptedAttemptId(userId, attemptId))
                 .filter(row -> row.isReceiptRecorded()).orElseThrow(ResourceNotFoundException::new);
         return new AttemptResultResponse(attemptId, receipt.getLessonId(), "CONFIRMED",
-                receipt.attemptScore(), achievements.forAttempt(userId, attemptId));
+                acceptedAttempts.confirmedScore(receipt), achievements.forAttempt(userId, attemptId));
     }
 
     @Transactional(readOnly = true)

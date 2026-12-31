@@ -37,7 +37,22 @@ public class ApplicationException extends RuntimeException {
     }
 
     public static ApplicationException classroomLocked() {
-        return new ApplicationException(ApplicationError.CLASSROOM_LOCKED, "Lớp học đã lưu trữ.");
+        return new ApplicationException(ApplicationError.CLASSROOM_LOCKED, "Lớp học đang tạm khóa để xử lý sự cố. Vui lòng thử lại sau.");
+    }
+
+    public static ApplicationException algorithmMaintenance() {
+        return new ApplicationException(ApplicationError.ALGORITHM_MAINTENANCE,
+                "Thuật toán đang được bảo trì. Hãy tiếp tục trên thiết bị này khi bảo trì kết thúc.");
+    }
+
+    public static ApplicationException sceneChanged() {
+        return new ApplicationException(ApplicationError.CHALLENGE_VERSION_CHANGED,
+                "Lượt cũ không tương thích với màn mới. Hệ thống giữ dữ liệu để xác minh.");
+    }
+
+    public static ApplicationException sceneUpdateRequired() {
+        return new ApplicationException(ApplicationError.SCENE_UPDATE_REQUIRED,
+                "Hãy cập nhật ứng dụng để sử dụng màn chơi mới.");
     }
 
     public static ApplicationException challengeUnavailable(String message) {

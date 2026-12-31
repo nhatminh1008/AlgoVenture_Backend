@@ -25,6 +25,8 @@ public class Quiz {
     @Id
     @Column(nullable = false, length = 36)
     private String id;
+    @org.hibernate.annotations.Formula("(select cw.parent_id from classroom_work cw where cw.quiz_id=id)")
+    private String parentId;
     @Column(name = "class_id", nullable = false, length = 36)
     private String classId;
     @Column(name = "quiz_template_id", length = 36)
@@ -44,6 +46,12 @@ public class Quiz {
     private int maxAttempts = 1;
     @Column(name = "allow_retake", nullable = false)
     private boolean allowRetake;
+    @Column(name = "duration_minutes")
+    private Integer durationMinutes;
+    @Column(name = "answers_published", nullable = false)
+    private boolean answersPublished;
+    @Column(name = "ever_published", nullable = false)
+    private boolean everPublished;
     @Column(nullable = false, columnDefinition = "TEXT")
     private String questions;
     @Column(name = "created_at", nullable = false)
@@ -58,6 +66,11 @@ public class Quiz {
     private UUID publishRequestId;
     @Column(name = "publication_recipients", columnDefinition = "TEXT")
     private String publicationRecipients;
+    @Column(name="original_due")
+    private LocalDate originalDue;
+    @Column(name="original_due_time")
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.LOCAL_TIME)
+    private LocalTime originalDueTime;
     @ElementCollection
     @CollectionTable(name = "quiz_recipients", joinColumns = @JoinColumn(name = "quiz_id"))
     @Column(name = "user_id", nullable = false, length = 36)
@@ -74,6 +87,8 @@ public class Quiz {
         recipientUserIds.addAll(recipients);
         publishRequestId = requestId;
         publicationRecipients = originalRecipients;
+        originalDue = due;
+        originalDueTime = dueTime;
     }
 
     public boolean addRecipients(Collection<String> recipients) {
@@ -99,6 +114,15 @@ public class Quiz {
 
     public void configureDeadline(LocalTime dueTime) {
         this.dueTime = dueTime;
+    }
+
+    public void configureDuration(Integer minutes) {
+        this.durationMinutes = minutes;
+    }
+
+    public void setAnswersPublished(boolean published) {
+        answersPublished = published;
+        everPublished |= published;
     }
 
     public void linkTemplate(String templateId) {

@@ -13,4 +13,8 @@ public class ClassroomResponse {
     String createdAt;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     String archivedAt;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    String lockedAt;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    String exportedAt;
 }

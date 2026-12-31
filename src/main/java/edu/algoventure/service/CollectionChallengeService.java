@@ -54,7 +54,7 @@ public class CollectionChallengeService {
         if (!CollectionTrace.supports(lessonId)) throw new ResourceNotFoundException();
         if (rulesVersion != CollectionTrace.SINGLE_PEEK_VERSION && rulesVersion != CollectionTrace.DRAIN_PEEK_VERSION)
             throw ApplicationException.validationFailed("Phiên bản bài Stack/Queue không được hỗ trợ.");
-        var algorithm = issuance.publishedLesson(lessonId);
+        var algorithm = issuance.publishedLesson(lessonId, assignmentId);
         String userId = accounts.idByEmail(auth.getName());
         var request = issuance.open(userId, lessonId, assignmentId, 1, exerciseId, clientRequestId);
         String id = request.id();
@@ -63,7 +63,7 @@ public class CollectionChallengeService {
             var deck = portal.decode(previous.getInputJson(), JsonNode.class);
             var goal = deck.hasNonNull("goal") ? portal.decode(deck.get("goal").toString(), CollectionMixedTrace.Goal.class) : null;
             Integer version = deck.hasNonNull("collectionRulesVersion") ? deck.get("collectionRulesVersion").intValue() : null;
-            return new CollectionChallengeResponse(id, SortOrder.values(deck), previous.getDifficulty(),
+            return new CollectionChallengeResponse(id, SortOrder.values(deck), request.visibleDifficulty(previous.getDifficulty()),
                     previous.getTimeLimitSeconds(), goal, deck.path("sortOrder").textValue(), version, request.elapsedSinceIssueMs());
         }
         var config = request.config();
@@ -107,9 +107,9 @@ public class CollectionChallengeService {
         }
         if (goal != null) snapshot.put("goal", goal);
         if (sortOrder != null) snapshot.put("sortOrder", sortOrder);
-        issuance.persistAndFlush(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit,
+        issuance.persist(new GameChallenge(id, userId, lessonId, assignmentId, difficulty.value(), portal.encode(snapshot), timeLimit,
                 selected == null ? null : exerciseId));
-        return new CollectionChallengeResponse(id, input, difficulty.value(), timeLimit, goal, sortOrder, collectionVersion, null);
+        return new CollectionChallengeResponse(id, input, request.visibleDifficulty(difficulty.value()), timeLimit, goal, sortOrder, collectionVersion, null);
     }
 
     private CollectionMixedTrace.Goal newGoal(String lesson, GameDifficulty difficulty) {

@@ -153,7 +153,7 @@ public class MapCourseService {
         }
         int limit = input.path("stageTimeLimits").get(stage - 1).intValue();
         String attempt = portal.id();
-        challenges.save(new GameChallenge(attempt, userId, lessonId, null, matrix ? "easy" : "hard",
+        challenges.saveAndFlush(new GameChallenge(attempt, userId, lessonId, null, matrix ? "easy" : "hard",
                 portal.encode(input), limit, exerciseId));
         return new Issued(attempt, stage, limit, input.get("stageTimeLimits"), input.get("rounds"), input.get("boards"),
                 input.hasNonNull("treeActionVersion") ? input.get("treeActionVersion").intValue() : null,

@@ -167,7 +167,7 @@ public class InstructorServiceImpl implements InstructorService {
 
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public List<QuizRecipientOption> quizRecipientOptions(Authentication a, String classId, String quizId) {
         return quizzes.recipientOptions(owner(a), classId, quizId);
     }

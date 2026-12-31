@@ -47,6 +47,25 @@ public class GameStageScores {
                 && activeMs <= Duration.between(issuedAt, receivedAt).toMillis() + 1000;
     }
 
+    /**
+     * The log wall clock includes time spent in the background. Only server pauses may
+     * reduce it. On a restored board the log may already include that deduction, so
+     * never subtract it from the reported active time a second time. Do not charge
+     * upload latency as play. Leave malformed clocks to the existing validation.
+     */
+    public static long classroomElapsed(long activeMs, int elapsedMs, Instant issuedAt,
+                                        Instant receivedAt, Instant effectiveAt) {
+        if (activeMs < 0 || activeMs > (long) elapsedMs + 1000
+                || !withinIssuedTime(issuedAt, receivedAt, activeMs)) return activeMs;
+        long paused = Duration.between(effectiveAt, receivedAt).toMillis();
+        long wall = Duration.between(issuedAt, receivedAt).toMillis();
+        long minimum = Math.max(0, Math.min(elapsedMs, wall) - paused);
+        // A missed maintenance poll can also leave the client charging the entire
+        // interruption. The one second transport tolerance is never an extra charge.
+        if (activeMs > wall - paused + 1000) return minimum;
+        return Math.max(minimum, activeMs);
+    }
+
     void store(String user, String attempt, String lesson, int stage, int points, int moves, int mistakes,
                boolean terminal, boolean ranked, Instant receivedAt) {
         jdbc.update("""
@@ -127,6 +146,7 @@ public class GameStageScores {
         private final int difficultyStage;
         private final int limitSeconds;
         private final JsonNode stageTimeLimits;
+        private final boolean classroom;
         private final List<Stage> cleared = new ArrayList<>();
         private long startedAt, finishedAt;
         private long pauseStarted, pausedMs, stageStartedUnpausedMs;
@@ -136,6 +156,11 @@ public class GameStageScores {
         private boolean valid, stageCleared;
 
         public Replay(GameDifficulty difficulty, int limitSeconds, JsonNode issuedInput) {
+            this(difficulty, limitSeconds, issuedInput, false);
+        }
+
+        public Replay(GameDifficulty difficulty, int limitSeconds, JsonNode issuedInput, boolean classroom) {
+            this.classroom = classroom;
             difficultyStage = difficulty.ordinal() + 1;
             this.limitSeconds = limitSeconds;
             stageTimeLimits = issuedInput.path("stageTimeLimits");
@@ -149,7 +174,9 @@ public class GameStageScores {
                     stageStartedUnpausedMs = elapsedMs;
                 }
                 case "pause" -> pauseStarted = elapsedMs;
-                case "resume" -> pausedMs += elapsedMs - pauseStarted;
+                case "resume" -> {
+                    if (!classroom) pausedMs += elapsedMs - pauseStarted;
+                }
                 case "action" -> {
                     if (stageCleared) valid = false;
                     if (Boolean.TRUE.equals(grade.get("serverVerified")) && Boolean.TRUE.equals(grade.get("inputVerified"))) {

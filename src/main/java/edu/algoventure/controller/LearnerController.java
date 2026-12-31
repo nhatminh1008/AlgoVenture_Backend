@@ -54,8 +54,10 @@ public class LearnerController {
     // Rời một lớp đang tham gia.
     @DeleteMapping("/classes/{classId}")
     public ResponseEntity<Void> leaveClass(Authentication authentication,
-                                           @PathVariable String classId) {
-        learnerService.leave(authentication, classId);
+                                           @PathVariable String classId,
+                                           @RequestHeader(value = "X-Classroom-Leave-Work", required = false)
+                                           String confirmedWork) {
+        learnerService.leave(authentication, classId, confirmedWork);
         return ResponseEntity.noContent().build();
     }
 
@@ -63,7 +65,8 @@ public class LearnerController {
     @GetMapping("/classes/{classId}/assignments")
     public ResponseEntity<List<LearnerAssignmentResponse>> getClassAssignments(Authentication authentication,
                                                                                @PathVariable String classId) {
-        return ResponseEntity.ok(learnerService.assignments(authentication, classId));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(learnerService.assignments(authentication, classId));
     }
 
     // Lấy chi tiết một bài được giao.

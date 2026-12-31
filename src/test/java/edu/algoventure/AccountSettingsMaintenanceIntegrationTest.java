@@ -165,7 +165,15 @@ class AccountSettingsMaintenanceIntegrationTest {
         mvc.perform(get("/api/game/me/state").header("Authorization",token(user)))
                 .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("MAINTENANCE"));
         mvc.perform(get("/api/game/features")).andExpect(status().isOk());
-        mvc.perform(get("/api/learner/game-notifications").header("Authorization",token)).andExpect(status().isOk());
+        var notices=mvc.perform(get("/api/learner/game-notifications").header("Authorization",token));
+        if ("admin".equals(role)) {
+            notices.andExpect(status().isForbidden());
+            mvc.perform(post("/api/learner/game-notifications/1/read").header("Authorization",token))
+                    .andExpect(status().isForbidden());
+            assertEquals(0,jdbc.queryForObject("select count(*) from classroom_notices where user_id=?",Integer.class,id));
+        } else {
+            notices.andExpect(status().isOk()).andExpect(jsonPath("$[0].kind").value("MAINTENANCE"));
+        }
         mvc.perform(get("/api/admin/settings").session(admin)).andExpect(status().isOk());
         read(put("/api/admin/settings").session(admin).with(csrf()),Map.of("maintenance",false),200);
         mvc.perform(get("/api/game/me/state").header("Authorization",token)).andExpect(status().isOk());

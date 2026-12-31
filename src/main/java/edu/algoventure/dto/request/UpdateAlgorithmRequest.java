@@ -29,4 +29,13 @@ public class UpdateAlgorithmRequest {
     private AlgorithmConfigRequest config;
     @Valid
     private InsertionScoringRequest scoring;
+    private java.time.Instant maintenanceEstimatedEndAt;
+    @jakarta.validation.constraints.Positive
+    private Integer sceneVersion;
+    private Boolean compatibleWithPrevious;
+
+    public UpdateAlgorithmRequest(String name, AlgorithmDifficulty difficulty, AlgorithmStatus status,
+                                  AlgorithmConfigRequest config, InsertionScoringRequest scoring) {
+        this(name, difficulty, status, config, scoring, null, null, null);
+    }
 }

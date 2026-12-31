@@ -19,7 +19,8 @@ public class MaintenanceWebConfig implements WebMvcConfigurer {
     static final String GAME_AVAILABLE = MaintenanceWebConfig.class.getName() + ".gameAvailable";
     private static final Set<String> READABLE = Set.of("/api/maintenance", "/api/health",
             "/api/game/settings", "/api/game/features", "/api/game/lesson-rules", "/api/game/curriculum",
-            "/api/learner/game-notifications", "/api/game/sync-status", "/api/game/me/sync-status");
+            "/api/learner/game-notifications", "/api/instructor/notices",
+            "/api/game/sync-status", "/api/game/me/sync-status");
     private final MaintenanceService maintenance;
 
     @Override
@@ -31,6 +32,8 @@ public class MaintenanceWebConfig implements WebMvcConfigurer {
                 if (!path.startsWith("/api/") || path.startsWith("/api/admin/")
                         || path.startsWith("/api/auth/") || path.startsWith("/api/game/auth/")
                         || "GET".equals(request.getMethod()) && READABLE.contains(path)
+                        || "POST".equals(request.getMethod())
+                            && path.matches("/api/(?:instructor/notices|learner/game-notifications)/[0-9]+/read")
                         || "OPTIONS".equals(request.getMethod())) return true;
                 // A caller already in a transaction may have a more recent unflushed JPA
                 // setting. Consult that context without forcing unrelated gameplay writes.

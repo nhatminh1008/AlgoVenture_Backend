@@ -26,17 +26,19 @@ public class MatrixChallengeService {
 
     public record IssuedMatrixChallenge(String clientAttemptId, List<MatrixTrace.Board> boards, int timeLimitSeconds,
                                         @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits,
+                                        @JsonInclude(JsonInclude.Include.NON_NULL) Integer classroomStage,
                                   @JsonInclude(JsonInclude.Include.NON_NULL) Long elapsedSinceIssueMs) {
     }
 
     private record MatrixDeck(List<MatrixTrace.Board> boards,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) Integer classroomStage,
                               @JsonInclude(JsonInclude.Include.NON_NULL) List<Integer> stageTimeLimits) {
     }
 
     @Transactional
     public IssuedMatrixChallenge issue(Authentication authentication, String lessonId, String assignmentId, boolean stageTimers, UUID clientRequestId) {
         if (!MatrixTrace.supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = issuance.publishedLesson(lessonId);
+        var algorithm = issuance.publishedLesson(lessonId, assignmentId);
         String userId = accounts.idByEmail(authentication.getName());
         var request = issuance.open(userId, lessonId, assignmentId, 1, null, clientRequestId);
         String id = request.id();
@@ -44,21 +46,28 @@ public class MatrixChallengeService {
         if (previous != null) {
             var deck = portal.decode(previous.getInputJson(), MatrixDeck.class);
             return new IssuedMatrixChallenge(id, deck.boards(), previous.getTimeLimitSeconds(),
-                    deck.stageTimeLimits(), request.elapsedSinceIssueMs());
+                    deck.stageTimeLimits(), deck.classroomStage(), request.elapsedSinceIssueMs());
         }
-        var boards = MatrixTrace.issue(lessonId);
+        Integer stage = request.courseStage();
+        var boards = stage == null ? MatrixTrace.issue(lessonId) : List.of(MatrixTrace.issueStage(lessonId, stage));
         var lessonConfig = issuance.configuration(algorithm);
         int limit = request.timeLimitOr(lessonConfig.timeLimit());
         var stageTimeLimits = lessonConfig.mapStageTimeLimits(stageTimers, assignmentId);
         issuance.persist(new GameChallenge(id, userId, lessonId, assignmentId,
-                GameDifficulty.EASY.value(), portal.encode(new MatrixDeck(boards, stageTimeLimits)), limit));
-        return new IssuedMatrixChallenge(id, boards, limit, stageTimeLimits, null);
+                GameDifficulty.EASY.value(), portal.encode(new MatrixDeck(boards, stage, stageTimeLimits)), limit));
+        return new IssuedMatrixChallenge(id, boards, limit, stageTimeLimits, stage, null);
     }
 
     public void verify(String userId, CompleteLessonRequest request) {
         var challenge = issuance.requireIssued(userId, request, "Lượt Matrix không khớp đề máy chủ đã cấp.");
         var deck = portal.decode(challenge.getInputJson(), JsonNode.class);
-        if (!MatrixTrace.verifiesCourse(challenge.getLessonId(), deck.path("boards"), request.getActions())) {
+        if (deck.hasNonNull("classroomStage")) {
+            int stage = deck.path("classroomStage").asInt();
+            if (request.getStage() != stage || !MatrixTrace.verifiesStage(challenge.getLessonId(),
+                    deck.path("boards").path(0), stage, request.getActions()))
+                throw ApplicationException.validationFailed("Hãy hoàn thành đúng chặng Matrix đã được giao.");
+        } else if (request.getStage() != 1 ||
+                !MatrixTrace.verifiesCourse(challenge.getLessonId(), deck.path("boards"), request.getActions())) {
             throw ApplicationException.validationFailed("Hãy hoàn thành đủ ba chặng của đề Matrix đã cấp.");
         }
     }

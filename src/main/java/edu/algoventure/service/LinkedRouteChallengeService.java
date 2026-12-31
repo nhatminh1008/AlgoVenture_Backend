@@ -54,7 +54,7 @@ public class LinkedRouteChallengeService {
     public IssuedLinkedRoute issue(Authentication auth, String lessonId, int stage, String assignmentId, boolean randomInput,
                                   String exerciseId, UUID clientRequestId) {
         if (!supports(lessonId)) throw new ResourceNotFoundException();
-        var algorithm = issuance.publishedLesson(lessonId);
+        var algorithm = issuance.publishedLesson(lessonId, assignmentId);
         if (stage < 1 || stage > 3)
             throw ApplicationException.validationFailed("Chặng danh sách liên kết không hợp lệ.");
         String userId = accounts.idByEmail(auth.getName());

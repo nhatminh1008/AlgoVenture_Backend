@@ -72,6 +72,12 @@ public class InstructorController {
         return progress.assignmentResults(authentication, classId, assignmentId, page, q);
     }
 
+    @GetMapping("/classes/{classId}/assignments/{assignmentId}/results/statistics")
+    public PracticeStatistics getPracticeStatistics(Authentication authentication, @PathVariable String classId,
+            @PathVariable String assignmentId) {
+        return progress.practiceStatistics(authentication, classId, assignmentId);
+    }
+
     @GetMapping("/classes/{classId}/quizzes/{quizId}/results")
     public ResultPage<QuizStudent> getQuizResults(Authentication authentication, @PathVariable String classId,
             @PathVariable String quizId, @RequestParam(defaultValue = "0") int page,
@@ -190,13 +196,6 @@ public class InstructorController {
     }
 
     // Đóng bài thử thách hoặc bài trắc nghiệm đã giao.
-    @PostMapping("/assignments/{assignmentId}/close")
-    public ResponseEntity<Void> closeAssignment(Authentication authentication, @PathVariable String assignmentId) {
-        instructorService.closeAssignment(authentication, assignmentId);
-        return ResponseEntity.noContent().build();
-    }
-
-    // Tạo bài trắc nghiệm.
     @PostMapping("/quizzes")
     public ResponseEntity<QuizResponse> createQuiz(Authentication authentication,
                                                    @Valid @RequestBody SaveQuizRequest quiz) {

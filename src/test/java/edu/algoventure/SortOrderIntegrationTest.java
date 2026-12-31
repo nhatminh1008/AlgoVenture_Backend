@@ -36,6 +36,12 @@ class SortOrderIntegrationTest {
     @Autowired AdminService administration;
     @Autowired LearningLogService logs;
 
+    @org.junit.jupiter.api.BeforeEach void identifyClassroomDevice() {
+        var attrs=(org.springframework.web.context.request.ServletRequestAttributes)
+                org.springframework.web.context.request.RequestContextHolder.currentRequestAttributes();
+        ((org.springframework.mock.web.MockHttpServletRequest)attrs.getRequest()).addHeader("X-Classroom-Device","test-device");
+    }
+
     private void policy(String lesson, String order) {
         fixtures.update("UPDATE algorithms SET difficulty='Hard',config=jsonb_set(config::jsonb, '{sortOrder}', to_jsonb(cast(? as text)))::text WHERE id=?", order, lesson);
     }
@@ -135,11 +141,14 @@ class SortOrderIntegrationTest {
         var delivered=assignments.deliver(teacher,classroom.getId(),new DeliverAssignmentRequest(UUID.randomUUID(),template.id(),LocalDate.now().plusDays(2),List.of(learner)));
         var auth=new UsernamePasswordAuthenticationToken("sort-direction@example.test","");
         assertEquals("ascending",delivered.getLessonConfigs().get("selection").get("sortOrder"));
-        assertEquals("ascending",game.issueBubbleChallenge(auth,delivered.getId(),null).getSortOrder());
+        var bubble = game.issueBubbleChallenge(auth,delivered.getId(),null);
+        assertEquals("ascending", bubble.getSortOrder());
+        assertNull(bubble.getDifficulty());
         var issued = new LinkedHashMap<String, SortChallengeService.IssuedSortChallenge>();
         for(String lesson:lessons.subList(1,lessons.size())) {
             assertEquals("descending",sorts.issue(auth,lesson,null,GameDifficulty.HARD).sortOrder());
             var challenge = sorts.issue(auth,lesson,delivered.getId(),GameDifficulty.HARD);
+            assertNull(challenge.difficulty());
             assertEquals("ascending", challenge.sortOrder());
             issued.put(lesson, challenge);
         }
@@ -177,6 +186,23 @@ class SortOrderIntegrationTest {
         assertEquals("descending", issued.getSortOrder());
         assertFalse(SortOrder.alreadySorted(issued.getInput(), issued.getSortOrder()));
         assertEquals(delivered.getId(), assignments.deliver(teacher, classroom.getId(), request).getId());
+    }
+
+    @Test void generatedSortOrderInheritsOnlyAtDelivery() {
+        String teacher=accounts.byEmail("instructor@algoventure.edu").id();
+        String learner=UUID.randomUUID().toString(), email=learner+"@example.test";
+        accounts.create(learner,email,"Test learner","unused-integration-hash",UserRole.LEARNER,UserStatus.ACTIVE);
+        var classroom=classrooms.save(teacher,null,new SaveClassroomRequest("D sort test","",ClassroomLevel.BASIC));
+        fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",UUID.randomUUID().toString(),classroom.getId(),learner);
+        var auth=new UsernamePasswordAuthenticationToken(email, "");
+        var template=assignments.saveTemplate(teacher,null,new SaveAssignmentTemplateRequest("Order test","",
+            List.of("bubble","selection"),Map.of("bubble",new AssignmentLessonConfigRequest(300,GameDifficulty.EASY,null))));
+        for(String lesson:List.of("bubble","selection"))policy(lesson,"ascending");
+        var delivery=assignments.deliver(teacher,classroom.getId(),new DeliverAssignmentRequest(
+                UUID.randomUUID(),template.id(),LocalDate.now().plusDays(2),List.of(learner)));
+        for(String lesson:List.of("bubble","selection"))policy(lesson,"descending");
+        assertEquals("ascending",game.issueBubbleChallenge(auth,delivery.getId(),null).getSortOrder());
+        assertEquals("ascending",sorts.issue(auth,"selection",delivery.getId(),GameDifficulty.HARD).sortOrder());
     }
 
     @Test void assignedGamesGenerateAnUnsolvedDeckWhenStartingValuesAreBlank() {

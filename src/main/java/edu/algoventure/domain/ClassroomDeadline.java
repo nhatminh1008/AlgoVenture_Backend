@@ -8,6 +8,12 @@ import java.time.ZoneId;
 public final class ClassroomDeadline {
     private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
+    /** PostgreSQL form shared by access, expiry and maintenance reports (a = assignment, r = right). */
+    public static final String GAME_CUTOFF_SQL = """
+            greatest(r.deadline, (case when a.due_time is null then cast(a.due+1 as timestamp) else a.due+a.due_time end)
+                     at time zone 'Asia/Ho_Chi_Minh')
+            """;
+
     private ClassroomDeadline() {}
 
     public static Instant cutoff(LocalDate due) {

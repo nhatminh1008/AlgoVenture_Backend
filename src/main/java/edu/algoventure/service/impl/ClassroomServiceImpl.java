@@ -31,6 +31,7 @@ public class ClassroomServiceImpl implements ClassroomService {
     private final AccountRepository accounts;
     private final PortalService portal;
     private final AuditService auditService;
+    private final org.springframework.beans.factory.ObjectProvider<edu.algoventure.service.ClassroomOperations> operations;
 
     @Override
     public ClassroomResponse save(String owner, String classId, SaveClassroomRequest request) {
@@ -45,6 +46,7 @@ public class ClassroomServiceImpl implements ClassroomService {
         var classroom = classrooms.lockForUpdate(classId)
                 .filter(value -> value.getInstructorId().equals(owner)).orElseThrow(ResourceNotFoundException::new);
         if (classroom.getArchivedAt() != null) return;
+        operations.getObject().requireSettled(classId);
         archiveWithJoinCodes(classroom);
         auditService.log(owner, "classroom.archive");
     }
@@ -52,13 +54,8 @@ public class ClassroomServiceImpl implements ClassroomService {
     @Override
     public ClassroomResponse setLocked(String admin, String classId, boolean locked) {
         var classroom = classrooms.lockForUpdate(classId).orElseThrow(ResourceNotFoundException::new);
-        if (locked != (classroom.getArchivedAt() != null)) {
-            if (locked) {
-                archiveWithJoinCodes(classroom);
-            } else {
-                classroom.reopen();
-            }
-            // A reopened class must still satisfy the unique name constraint for active classes.
+        if (locked != (classroom.getLockedAt() != null)) {
+            classroom.setLocked(locked);
             classrooms.flush();
             auditService.log(admin, locked ? "classroom.lock" : "classroom.unlock");
         }
@@ -98,6 +95,7 @@ public class ClassroomServiceImpl implements ClassroomService {
     }
 
     private void ensureActive(Classroom classroom) {
+        if (classroom.getLockedAt() != null) throw ApplicationException.classroomLocked();
         if (classroom.getArchivedAt() != null) throw ApplicationException.resourceConflict("Lớp học đã lưu trữ.");
     }
 }

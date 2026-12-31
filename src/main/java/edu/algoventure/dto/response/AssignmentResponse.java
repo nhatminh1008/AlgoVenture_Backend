@@ -26,4 +26,6 @@ public class AssignmentResponse {
   String archivedAt;
   String assignmentTemplateId;
   int recipientCount;
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  String parentId;
 }

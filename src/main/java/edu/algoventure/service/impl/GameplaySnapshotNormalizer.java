@@ -127,19 +127,20 @@ final class GameplaySnapshotNormalizer {
         } else if (TreeTraversalTrace.supports(lesson)) {
             boolean breadth = "tree-bfs".equals(lesson);
             List<Integer> sizes = integers(value.path("sizes"), 1, 3);
-            int offset = value.path("roundIndex").asInt(0);
+            int offset = value.path("roundIndex").asInt(value.path("classroomStage").asInt(1) - 1);
             boolean flexible = breadth && value.path("flexibleWithinLevel").asBoolean(false);
             if (sizes == null || offset < 0 || offset > 2 || sizes.size() < 3 && offset + sizes.size() > 3
                     || value.path("breadthFirst").asBoolean(!breadth) != breadth) return null;
 
             var rounds = value.path("rounds");
             boolean hasRounds = !rounds.isMissingNode() && !rounds.isNull();
-            if (hasRounds && (!rounds.isArray() || rounds.size() != 3 || sizes.size() != 3)) return null;
+            if (hasRounds && (!rounds.isArray() || rounds.size() != sizes.size()
+                    || (rounds.size() != 3 && !(serverInput && rounds.size() == 1 && offset == stage - 1)))) return null;
             boolean randomRules = hasRounds && rounds.get(0).hasNonNull("order");
             if (randomRules && flexible) return null;
             for (int i = 0; i < sizes.size(); i++) {
                 int size = sizes.get(i);
-                if (randomRules ? !TreeTraversalTrace.validSize(size, i)
+                if (randomRules ? !TreeTraversalTrace.validSize(size, sizes.size() == 3 ? i : offset + i)
                         : size != TreeTraversalTrace.legacySize(breadth, sizes.size() == 3 ? i : offset + i)) return null;
             }
 
@@ -161,14 +162,14 @@ final class GameplaySnapshotNormalizer {
                         verified.put("order", order.textValue());
                     } else if (plan.hasNonNull("order")) return null;
                 }
-                if (value.hasNonNull("nodes") && !value.get("nodes").equals(rounds.get(offset).path("nodes"))) return null;
+                if (value.hasNonNull("nodes") && !value.get("nodes").equals(rounds.get(rounds.size() == 1 ? 0 : offset).path("nodes"))) return null;
             }
         } else if (TreeWorkTrace.supports(lesson)) {
             if (!value.path("rounds").isArray() || value.path("rounds").isEmpty() || value.path("rounds").size() > 3)
                 return null;
             var rounds = json.convertValue(value.path("rounds"), new TypeReference<List<TreeWorkTrace.Round>>() {
             });
-            int offset = value.path("roundIndex").asInt(0);
+            int offset = value.path("roundIndex").asInt(value.path("classroomStage").asInt(1) - 1);
             if (offset < 0 || offset > 2 || rounds.size() < 3 && offset + rounds.size() > 3) return null;
             for (var round : rounds) if (!validTreeRound(lesson, round)) return null;
             normalized.put("roundIndex", offset);

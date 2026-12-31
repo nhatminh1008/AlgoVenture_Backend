@@ -52,6 +52,31 @@ import org.springframework.web.bind.annotation.*;
 public class GameController {
 
     private final GameService gameService;
+    private final edu.algoventure.service.ClassroomGames classroomGames;
+    private final edu.algoventure.service.AccountService classroomAccounts;
+
+    @org.springframework.web.bind.annotation.ModelAttribute
+    public void checkDevice(jakarta.servlet.http.HttpServletRequest request, Authentication auth) {
+        String work=request.getParameter("assignmentId");
+        if(work==null || work.isBlank() || auth==null) return;
+        boolean issuing="POST".equals(request.getMethod()) && request.getRequestURI().endsWith("-challenges");
+        if(!issuing && !"true".equalsIgnoreCase(request.getHeader("X-Classroom-Playing"))) return;
+        String uid=classroomAccounts.idByEmail(auth.getName());
+        String key=request.getParameter(issuing ? "clientRequestId" : "clientAttemptId");
+        String board=null;
+        if(key!=null && !key.isBlank()) {
+            String lesson=request.getRequestURI().endsWith("/bubble-challenges") ? "bubble" : request.getParameter("lessonId");
+            try {
+                UUID id=UUID.fromString(key);
+                board=issuing ? edu.algoventure.service.ChallengeIssuance.requestBoardId(uid,lesson==null?"":lesson,id)
+                        : id.toString();
+            } catch(IllegalArgumentException invalid) {
+                throw ApplicationException.validationFailed("Mã yêu cầu không hợp lệ.");
+            }
+        }
+        if(classroomGames.switchDevice(uid,work,board))
+            throw edu.algoventure.exception.ApplicationException.resourceConflict("Đã tự nộp do đổi thiết bị.");
+    }
     private final BubbleNextActionService bubbleNextActions;
     private final NextPlayService nextPlay;
     private final GameFeatures gameFeatures;
@@ -90,11 +115,15 @@ public class GameController {
 
     // Kiểm tra người chơi có quyền mở bài học trong bài được giao hay không.
     @GetMapping("/me/assignment-lesson-access")
-    public ResponseEntity<Void> checkAssignmentLessonAccess(Authentication authentication,
+    public ResponseEntity<GameService.AssignmentTiming> checkAssignmentLessonAccess(Authentication authentication,
                                                             @RequestParam String assignmentId, @RequestParam String lessonId,
                                                             @RequestParam(required = false) Integer stage,
-                                                            @RequestParam(defaultValue = "false") boolean starting) {
-        gameService.requireAssignmentLessonAccess(authentication, assignmentId, lessonId, stage, starting);
+                                                            @RequestParam(defaultValue = "false") boolean starting,
+                                                            @RequestParam(defaultValue = "false") boolean timing,
+                                                            @RequestParam(required = false) UUID clientAttemptId) {
+        var schedule = gameService.requireAssignmentLessonAccess(authentication, assignmentId, lessonId, stage,
+                starting, timing, clientAttemptId);
+        if (timing) return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(schedule);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
@@ -134,7 +163,9 @@ public class GameController {
     @PostMapping("/me/completions")
     public ResponseEntity<GameStateResponse> completeLesson(Authentication authentication,
                                                             @Valid @RequestBody CompleteLessonRequest completion) {
-        return ResponseEntity.ok(gameService.complete(authentication, completion));
+        return ResponseEntity.ok(classroomGames.write(authentication.getName(), completion.getAssignmentId(),
+                completion.getLessonId(), completion.getClientAttemptId(), completion.getClientAttemptId(), null,
+                () -> gameService.complete(authentication, completion)));
     }
 
     @GetMapping("/me/completions/{attemptId}")

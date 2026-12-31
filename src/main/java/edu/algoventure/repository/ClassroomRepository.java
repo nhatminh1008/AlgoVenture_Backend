@@ -87,7 +87,7 @@ public interface ClassroomRepository extends JpaRepository<Classroom, String> {
 
   String LEARNER_CLASSES = """
       select classroom.id as id, classroom.name as title, teacher.name as instructorName,
-          classroom.createdAt as createdAt, classroom.archivedAt as archivedAt
+          enrollment.joinedAt as joinedAt, classroom.archivedAt as archivedAt, classroom.lockedAt as lockedAt
       from Classroom classroom join Account teacher on teacher.id = classroom.instructorId
       join Enrollment enrollment on enrollment.classId = classroom.id
       where enrollment.userId = :userId
@@ -106,7 +106,9 @@ public interface ClassroomRepository extends JpaRepository<Classroom, String> {
 
     String getInstructorName();
 
-    OffsetDateTime getCreatedAt();
+    OffsetDateTime getJoinedAt();
+
+    OffsetDateTime getLockedAt();
 
     OffsetDateTime getArchivedAt();
   }

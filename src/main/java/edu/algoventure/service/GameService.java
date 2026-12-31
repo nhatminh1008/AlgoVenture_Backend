@@ -23,7 +23,11 @@ public interface GameService {
 
     List<LessonRuleResponse> lessonRules();
 
-    void requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId, Integer stage, boolean starting);
+    record AssignmentTiming(java.time.Instant dueAt, java.time.Instant serverTime,
+                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                            Long elapsedSinceIssueMs) {}
+    AssignmentTiming requireAssignmentLessonAccess(Authentication auth, String assignmentId, String lessonId,
+                                                 Integer stage, boolean starting, boolean timing, UUID clientAttemptId);
 
     GameStateResponse profile(Authentication auth, UpdateGameProfileRequest v);
 

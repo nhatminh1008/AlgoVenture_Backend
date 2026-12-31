@@ -39,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 class AssignmentCloseIntegrationTest {
   private static final String LESSON = "graph-basics";
+  private static final String DEVICE = "integration-learner-device";
   private static final String COMPLETIONS = "/api/game/me/completions";
   private static final List<Map<String, Object>> ROADS = List.of(0, 2, 5, 9).stream()
       .map(index -> Map.<String, Object>of("action", "build", "index", index)).toList();
@@ -47,6 +48,188 @@ class AssignmentCloseIntegrationTest {
   @Autowired ObjectMapper json;
   @Autowired JdbcTemplate jdbc;
   @Autowired TransactionTemplate transaction;
+  @Autowired edu.algoventure.service.ClassroomGames classroomGames;
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void deadlineWaitsForRegisteredGameWriteBeforePublishingAndFreezingTheScore(boolean valid) throws Exception {
+    try (var data = scenario(); var pool = Executors.newFixedThreadPool(2)) {
+      String id = data.challenge("Active");
+      var proof = scoredProof(data, id, 900);
+      if (!valid) proof.put("actions", ROADS.subList(0, 1));
+      String base = "/api/instructor/classes/" + data.cid;
+      var pending = transaction.execute(tx -> {
+        jdbc.queryForObject("select id from app_users where id=? for no key update", String.class, data.uid);
+        int blocker = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+        var request = pool.submit(() -> httpStatus(submit(data, proof)));
+        try {
+          waitForBlockedRequest(blocker, request);
+          // Move the test cutoff just beyond the server arrival already observed above.
+          pool.submit(() -> {
+            jdbc.update("""
+                update assignments set due=t::date,due_time=t::time from
+                (select date_trunc('second',clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')
+                        +interval '1 second' t) d where id=?
+                """, id);
+            Thread.sleep(1050);
+            classroomGames.expireDue();
+            assertEquals(0, setNoticeCount(id));
+            String game = "/api/instructor/assignments/" + id;
+            mvc.perform(jsonPost(game + "/extend",Map.of("due", LocalDate.now().plusDays(8)))
+                .session(data.teacher).with(csrf())).andExpect(status().isConflict());
+            close(data, id).andExpect(status().isNoContent());
+            assertEquals(0, setNoticeCount(id));
+            var waiting = read(get(base+"/gradebook").session(data.teacher),200);
+            assertFalse(waiting.get("canExport").asBoolean());
+            assertTrue(waiting.get("blocker").asText().contains("đang xử lý"));
+            mvc.perform(post(base+"/export").session(data.teacher).with(csrf())).andExpect(status().isConflict());
+            mvc.perform(delete(game).session(data.teacher).with(csrf())).andExpect(status().isConflict());
+            mvc.perform(delete(base).session(data.teacher).with(csrf())).andExpect(status().isConflict());
+            assertEquals(0, count("classroom_exports","class_id",data.cid));
+            return true;
+          }).get(12, TimeUnit.SECONDS);
+          return request;
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+      });
+      if (valid) assertEquals(200, pending.get(8, TimeUnit.SECONDS));
+      else assertEquals(400, pending.get(8, TimeUnit.SECONDS));
+      // A failed proof must not leave an orphaned pending write or suppress auto-submit.
+      classroomGames.expireDue();
+      classroomGames.expireDue();
+      int mark = valid ? 90 : 0;
+      assertEquals(valid ? 1 : 0, count("accepted_attempts", "assignment_id", id));
+      assertEquals(1, setNoticeCount(id));
+      assertTrue(jdbc.queryForObject("""
+          select message from classroom_notices where work_id=? and kind='SET_COMPLETED'
+          """, String.class, id).endsWith(" " + mark + "/100"));
+      var settled = read(get(base+"/gradebook").session(data.teacher),200);
+      assertTrue(settled.get("canExport").asBoolean());
+      assertEquals(mark, settled.at("/students/0/results/0/score").asInt());
+      assertEquals(mark, read(get("/api/learner/assignments/"+id).header("Authorization",data.token),200).get("score").asInt());
+      mvc.perform(post(base+"/export").session(data.teacher).with(csrf())).andExpect(status().isNoContent());
+      var bytes = mvc.perform(get(base+"/export").session(data.teacher)).andExpect(status().isOk())
+          .andReturn().getResponse().getContentAsByteArray();
+      assertTrue(new String(bytes, java.nio.charset.StandardCharsets.UTF_8).contains("\"Đã hoàn thành\",\"" + mark + "\""));
+      assertArrayEquals(bytes, mvc.perform(get(base+"/export").session(data.teacher)).andExpect(status().isOk())
+          .andReturn().getResponse().getContentAsByteArray());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"valid", "invalid", "competing"})
+  void deviceChangeStopsPlayButKeepsEarlierUploadsAndNeverPublishesAPrematureZero(String scenario) throws Exception {
+    boolean valid = !scenario.equals("invalid");
+    try (var data = scenario(); var pool = Executors.newFixedThreadPool(2)) {
+      String work = data.challenge("Active");
+      var timely = scoredProof(data, work, 900);
+      var late = scoredProof(data, work, 950);
+      if (!valid) timely.put("actions", ROADS.subList(0, 1));
+      var pending = transaction.execute(tx -> {
+        jdbc.queryForObject("select id from app_users where id=? for no key update", String.class, data.uid);
+        int blocker = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+        var request = pool.submit(() -> httpStatus(submit(data, timely)));
+        try {
+          waitForBlockedRequest(blocker, request);
+          pool.submit(() -> {
+            mvc.perform(get("/api/game/me/assignment-lesson-access").header("Authorization", data.token)
+                .header("X-Classroom-Device", "B").header("X-Classroom-Playing", "true")
+                .param("assignmentId", work).param("lessonId", LESSON)).andExpect(status().isConflict());
+            classroomGames.expireDue(work);
+            var waiting = gameGrade(data);
+            assertEquals("DEVICE_CHANGED", waiting.path("reason").asText());
+            assertFalse(waiting.get("canPlay").asBoolean());
+            assertFalse(waiting.hasNonNull("score"));
+            assertEquals(0, setNoticeCount(work));
+            return true;
+          }).get(8, TimeUnit.SECONDS);
+          if (!scenario.equals("competing")) return List.of(request);
+          // Another attempt on the first device arrives AFTER the switch but before
+          // the first submission has been validated. It cannot improve the grade.
+          var delayed = pool.submit(() -> httpStatus(submit(data, late)));
+          waitForTwoGameUploads(work, data.uid, delayed);
+          return List.of(request, delayed);
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+      });
+      assertEquals(valid ? 200 : 400, pending.getFirst().get(8, TimeUnit.SECONDS));
+      if (pending.size() > 1) assertEquals(409, pending.getLast().get(8, TimeUnit.SECONDS));
+      if (scenario.equals("valid")) {
+        assertEquals(1, setNoticeCount(work));
+        assertEquals(90, gameGrade(data).get("score").asInt());
+      }
+      classroomGames.expireDue();
+      classroomGames.expireDue();
+      if (valid) submit(data, timely).andExpect(status().isOk());
+      submit(data, late).andExpect(status().isConflict());
+      int mark = valid ? 90 : 0;
+      assertEquals(valid ? 1 : 0, count("accepted_attempts", "assignment_id", work));
+      assertEquals(1, setNoticeCount(work));
+      assertTrue(jdbc.queryForObject("select message from classroom_notices where work_id=? and kind='SET_COMPLETED'",
+          String.class, work).endsWith(" " + mark + "/100"));
+      assertEquals(0, jdbc.queryForObject("select count(*) from classroom_rights where work_id=? and settle_device", Integer.class, work));
+      var grade = gameGrade(data);
+      assertEquals("DEVICE_CHANGED", grade.path("reason").asText());
+      assertTrue(grade.get("completed").asBoolean());
+      assertEquals(mark, grade.get("score").asInt());
+      assertEquals(mark, read(get("/api/learner/assignments/"+work).header("Authorization",data.token),200).get("score").asInt());
+      close(data, work).andExpect(status().isNoContent());
+      String export = "/api/instructor/classes/" + data.cid + "/export";
+      mvc.perform(post(export).session(data.teacher).with(csrf())).andExpect(status().isNoContent());
+      var csv = mvc.perform(get(export).session(data.teacher)).andExpect(status().isOk()).andReturn().getResponse();
+      assertTrue(csv.getContentAsString(java.nio.charset.StandardCharsets.UTF_8).contains("\"Đã hoàn thành\",\"" + mark + "\""));
+    }
+  }
+
+  @Test void queuedDeviceWriteUsesItsArrivalAndLeavingSettlesTheNoticeBeforeRemovingEnrollment() throws Exception {
+    try (var data = scenario(); var pool = Executors.newFixedThreadPool(2)) {
+      String work = data.challenge("Active");
+      var onB = scoredProof(data, work, 900);
+      var late = scoredProof(data, work, 950);
+      var pending = transaction.execute(tx -> {
+        jdbc.queryForObject("select id from app_users where id=? for no key update", String.class, data.uid);
+        int blocker = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+        var change = pool.submit(() -> httpStatus(mvc.perform(jsonPost(COMPLETIONS, onB)
+            .header("Authorization", data.token).header("X-Classroom-Device", "B"))));
+        try {
+          waitForBlockedRequest(blocker, change);
+          var request = pool.submit(() -> httpStatus(submit(data, late)));
+          waitForTwoGameUploads(work, data.uid, request);
+          return List.of(change, request);
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+      });
+      for (var response : pending) assertEquals(409, response.get(8, TimeUnit.SECONDS));
+      assertEquals(0, count("accepted_attempts", "assignment_id", work));
+      mvc.perform(delete("/api/learner/classes/" + data.cid).header("Authorization", data.token)
+          .header("X-Classroom-Leave-Work", "none")).andExpect(status().isNoContent());
+      assertEquals(1, setNoticeCount(work));
+      assertTrue(jdbc.queryForObject("select message from classroom_notices where work_id=? and kind='SET_COMPLETED'",
+          String.class, work).endsWith(" 0/100"));
+      classroomGames.expireDue();
+      assertEquals(1, setNoticeCount(work));
+    }
+  }
+
+  private void waitForTwoGameUploads(String work, String uid, java.util.concurrent.Future<?> request) throws InterruptedException {
+    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+    while (jdbc.queryForObject("""
+        select count(*) from pg_locks where locktype='advisory' and granted and mode='ShareLock'
+          and database=(select oid from pg_database where datname=current_database())
+          and ((classid::bigint << 32) | objid::bigint)=hashtextextended(?,0)
+        """, Integer.class, "av:game:" + work + ":" + uid) < 2) {
+      if (request.isDone() || System.nanoTime() > until) fail("Expected both uploads to be in flight");
+      Thread.sleep(20);
+    }
+  }
+
+  private int setNoticeCount(String work) {
+    return jdbc.queryForObject("select count(*) from classroom_notices where work_id=? and kind='SET_COMPLETED'",
+        Integer.class, work);
+  }
 
   @Test void templateTitleIsUniqueAfterTrimmingAndIgnoringCaseOnCreateAndRename() throws Exception {
     var teacher = login("instructor@algoventure.edu", "Instructor@Test123");
@@ -78,7 +261,7 @@ class AssignmentCloseIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void concurrentDeliveriesReplayTheSameIntentAndRejectOverlappingNewIntents(boolean sameIntent) throws Exception {
+  void concurrentDeliveriesReplayTheSameIntentAndAllowIndependentNewIntents(boolean sameIntent) throws Exception {
     String template = null;
     try (var data = scenario()) {
       template = read(jsonPost("/api/instructor/assignment-templates",
@@ -102,27 +285,36 @@ class AssignmentCloseIntegrationTest {
         var first = pool.submit(deliver);
         var second = pool.submit(deliver);
         var results = List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
-        assertEquals(sameIntent ? List.of(201, 201) : List.of(201, 409),
-            results.stream().map(MockHttpServletResponse::getStatus).sorted().toList());
-        String assignmentId = jdbc.queryForObject("SELECT id FROM assignments WHERE assignment_template_id=?",
-            String.class, template);
-        var storedRequestId = jdbc.queryForObject("SELECT delivery_request_id FROM assignments WHERE id=?", UUID.class, assignmentId);
-        var winningPayload = storedRequestId.equals(payload.get("deliveryRequestId")) ? payload : otherPayload;
-        for (var response : results.stream().filter(result -> result.getStatus() == 201).toList()) {
-          assertEquals(assignmentId, json.readTree(response.getContentAsString()).path("id").asText());
+        assertEquals(List.of(201, 201), results.stream().map(MockHttpServletResponse::getStatus).toList());
+        var ids = new java.util.HashSet<String>();
+        for (var response : results) {
+          String assignmentId = json.readTree(response.getContentAsString()).path("id").asText();
+          ids.add(assignmentId);
+          assertEquals(1, count("assignment_recipients", "assignment_id", assignmentId));
         }
-        assertEquals(assignmentId, read(jsonPost(path, winningPayload).session(data.teacher).with(csrf()), 201)
-            .path("id").asText());
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM assignment_recipients WHERE assignment_id=?",
-            Integer.class, assignmentId));
+        assertEquals(sameIntent ? 1 : 2, ids.size());
+        for (var request : List.of(payload, otherPayload)) {
+          String stored = jdbc.queryForObject("SELECT id FROM assignments WHERE delivery_request_id=?",
+              String.class, request.get("deliveryRequestId"));
+          assertTrue(ids.contains(stored));
+          assertEquals(stored, read(jsonPost(path, request).session(data.teacher).with(csrf()), 201).path("id").asText());
+        }
+        var changed = new HashMap<>(payload);
+        changed.put("due", LocalDate.now().plusDays(8));
+        mvc.perform(jsonPost(path, changed).session(data.teacher).with(csrf())).andExpect(status().isConflict());
         var newIntent = new HashMap<>(payload);
         newIntent.put("deliveryRequestId", UUID.randomUUID());
-        mvc.perform(jsonPost(path, newIntent).session(data.teacher).with(csrf())).andExpect(status().isConflict());
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM assignments WHERE assignment_template_id=?",
-            Integer.class, template));
+        String latest = read(jsonPost(path, newIntent).session(data.teacher).with(csrf()), 201).path("id").asText();
+        assertTrue(ids.add(latest));
+        assertEquals(ids.size(), count("assignments", "assignment_template_id", template));
+        mvc.perform(delete("/api/instructor/classes/{id}", data.cid).session(data.teacher).with(csrf()))
+            .andExpect(status().isConflict());
+        for (String id : ids)
+          mvc.perform(jsonPost("/api/instructor/assignments/" + id + "/cancel", Map.of("reason", "Incorrect data"))
+              .session(data.teacher).with(csrf())).andExpect(status().isNoContent());
         mvc.perform(delete("/api/instructor/classes/{id}", data.cid).session(data.teacher).with(csrf()))
             .andExpect(status().isNoContent());
-        assertEquals(assignmentId, read(jsonPost(path, winningPayload).session(data.teacher).with(csrf()), 201)
+        assertEquals(latest, read(jsonPost(path, newIntent).session(data.teacher).with(csrf()), 201)
             .path("id").asText());
         newIntent.put("deliveryRequestId", UUID.randomUUID());
         mvc.perform(jsonPost(path, newIntent).session(data.teacher).with(csrf()))
@@ -153,8 +345,14 @@ class AssignmentCloseIntegrationTest {
         mvc.perform(closeRequest(active)).andExpect(status().isUnauthorized());
         mvc.perform(closeRequest(active).header("Authorization", data.token)).andExpect(status().isUnauthorized());
         close(data, UUID.randomUUID().toString()).andExpect(status().isNotFound());
-        close(data, draft).andExpect(status().isConflict());
-        close(data, quizDraft).andExpect(status().isConflict());
+        close(data, draft).andExpect(status().isNotFound());
+        close(data, quizDraft).andExpect(status().isNotFound());
+        mvc.perform(closeRequest(active).session(data.teacher).content("{\"reason\":\"  \"}"))
+            .andExpect(status().isBadRequest());
+        close(data, active).andExpect(status().isConflict());
+        mvc.perform(delete("/api/instructor/assignments/{id}", active).session(data.teacher).with(csrf()))
+            .andExpect(status().isConflict());
+        submit(data, challenge(data, active)).andExpect(status().isOk());
         close(data, active).andExpect(status().isNoContent());
         close(data, active).andExpect(status().isNoContent());
         var state = read(get("/api/instructor/state").session(data.teacher), 200);
@@ -180,6 +378,7 @@ class AssignmentCloseIntegrationTest {
 
       setLock(admin, data.cid, true);
       mvc.perform(get("/api/game/me/assignment-lesson-access").header("Authorization", data.token)
+          .header("X-Classroom-Device", DEVICE).header("X-Classroom-Playing", "true")
           .param("assignmentId", assignment).param("lessonId", LESSON))
           .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CLASSROOM_LOCKED"));
       mvc.perform(graphIssue(data, assignment).param("clientRequestId", key))
@@ -187,8 +386,7 @@ class AssignmentCloseIntegrationTest {
       setLock(admin, data.cid, false);
       var retry = read(graphIssue(data, assignment).param("clientRequestId", key), 201);
       assertEquals(attempt, retry.path("clientAttemptId").asText());
-      mvc.perform(graphIssue(data, assignment).param("clientRequestId", UUID.randomUUID().toString()))
-          .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CHALLENGE_UNAVAILABLE"));
+      assertEquals(1, count("game_challenges", "assignment_id", assignment));
 
       setLock(admin, data.cid, true);
       submit(data, proof).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CLASSROOM_LOCKED"));
@@ -197,6 +395,9 @@ class AssignmentCloseIntegrationTest {
       submit(data, proof).andExpect(status().isOk());
       assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM accepted_attempts WHERE user_id=? AND client_attempt_id=?",
           Integer.class, data.uid, attempt));
+      var next = read(graphIssue(data, assignment).param("clientRequestId", UUID.randomUUID().toString()), 201);
+      assertNotEquals(attempt, next.path("clientAttemptId").asText());
+      assertEquals(2, count("game_challenges", "assignment_id", assignment));
     }
   }
 
@@ -206,10 +407,155 @@ class AssignmentCloseIntegrationTest {
         .andExpect(status().isOk());
   }
 
+  @Test void timingOptInReturnsPersonalDeadlineWithoutStartingAnAttempt() throws Exception {
+    try (var data = scenario()) {
+      var work = data.challenge("Active");
+      var request = get("/api/game/me/assignment-lesson-access").header("Authorization", data.token)
+          .param("assignmentId", work).param("lessonId", LESSON);
+      mvc.perform(request).andExpect(status().isNoContent());
+      mvc.perform(jsonPost("/api/instructor/assignments/" + work + "/extend",
+          Map.of("recipientUserIds", List.of(data.uid), "due", "2099-01-16", "dueTime", "00:00"))
+          .session(data.teacher).with(csrf())).andExpect(status().is2xxSuccessful());
+      var timing = read(request.param("timing", "true"), 200);
+      assertEquals(Instant.parse("2099-01-15T17:00:00Z"), Instant.parse(timing.get("dueAt").asText()));
+      assertTrue(Instant.parse(timing.get("serverTime").asText()).isBefore(Instant.parse(timing.get("dueAt").asText())));
+      assertEquals(0, count("game_challenges", "assignment_id", work));
+    }
+  }
+
+  @ParameterizedTest @ValueSource(booleans = {false, true})
+  void writingFromAnotherDeviceSettlesTheGameButReadingReceiptsDoesNot(boolean log) throws Exception {
+    try (var data = scenario()) {
+      var work = data.challenge("Active");
+      var first = challenge(data, work);
+      submit(data, first).andExpect(status().isOk());
+      mvc.perform(jsonPost(COMPLETIONS, first).header("Authorization", data.token)
+          .header("X-Classroom-Device", "B")).andExpect(status().isOk());
+      var second = challenge(data, work);
+      var request = log
+          ? put("/api/game/me/learning-attempts/{id}", second.get("clientAttemptId"))
+              .param("format", "gameplay-v1").contentType("application/json")
+              .content(json.writeValueAsString(gameplay(work, List.of(gameplayEvent(1, "started")))))
+          : jsonPost(COMPLETIONS, second);
+      mvc.perform(request.header("Authorization", data.token).header("X-Classroom-Device", "B"))
+          .andExpect(status().isConflict());
+      assertEquals("DEVICE_CHANGED", jdbc.queryForObject(
+          "select end_reason from classroom_rights where work_id=? and user_id=?", String.class, work, data.uid));
+      submit(data, second).andExpect(status().isConflict());
+      assertEquals(1, count("accepted_attempts", "assignment_id", work));
+    }
+  }
+
+  private Map<String, Object> scoredProof(Scenario data, String work, int points) throws Exception {
+    var proof = challenge(data, work);
+    // The server has a score. Graph still needs the separate action proof at POST.
+    jdbc.update("""
+        insert into learning_attempts(user_id,client_attempt_id,lesson_id,metadata,started_at,status)
+        values (?,?,?,'{}',clock_timestamp(),'completed')
+        """, data.uid, proof.get("clientAttemptId"), LESSON);
+    jdbc.update("""
+        insert into game_stage_scores(user_id,client_attempt_id,lesson_id,stage,time_score,stars,valid_moves,
+                                      verified_errors,terminal,ranked,earned_at)
+        values (?,?,?,1,?,3,4,0,true,false,clock_timestamp())
+        """, data.uid, proof.get("clientAttemptId"), LESSON, points);
+    return proof;
+  }
+
+  @Test void improvementReceivedBeforeCloseSurvivesTheWriterLockAndLateProofIsRefused() throws Exception {
+    try (var data = scenario(); var pool = Executors.newFixedThreadPool(2)) {
+      var work = data.challenge("Active");
+      submit(data, scoredProof(data, work, 800)).andExpect(status().isOk());
+      var timely = scoredProof(data, work, 900);
+      var late = scoredProof(data, work, 950);
+      var pending = transaction.execute(tx -> {
+        jdbc.queryForObject("select id from app_users where id=? for no key update", String.class, data.uid);
+        int blocker = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+        var request = pool.submit(() -> httpStatus(submit(data, timely)));
+        try {
+          waitForBlockedRequest(blocker, request);
+          assertEquals(204, pool.submit(() -> httpStatus(close(data, work))).get(8, TimeUnit.SECONDS));
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+        return request;
+      });
+      assertEquals(200, pending.get(8, TimeUnit.SECONDS));
+      submit(data, timely).andExpect(status().isOk());
+      submit(data, late).andExpect(status().isConflict());
+      var grade = read(get("/api/instructor/classes/" + data.cid + "/gradebook").session(data.teacher), 200);
+      assertEquals(90, grade.at("/students/0/results/0/score").asInt());
+      assertEquals(2, count("accepted_attempts", "assignment_id", work));
+      assertEquals(1, jdbc.queryForObject("select count(*) from classroom_notices where work_id=? and kind='SET_COMPLETED'",
+          Integer.class, work));
+    }
+  }
+
+  private JsonNode gameGrade(Scenario data) throws Exception {
+    return read(get("/api/instructor/classes/" + data.cid + "/gradebook").session(data.teacher), 200)
+        .at("/students/0/results/0");
+  }
+
+  @Test void gameReceiptArrivingBeforeReplacementKeepsItsScoreWithoutConsumingNewRight() throws Exception {
+    try (var data = scenario(); var pool = Executors.newFixedThreadPool(2)) {
+      var work = data.challenge("Active");
+      submit(data, scoredProof(data, work, 800)).andExpect(status().isOk());
+      var timely = scoredProof(data, work, 900);
+      var late = scoredProof(data, work, 950);
+      var actions = "/api/instructor/assignments/" + work;
+      var stages = Map.of(LESSON, List.of(1));
+      for (String state : List.of("VERIFYING","CONFIRMED"))
+        mvc.perform(jsonPost(actions+"/incident",Map.of("reason","QA","status",state,
+            "stages",stages,"recipientUserIds",List.of(data.uid))).session(data.teacher).with(csrf()))
+            .andExpect(status().isNoContent());
+      var pending = transaction.execute(tx -> {
+        jdbc.queryForObject("select id from app_users where id=? for no key update", String.class, data.uid);
+        int blocker = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+        var request = pool.submit(() -> httpStatus(submit(data, timely)));
+        try {
+          waitForBlockedRequest(blocker, request);
+          var replacement = pool.submit(() -> httpStatus(mvc.perform(jsonPost(actions+"/replacement",
+              Map.of("reason","Verified technical issue","stages",stages,
+                  "recipientUserIds",List.of(data.uid))).session(data.teacher).with(csrf()))));
+          assertEquals(204,replacement.get(8,TimeUnit.SECONDS));
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        return request;
+      });
+      assertEquals(200,pending.get(8,TimeUnit.SECONDS));
+      submit(data,late).andExpect(status().isConflict());
+      assertEquals(90,gameGrade(data).path("score").asInt());
+      close(data,work).andExpect(status().isConflict());
+      submit(data,scoredProof(data,work,850)).andExpect(status().isOk());
+      close(data,work).andExpect(status().isNoContent());
+      assertEquals(90,gameGrade(data).path("score").asInt());
+      assertEquals(3,count("accepted_attempts","assignment_id",work));
+      assertEquals(1,jdbc.queryForObject("select count(*) from classroom_notices where work_id=? and kind='SET_COMPLETED'",
+          Integer.class,work));
+    }
+  }
+
+  @Test void recoverOnlyTheVerifiedTerminalScoreOfTheSameClassroomReceipt() throws Exception {
+    try (var data = scenario()) {
+      var work = data.challenge("Active");
+      var proof = scoredProof(data,work,900);
+      submit(data,proof).andExpect(status().isOk());
+      scoredProof(data,work,950); // A score without an accepted proof is not a receipt.
+      assertEquals(1,jdbc.update("update accepted_attempts set score=null,time_score=null where assignment_id=?",work));
+      assertEquals(90,gameGrade(data).path("score").asInt());
+      submit(data,proof).andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore.score").value(900));
+      close(data,work).andExpect(status().isNoContent());
+      assertEquals(90,gameGrade(data).path("score").asInt());
+      var learner=read(get("/api/learner/assignments/"+work).header("Authorization",data.token),200);
+      assertEquals(90,learner.path("score").asInt());
+      assertFalse(learner.path("missingScore").asBoolean());
+      assertEquals(1,count("accepted_attempts","assignment_id",work));
+    }
+  }
+
   @Test void closedChallengePreservesResultAndRejectsNewCompletionAndLogEvents() throws Exception {
     try (var data = scenario()) {
       String id = data.challenge("Active");
       var access = get("/api/game/me/assignment-lesson-access").header("Authorization", data.token)
+          .header("X-Classroom-Device", DEVICE).header("X-Classroom-Playing", "true")
           .param("assignmentId", id).param("lessonId", "graph-basics");
       mvc.perform(access).andExpect(status().isNoContent());
       var report = get("/api/instructor/classes/{classId}/assignments/{assignmentId}/results", data.cid, id)
@@ -219,7 +565,7 @@ class AssignmentCloseIntegrationTest {
           .andExpect(jsonPath("$.items[0].assignment.assignedItems").value(1))
           .andExpect(jsonPath("$.items[0].assignment.completedItems").value(0));
       var accepted = challenge(data, id);
-      mvc.perform(graphIssue(data, id)).andExpect(status().isConflict());
+      close(data, id).andExpect(status().isConflict());
       var pending = new HashMap<>(accepted);
       pending.put("clientAttemptId", UUID.randomUUID().toString());
       String logId = UUID.randomUUID().toString();
@@ -240,7 +586,27 @@ class AssignmentCloseIntegrationTest {
           .andExpect(jsonPath("$.total").value(1))
           .andExpect(jsonPath("$.items[0].assignment.reception").value("CLOSED"))
           .andExpect(jsonPath("$.items[0].assignment.completedItems").value(1));
-      assertEquals(before, read(get("/api/learner/assignments/" + id).header("Authorization", data.token), 200));
+      var after = read(get("/api/learner/assignments/" + id).header("Authorization", data.token), 200);
+      assertEquals("Active", before.path("status").asText());
+      assertTrue(before.path("canPlay").asBoolean());
+      assertTrue(before.path("allowRetake").asBoolean());
+      assertTrue(before.path("completed").asBoolean());
+      assertEquals("Closed", after.path("status").asText());
+      assertFalse(after.path("canPlay").asBoolean(true));
+      assertTrue(after.path("completed").asBoolean());
+      // A completion proof without timing evidence remains completed while the grade is investigated.
+      assertFalse(before.hasNonNull("score"));
+      assertEquals("VERIFYING",after.path("reason").asText());
+      assertFalse(after.hasNonNull("score"));
+      for (String next : List.of("CONFIRMED","FINAL_LOSS"))
+        mvc.perform(jsonPost("/api/instructor/assignments/"+id+"/incident",Map.of("recipientUserIds",List.of(data.uid),
+            "status",next,"reason","No remaining timing record")).session(data.teacher).with(csrf()))
+            .andExpect(status().isNoContent());
+      after=read(get("/api/learner/assignments/"+id).header("Authorization",data.token),200);
+      assertTrue(after.path("score").isNumber());
+      assertEquals(0.0,after.path("score").doubleValue());
+      assertEquals("MISSING_SCORE",after.path("reason").asText());
+      assertEquals(before.path("completedLessonIds"), after.path("completedLessonIds"));
       assertEquals(instructorBefore, classProgress(data));
       assertEquals(1, instructorBefore.path("completedLessons").asInt());
       assertEquals(timestamp, completionTime(data, id));
@@ -264,11 +630,13 @@ class AssignmentCloseIntegrationTest {
     try (var data = scenario()) {
       String id = data.challenge("Active");
       var proof = challenge(data, id);
-      race(closeFirst, () -> httpStatus(close(data, id)), () -> httpStatus(submit(data, proof)), 200);
-      assertEquals(closeFirst ? 0 : 1, count("assignment_completions", "assignment_id", id));
-      assertEquals(closeFirst ? 0 : 1, count("assignment_progress", "assignment_id", id));
+      race(closeFirst, () -> httpStatus(close(data, id)), () -> httpStatus(submit(data, proof)),
+          closeFirst ? 409 : 204, 200);
+      assertEquals(1, count("assignment_completions", "assignment_id", id));
+      assertEquals(1, count("assignment_progress", "assignment_id", id));
       assertEquals(0, count("practice_events", "user_id", data.uid));
-      submit(data, proof).andExpect(closeFirst ? status().isConflict() : status().isOk());
+      close(data, id).andExpect(status().isNoContent());
+      submit(data, proof).andExpect(status().isOk());
     }
   }
 
@@ -277,23 +645,25 @@ class AssignmentCloseIntegrationTest {
   void quizCloseAndSubmitSerializeAndKeepGradedAttempts(boolean closeFirst) throws Exception {
     try (var data = scenario()) {
       String quiz = data.quiz("Published");
-      var original = quizClaim(0);
-      race(closeFirst, () -> httpStatus(close(data, quiz)), () -> httpStatus(mvc.perform(quizRequest(data, quiz, original))), 201);
-      assertEquals(closeFirst ? 0 : 1, count("quiz_attempts", "quiz_id", quiz));
-      mvc.perform(quizRequest(data, quiz, quizClaim(0))).andExpect(status().isConflict());
-      var history = read(get("/api/learner/assignments/" + quiz + "/attempts").header("Authorization", data.token), 200);
+      var original = quizClaim(data, quiz);
       if (closeFirst) {
-        assertTrue(history.isEmpty());
-        mvc.perform(quizRequest(data, quiz, original)).andExpect(status().isConflict());
+        close(data, quiz).andExpect(status().isConflict());
+        assertEquals(0, count("quiz_attempts", "quiz_id", quiz));
+        mvc.perform(quizRequest(data, quiz, original)).andExpect(status().isCreated());
       } else {
-        var first = history.get(0);
-        assertEquals(100, first.path("scorePercent").asInt());
-        assertEquals(first, read(quizRequest(data, quiz, original), 201));
-        var changed = new HashMap<>(original);
-        changed.put("answers", List.of(Map.of("questionId", "q", "selectedIndex", 1)));
-        assertEquals(first, read(quizRequest(data, quiz, changed), 201));
-        assertEquals(100, classProgress(data).path("score").asInt());
+        race(false, () -> httpStatus(close(data, quiz)), () -> httpStatus(mvc.perform(quizRequest(data, quiz, original))), 201);
       }
+      assertEquals(1, count("quiz_attempts", "quiz_id", quiz));
+      var history = read(get("/api/learner/assignments/" + quiz + "/attempts").header("Authorization", data.token), 200);
+      var first = history.get(0);
+      assertEquals(100, first.path("scorePercent").asInt());
+      assertEquals(first, read(quizRequest(data, quiz, original), 201));
+      var changed = new HashMap<>(original);
+      changed.put("answers", List.of(Map.of("questionId", "q", "selectedOptionIds", List.of("b"))));
+      assertEquals(first, read(quizRequest(data, quiz, changed), 201));
+      changed.put("clientAttemptId",UUID.randomUUID());
+      mvc.perform(quizRequest(data, quiz, changed)).andExpect(status().isConflict());
+      assertEquals(100, classProgress(data).path("score").asInt());
       close(data, quiz).andExpect(status().isNoContent());
       mvc.perform(put("/api/instructor/quizzes/" + quiz).session(data.teacher).with(csrf())
           .contentType("application/json").content(json.writeValueAsString(quizBody(data.cid, "Published", data.uid))))
@@ -303,21 +673,69 @@ class AssignmentCloseIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void concurrentNewAttemptsConsumeExactlyOneSlot(boolean quiz) throws Exception {
+  void concurrentRequestsReplayOneQuizButAllowIndependentGameAttempts(boolean quiz) throws Exception {
     try (var data = scenario(); var handles = Executors.newVirtualThreadPerTaskExecutor()) {
       String id = quiz ? data.quiz("Published") : data.challenge("Active");
+      var submission = quiz ? quizClaim(data, id) : null;
       var ready = new CountDownLatch(2);
       Callable<Integer> start = () -> {
-        var request = quiz ? quizRequest(data, id, quizClaim(0)) : graphIssue(data, id);
+        var request = quiz ? quizRequest(data, id, submission) : graphIssue(data, id);
         ready.countDown();
         if (!ready.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Attempt start gate timed out");
         return mvc.perform(request).andReturn().getResponse().getStatus();
       };
       var first = handles.submit(start);
       var second = handles.submit(start);
-      assertEquals(List.of(201, 409), List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS))
-          .stream().sorted().toList());
-      assertEquals(1, count(quiz ? "quiz_attempts" : "game_challenges", quiz ? "quiz_id" : "assignment_id", id));
+      assertEquals(List.of(201, 201), List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)));
+      assertEquals(quiz ? 1 : 2, count(quiz ? "quiz_attempts" : "game_challenges",
+          quiz ? "quiz_id" : "assignment_id", id));
+    }
+  }
+
+  @Test void onTimeQuizSnapshotSurvivesCloseWhileGradingWaitsForPlayer() throws Exception {
+    try (var data = scenario(); var pool = Executors.newFixedThreadPool(2)) {
+      String id = data.quiz("Published");
+      var handIn = quizClaim(data, id);
+      var pending = transaction.execute(tx -> {
+        jdbc.queryForObject("select id from app_users where id=? for no key update", String.class, data.uid);
+        int blocker = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+        var response = pool.submit(() -> read(quizRequest(data, id, handIn), 201));
+        try {
+          waitForBlockedRequest(blocker, response);
+          assertEquals("SUBMITTED", jdbc.queryForObject(
+              "select received_reason from quiz_sessions where quiz_id=? and ended_at is null", String.class, id));
+          assertEquals(204, pool.submit(() -> httpStatus(close(data, id))).get(8, TimeUnit.SECONDS));
+          return response;
+        } catch (Exception error) {
+          throw new IllegalStateException(error);
+        }
+      });
+      JsonNode receipt = pending.get(8, TimeUnit.SECONDS);
+      assertEquals(100, receipt.path("score").asInt());
+      assertEquals("SUBMITTED", receipt.path("reason").asText());
+      assertEquals(receipt, read(quizRequest(data,id,handIn),201));
+      assertEquals(1, count("quiz_attempts","quiz_id",id));
+    }
+  }
+
+  @Test void simultaneousGradebookExportsReturnTheSameOriginal() throws Exception {
+    try (var data=scenario();var pool=Executors.newVirtualThreadPerTaskExecutor()) {
+      String id=data.quiz("Published");
+      mvc.perform(quizRequest(data,id,quizClaim(data,id))).andExpect(status().isCreated());
+      close(data,id).andExpect(status().isNoContent());
+      var sync=new CountDownLatch(2);
+      String url="/api/instructor/classes/"+data.cid+"/export";
+      Callable<byte[]> export=()->{
+        sync.countDown();
+        if(!sync.await(10,TimeUnit.SECONDS)) throw new IllegalStateException("Export start gate timed out");
+        mvc.perform(post(url).session(data.teacher).with(csrf())).andExpect(status().isNoContent());
+        return mvc.perform(get(url).session(data.teacher)).andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsByteArray();
+      };
+      var a=pool.submit(export);
+      var b=pool.submit(export);
+      org.junit.jupiter.api.Assertions.assertArrayEquals(a.get(20,TimeUnit.SECONDS),b.get(20,TimeUnit.SECONDS));
+      assertEquals(1,jdbc.queryForObject("select count(*) from classroom_exports where class_id=?",Integer.class,data.cid));
     }
   }
 
@@ -358,6 +776,8 @@ class AssignmentCloseIntegrationTest {
       assertEquals(2, first.get(15, TimeUnit.SECONDS).path("recipientCount").asInt());
       assertEquals(2, second.get(15, TimeUnit.SECONDS).path("recipientCount").asInt());
       assertEquals(2, count("quiz_recipients", "quiz_id", quiz));
+      close(data, quiz).andExpect(status().isConflict());
+      jdbc.update("UPDATE quizzes SET due = DATE '2000-01-01' WHERE id=?", quiz);
       close(data, quiz).andExpect(status().isNoContent());
       mvc.perform(get(path).session(data.teacher)).andExpect(status().isConflict());
       mvc.perform(jsonPost(path, body).session(data.teacher).with(csrf())).andExpect(status().isConflict());
@@ -389,13 +809,17 @@ class AssignmentCloseIntegrationTest {
   void classroomArchiveAndChallengeSubmitSerializeInBothOrders(boolean archiveFirst) throws Exception {
     try (var data = scenario()) {
       String assignment = data.challenge("Active");
-      var proof = challenge(data, assignment);
+      // This ordinary submission has a complete timing receipt, not an unresolved loss.
+      var proof = scoredProof(data, assignment, 800);
       race(archiveFirst, () -> httpStatus(mvc.perform(delete("/api/instructor/classes/{id}", data.cid)
-              .session(data.teacher).with(csrf()))), () -> httpStatus(submit(data, proof)), 200);
-      assertEquals(archiveFirst ? 0 : 1, count("assignment_completions", "assignment_id", assignment));
-      assertEquals(archiveFirst ? 0 : 1, count("assignment_progress", "assignment_id", assignment));
+              .session(data.teacher).with(csrf()))), () -> httpStatus(submit(data, proof)), 409, 200);
+      assertEquals(1, count("assignment_completions", "assignment_id", assignment));
+      assertEquals(1, count("assignment_progress", "assignment_id", assignment));
       assertEquals(1, count("enrollments", "class_id", data.cid));
-      submit(data, proof).andExpect(archiveFirst ? status().isConflict() : status().isOk());
+      submit(data, proof).andExpect(status().isOk());
+      close(data, assignment).andExpect(status().isNoContent());
+      mvc.perform(delete("/api/instructor/classes/{id}", data.cid).session(data.teacher).with(csrf()))
+          .andExpect(status().isNoContent());
     }
   }
 
@@ -431,6 +855,7 @@ class AssignmentCloseIntegrationTest {
           status.setRollbackOnly();
           try {
             return httpStatus(mvc.perform(post("/api/game/me/sort-challenges")
+                .header("X-Classroom-Device", DEVICE)
                 .header("Authorization", data.token).param("lessonId", "insertion").param("assignmentId", id)
                 .param("clientRequestId", UUID.randomUUID().toString())));
           } catch (Exception e) {
@@ -460,6 +885,11 @@ class AssignmentCloseIntegrationTest {
   }
 
   private void race(boolean closeFirst, Callable<Integer> close, Callable<Integer> submit, int success) throws Exception {
+    race(closeFirst, close, submit, 204, success);
+  }
+
+  private void race(boolean closeFirst, Callable<Integer> close, Callable<Integer> submit,
+                    int expectedClose, int expectedSubmit) throws Exception {
     var firstApplied = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var blocker = new AtomicInteger();
@@ -469,6 +899,8 @@ class AssignmentCloseIntegrationTest {
         blocker.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
         try {
           int response = (closeFirst ? close : submit).call();
+          // A rejected lifecycle operation rolls back. Keep the lock until the competing call is queued.
+          if (response >= 400) ignored.setRollbackOnly();
           firstApplied.countDown();
           if (!release.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("Release gate timed out");
           return response;
@@ -480,8 +912,8 @@ class AssignmentCloseIntegrationTest {
       var second = pool.submit(closeFirst ? submit : close);
       waitForBlockedRequest(blocker.get(), second);
       release.countDown();
-      assertEquals(closeFirst ? 204 : success, first.get(10, TimeUnit.SECONDS));
-      assertEquals(closeFirst ? 409 : 204, second.get(10, TimeUnit.SECONDS));
+      assertEquals(closeFirst ? expectedClose : expectedSubmit, first.get(10, TimeUnit.SECONDS));
+      assertEquals(closeFirst ? expectedSubmit : expectedClose, second.get(10, TimeUnit.SECONDS));
     } finally {
       release.countDown();
       pool.shutdownNow();
@@ -551,7 +983,8 @@ class AssignmentCloseIntegrationTest {
   }
 
   private MockHttpServletRequestBuilder closeRequest(String id) {
-    return post("/api/instructor/assignments/{id}/close", id).with(csrf());
+    return post("/api/instructor/assignments/{id}/close", id).with(csrf())
+        .contentType("application/json").content("{\"reason\":\"End of assessment\"}");
   }
 
   private ResultActions close(Scenario data, String id) throws Exception {
@@ -561,7 +994,7 @@ class AssignmentCloseIntegrationTest {
   private MockHttpServletRequestBuilder graphIssue(Scenario data, String assignment) {
     var request = post("/api/game/me/graph-challenges").header("Authorization", data.token)
         .param("lessonId", LESSON).param("client", "web").param("level", "0");
-    if (assignment != null) request.param("assignmentId", assignment);
+    if (assignment != null) request.param("assignmentId", assignment).header("X-Classroom-Device", DEVICE);
     return request;
   }
 
@@ -574,11 +1007,13 @@ class AssignmentCloseIntegrationTest {
   }
 
   private ResultActions submit(Scenario data, Map<String, Object> proof) throws Exception {
-    return mvc.perform(jsonPost(COMPLETIONS, proof).header("Authorization", data.token));
+    return mvc.perform(jsonPost(COMPLETIONS, proof).header("Authorization", data.token)
+        .header("X-Classroom-Device", DEVICE));
   }
 
   private ResultActions upload(Scenario data, String logId, Map<String, Object> payload) throws Exception {
     return mvc.perform(put("/api/game/me/learning-attempts/{id}", logId).param("format", "gameplay-v1")
+        .header("X-Classroom-Device", DEVICE)
         .header("Authorization", data.token).contentType("application/json").content(json.writeValueAsString(payload)));
   }
 
@@ -604,8 +1039,11 @@ class AssignmentCloseIntegrationTest {
         "recipientUserIds", List.of(uid));
   }
 
-  private static Map<String, Object> quizClaim(int answer) {
-    return Map.of("clientAttemptId", UUID.randomUUID(), "answers", List.of(Map.of("questionId", "q", "selectedIndex", answer)));
+  private Map<String, Object> quizClaim(Scenario data, String quiz) throws Exception {
+    var session = read(jsonPost("/api/learner/assignments/" + quiz + "/start", Map.of("deviceId","device"))
+        .header("Authorization", data.token), 200);
+    return Map.of("clientAttemptId", session.path("clientAttemptId").asText(), "deviceId","device","revision",1,
+        "answers", List.of(Map.of("questionId", "q", "selectedOptionIds", List.of("a"))));
   }
 
   private MockHttpServletRequestBuilder quizRequest(Scenario data, String quiz, Object body) throws Exception {

@@ -26,4 +26,6 @@ public interface QuizService {
     void remove(String owner, String quizId);
 
     void close(String owner, String quizId);
+
+    QuizResponse publishAnswers(String owner, String quizId, boolean published);
 }

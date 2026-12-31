@@ -30,7 +30,8 @@ public class InstructorPreviewController {
 
     // Lấy chi tiết bài giao để giảng viên xem thử trong game.
     @GetMapping("/assignments/{id}")
-    public ResponseEntity<InstructorPreviewService.Preview> assignment(Authentication auth, @PathVariable String id) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(previews.assignment(auth, id));
+    public ResponseEntity<InstructorPreviewService.Preview> assignment(Authentication auth, @PathVariable String id,
+            @RequestParam(required=false) String lessonId, @RequestParam(required=false) Integer stage) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(previews.assignment(auth,id,lessonId,stage));
     }
 }

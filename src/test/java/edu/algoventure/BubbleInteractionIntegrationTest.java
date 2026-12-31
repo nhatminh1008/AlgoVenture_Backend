@@ -42,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.web.servlet.ResultActions;
 
-@Import(PersistenceFixture.class)
+@Import({PersistenceFixture.class, ClassroomDeviceFixture.class})
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class BubbleInteractionIntegrationTest {
   // These existing replay proofs exercise ascending challenges explicitly.
@@ -150,7 +150,7 @@ class BubbleInteractionIntegrationTest {
         .content(json.writeValueAsString(payload))).andExpect(status().isConflict());
   }
 
-  @Test void assignedBubbleRequestCanRecoverOnlyItsOriginalUnusedUnexpiredBoard() throws Exception {
+  @Test void assignedBubbleRecoversTheSameUnexpiredBoardAndPermitsIndependentRetries() throws Exception {
     String token = register("bubble.retry"), stranger = register("bubble.retry-other");
     String uid = accounts.byEmail("bubble.retry@example.test").id();
     String owner = accounts.byEmail("instructor@algoventure.edu").id();
@@ -172,12 +172,12 @@ class BubbleInteractionIntegrationTest {
       assertEquals(issued.get(field), recovered.get(field), field);
     assertTrue(recovered.get("elapsedSinceIssueMs").asLong() >= 4000);
     mvc.perform(post(path).param("assignmentId", assignment).param("clientRequestId", UUID.randomUUID().toString())
-        .header("Authorization", token)).andExpect(status().isConflict());
+        .header("Authorization", token)).andExpect(status().isCreated());
     mvc.perform(post(path).param("assignmentId", other).param("clientRequestId", key)
         .header("Authorization", token)).andExpect(status().isConflict());
     mvc.perform(post(path).param("assignmentId", assignment).param("clientRequestId", key)
         .header("Authorization", stranger)).andExpect(status().isNotFound());
-    assertEquals(1, fixtures.scalar("SELECT count(*) FROM game_challenges WHERE user_id=? AND assignment_id=?", Integer.class, uid, assignment));
+    assertEquals(2, fixtures.scalar("SELECT count(*) FROM game_challenges WHERE user_id=? AND assignment_id=?", Integer.class, uid, assignment));
     fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '61 seconds' WHERE id=?", id);
     mvc.perform(request).andExpect(status().isConflict());
   }
@@ -190,6 +190,13 @@ class BubbleInteractionIntegrationTest {
     fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)",store.id(),c.getId(),uid);
     var a=assignments.save(owner,null,new SaveAssignmentRequest(c.getId(),"Custom","",AssignmentStatus.ACTIVE,LocalDate.now().plusDays(1),List.of("bubble"),Map.of("bubble",new AssignmentLessonConfigRequest(60,GameDifficulty.EASY,List.of(3,-1,2)))));
     String assignment=a.getId();
+    // A legacy manual delivery can still contain the old technical level.
+    entityManager.flush();
+    fixtures.update("UPDATE assignments SET delivered_lesson_configs=jsonb_set(delivered_lesson_configs::jsonb, '{bubble,difficulty}', to_jsonb('easy'::text))::text WHERE id=?", assignment);
+    entityManager.clear();
+    assertEquals("easy", fixtures.scalar("SELECT delivered_lesson_configs::jsonb #>> '{bubble,difficulty}' FROM assignments WHERE id=?",String.class,assignment));
+    mvc.perform(get("/api/learner/assignments/"+assignment).header("Authorization",token))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.lessonConfigs.bubble.difficulty").doesNotExist());
     mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId",assignment).header("Authorization",stranger)).andExpect(status().isNotFound());
     mvc.perform(get("/api/learner/assignments/"+assignment).header("Authorization",token)).andExpect(status().isOk()).andExpect(jsonPath("$.lessonConfigs.bubble.timeLimitSeconds").value(60));
     var issueRequest = post("/api/game/me/bubble-challenges").param("assignmentId",assignment)
@@ -198,7 +205,7 @@ class BubbleInteractionIntegrationTest {
     UUID id=UUID.fromString(issued.path("clientAttemptId").asText());
     fixtures.update("UPDATE game_challenges SET issued_at=clock_timestamp() - INTERVAL '2 seconds' WHERE id=?", id.toString());
     assertEquals(json.valueToTree(List.of(3,-1,2)),issued.path("input"));
-    assertEquals("easy", issued.path("difficulty").asText());
+    assertFalse(issued.hasNonNull("difficulty"), "Manual input must not advertise an engine difficulty");
     assertEquals(60, issued.path("timeLimitSeconds").asInt());
     var trace=new BubbleTrace(List.of(3,-1,2)); var events=new ArrayList<Map<String,Object>>();
     while(!trace.done()) events.add(move(trace,events.size()+1,trace.items().get(trace.pair()).getId(),trace.pair()+1));
@@ -219,7 +226,7 @@ class BubbleInteractionIntegrationTest {
     assertEquals(0, fixtures.scalar("SELECT COUNT(*) FROM accepted_attempts WHERE practice_event_id IS NOT NULL AND user_id=?", Integer.class, uid));
     mvc.perform(post("/api/game/me/completions").header("Authorization",token).contentType("application/json").content(json.writeValueAsString(Map.of("clientAttemptId",id,"lessonId","bubble","stage",1)))).andExpect(status().isBadRequest());
     mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId", assignment)
-        .header("Authorization", token)).andExpect(status().isConflict());
+        .header("Authorization", token)).andExpect(status().isCreated());
     String timeoutAssignment = assignments.save(owner, null, new SaveAssignmentRequest(c.getId(), "Timeout Bubble", "",
         AssignmentStatus.ACTIVE, LocalDate.now().plusDays(1), List.of("bubble"),
         Map.of("bubble", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, List.of(3,-1,2))))).getId();
@@ -232,7 +239,48 @@ class BubbleInteractionIntegrationTest {
     upload(token,expiredId,timeoutLog).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("timed_out"));
     assertEquals("issued_timeout_replay", read(token,expiredId,"").path("events").get(0).path("evaluation").path("attemptOutcome").path("evidence").asText());
     mvc.perform(post("/api/game/me/bubble-challenges").param("assignmentId", timeoutAssignment)
-        .header("Authorization", token)).andExpect(status().isConflict());
+        .header("Authorization", token)).andExpect(status().isCreated());
+  }
+
+  @Test void verifiedClassroomBubbleRecordsItsReceiptBeforePostEvenIfTheDeadlineIntervenes() throws Exception {
+    String token = register("bubble.cutoff");
+    String uid = accounts.byEmail("bubble.cutoff@example.test").id();
+    String owner = accounts.byEmail("instructor@algoventure.edu").id();
+    var room = classrooms.save(owner, null, new SaveClassroomRequest("Bubble clock", "", ClassroomLevel.BASIC));
+    fixtures.update("INSERT INTO enrollments(id,class_id,user_id) VALUES (?,?,?)", store.id(), room.getId(), uid);
+    var input = List.of(3, -1, 2);
+    var work = assignments.save(owner, null, new SaveAssignmentRequest(room.getId(), "Bubble receipt", "",
+        AssignmentStatus.ACTIVE, LocalDate.now().plusDays(1), List.of("bubble"),
+        Map.of("bubble", new AssignmentLessonConfigRequest(60, GameDifficulty.EASY, input)))).getId();
+    var id = issueAssignedBubble(token, work);
+    var trace = new BubbleTrace(input);
+    var events = new ArrayList<Map<String, Object>>();
+    while (!trace.done()) events.add(move(trace, events.size()+1, trace.items().get(trace.pair()).getId(), trace.pair()+1));
+    events.add(event(events.size()+1, "completed", 1000));
+    var completed = header(input, events);
+    completed.put("source", "classroom");
+    completed.put("assignmentId", work);
+    completed.put("timingRulesVersion", 1);
+    upload(token, id, completed).andExpect(status().isOk());
+    assertEquals(983, jdbc.queryForObject("""
+        select score from accepted_attempts where user_id=? and assignment_id=? and receipt_recorded
+        """, Integer.class, uid, work));
+    var late = issueAssignedBubble(token, work);
+    entityManager.flush();
+    // Force the accepted receipt to rely on its separately verified terminal log.
+    assertEquals(1, jdbc.update("""
+        update accepted_attempts set score=null,time_score=null where assignment_id=? and receipt_recorded
+        """, work));
+    jdbc.update("update assignments set due='2020-01-01' where id=?",work);
+    entityManager.clear();
+    upload(token, id, completed).andExpect(status().isOk());
+    submitBubble(token, id, work).andExpect(status().isOk()).andExpect(jsonPath("$.attemptScore.score").value(983));
+    mvc.perform(get("/api/learner/assignments/"+work).header("Authorization",token))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.score").value(98.3));
+    upload(token, late, completed).andExpect(status().isBadRequest());
+    assertEquals(1, jdbc.queryForObject("select count(*) from accepted_attempts where assignment_id=?", Integer.class, work));
+    assertEquals(1, jdbc.queryForObject("select count(*) from classroom_notices where work_id=? and kind='SET_COMPLETED'",
+        Integer.class, work));
   }
 
   @Test void closedCustomBubbleRetainsAcceptedResultAndBlocksInFlightEvidence() throws Exception {
@@ -611,7 +659,7 @@ class BubbleInteractionIntegrationTest {
     }
     events.add(event(events.size() + 1, "completed", (events.size() + 1) * 100));
     var log = header(input, events);
-    log.put("difficulty", "hard");
+    log.put("difficulty", issued.path("difficulty").asText("hard"));
     if (assignmentId != null) {
       log.put("source", "classroom");
       log.put("assignmentId", assignmentId);

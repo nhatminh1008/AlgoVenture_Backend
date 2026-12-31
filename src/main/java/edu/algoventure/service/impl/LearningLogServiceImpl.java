@@ -1,6 +1,5 @@
 package edu.algoventure.service.impl;
 
-import edu.algoventure.service.GameDatabaseClock;
 import edu.algoventure.service.AttemptOutcome;
 import edu.algoventure.service.GameStageScores;
 import edu.algoventure.domain.game.LessonConfiguration;
@@ -39,6 +38,7 @@ import edu.algoventure.service.AccountService;
 import edu.algoventure.service.AdminInteractionLog;
 import edu.algoventure.service.CatalogService;
 import edu.algoventure.service.LearningLogService;
+import edu.algoventure.service.LessonCompletionService;
 import edu.algoventure.service.MapCourseService;
 import edu.algoventure.service.GuestBubbleTransferService;
 import edu.algoventure.service.PortalService;
@@ -75,8 +75,16 @@ public class LearningLogServiceImpl implements LearningLogService {
     private final GuestBubbleTransferService guestBubble;
     private final LearningAttemptRepository attempts;
     private final LearningInteractionRepository interactions;
-    private final GameDatabaseClock gameClock;
+    private final edu.algoventure.service.ClassroomGames classroomGames;
+
+    private void checkClassroomUpload(GameChallenge challenge, Instant effectiveAt, AttemptStatus status) {
+        if (challenge.getAssignmentId() == null) return;
+        if (status == AttemptStatus.COMPLETED && challenge.getTimeLimitSeconds() != null &&
+                !challenge.acceptsSubmissionAt(effectiveAt))
+            throw ApplicationException.validationFailed("Lượt chơi đã hết thời gian. Hãy bắt đầu lượt mới.");
+    }
     private final GameStageScores stageScores;
+    private final LessonCompletionService completions;
     private final PendingAttemptGrading pendingScores;
     private final AdminInteractionLog adminInteractionLog;
     private final TopicEntryService topicEntries;
@@ -107,6 +115,7 @@ public class LearningLogServiceImpl implements LearningLogService {
 
 //  Hàm nhận nhật ký của một lượt Bubble Sort và trả lại kết quả tiếp nhận.
     public LearningUploadResponse upload(Authentication auth, UUID id, UploadBubbleAttemptRequest v) {
+        Instant arrivedAt = classroomGames.writeTime();
         String uid = lockOwner(auth), aid = id.toString();
         var issued = gameChallenges.findById(aid);
         boolean importedGuest = v.getGuestTrialId() != null;
@@ -146,10 +155,11 @@ public class LearningLogServiceImpl implements LearningLogService {
         }
         var old = prefix(uid, aid, previous);
         boolean addsEvents = previous.isEmpty() || v.getEvents().size() > old.size();
-        Instant receivedAt = addsEvents ? gameClock.now() : null;
+        Instant receivedAt = addsEvents ? arrivedAt : null;
         int timeLimitSeconds = LessonConfiguration.DEFAULT_TIME_SECONDS;
         if (v.getAssignmentId() != null) {
-            var item = s.learnerAssignment(uid, v.getAssignmentId().toString(), "bubble", addsEvents);
+            var item = s.learnerAssignment(uid, v.getAssignmentId().toString(), "bubble", addsEvents,receivedAt);
+            if (addsEvents) issued.ifPresent(board -> classroomGames.checkIssued(board,receivedAt));
             var config = v.getActivity() == null ? item.getLessonConfigs().get("bubble") : null;
             timeLimitSeconds = LessonConfiguration.assignmentTimeLimit(config).orElse(timeLimitSeconds);
         }
@@ -242,7 +252,7 @@ public class LearningLogServiceImpl implements LearningLogService {
                 if (status != AttemptStatus.ABANDONED && issuedLimit != null) {
                     if (!chargedTiming && status == AttemptStatus.COMPLETED && LessonTiming.stars(lastElapsed, timeLimitMs, mistakes) == 0)
                         outcome = AttemptOutcome.reported(status, "unknown_timing_rules");
-                    else if (paused || !pauseClockConsistent
+                    else if (paused || (!pauseClockConsistent && v.getAssignmentId() == null)
                             || !GameStageScores.withinIssuedTime(issued.orElseThrow().getIssuedAt(), receivedAt, lastElapsed))
                         outcome = AttemptOutcome.reported(status, "unverified_clock");
                     else outcome = AttemptOutcome.verified(status);
@@ -251,6 +261,8 @@ public class LearningLogServiceImpl implements LearningLogService {
             }
             evaluations.add(evaluation);
         }
+        if (addsEvents && issued.isPresent() && status == AttemptStatus.COMPLETED)
+            checkClassroomUpload(issued.get(), classroomGames.effectiveTime(issued.get(), receivedAt), status);
         var attempt = previous.orElseGet(() -> eventWriter.create(new LearningAttempt(uid, aid, "bubble", metadata, v.getStartedAt())));
         var additions = new ArrayList<LearningInteraction>();
         for (int i = old.size(); i < v.getEvents().size(); i++) {
@@ -271,6 +283,13 @@ public class LearningLogServiceImpl implements LearningLogService {
                 finalizePendingScore(attempt, issued.get(), v.getEvents().stream().map(s::encode).toList(),
                         evaluations.stream().map(s::encode).toList(), old, receivedAt);
             }
+            // Commit the verified terminal log, receipt, gradebook and notification together.
+            // A slow or missing completion POST must not lose a fully verified on-time result.
+            if (status == AttemptStatus.COMPLETED && v.getAssignmentId() != null && issued.isPresent()
+                    && v.getActivity() == null && stageScores.terminal(uid, aid).filter(score -> score.stars() > 0).isPresent()) {
+                attempts.flush();
+                completions.completeVerifiedBubble(uid, v.getAssignmentId().toString(), id, receivedAt);
+            }
         }
         boolean checkEntry = status == AttemptStatus.COMPLETED
                 && v.getSource() == PracticeSource.MAP && v.getActivity() == null && issued.isPresent() && !importedGuest;
@@ -285,6 +304,7 @@ public class LearningLogServiceImpl implements LearningLogService {
         if ((upload.getActivity() != null) != (upload.getExerciseId() != null) || (upload.getRecommendationId() != null && upload.getExerciseId() == null))
             throw ApplicationException.validationFailed("Thông tin bài luyện bổ trợ chưa đầy đủ.");
 
+        Instant arrivedAt = classroomGames.writeTime();
         String uid = lockOwner(auth), aid = id.toString();
         String challengeId = upload.getServerChallengeId() == null ? aid : upload.getServerChallengeId().toString();
         var issued = gameChallenges.findById(challengeId);
@@ -322,9 +342,9 @@ public class LearningLogServiceImpl implements LearningLogService {
         }
         var old = prefix(uid, aid, previous);
         boolean addsEvents = previous.isEmpty() || upload.getEvents().size() > old.size();
-        Instant receivedAt = addsEvents ? gameClock.now() : null;
+        Instant receivedAt = addsEvents ? arrivedAt : null;
         if (upload.getAssignmentId() != null) {
-            s.learnerAssignment(uid, upload.getAssignmentId().toString(), upload.getLessonId(), addsEvents);
+            s.learnerAssignment(uid, upload.getAssignmentId().toString(), upload.getLessonId(), addsEvents,receivedAt);
         }
         if (MatrixTrace.supports(upload.getLessonId()) && upload.getServerChallengeId() != null
                 && !id.equals(upload.getServerChallengeId())) {
@@ -340,7 +360,12 @@ public class LearningLogServiceImpl implements LearningLogService {
                     || !upload.getDifficulty().value().equals(challenge.getDifficulty())
                     || !Objects.equals(Objects.toString(upload.getAssignmentId(), null), challenge.getAssignmentId()))
                 throw ApplicationException.validationFailed("Nhật ký không khớp đề máy chủ đã cấp.");
+            if (addsEvents) classroomGames.checkIssued(challenge,receivedAt);
             initialState = s.decode(challenge.getInputJson(), JsonNode.class);
+            if (initialState.hasNonNull("classroomStage") && (upload.getStage() != initialState.path("classroomStage").asInt()
+                    || upload.getSource() != PracticeSource.CLASSROOM || upload.getActivity() != null
+                    || !id.equals(upload.getServerChallengeId())))
+                throw ApplicationException.validationFailed("Nhật ký không khớp chặng được giao.");
             mapStage = MapCourseService.stageOf(initialState);
             if (mapStage != null && (upload.getStage() != mapStage.number() || upload.getSource() != PracticeSource.MAP
                     || upload.getActivity() != null || !id.equals(upload.getServerChallengeId()))) {
@@ -353,7 +378,9 @@ public class LearningLogServiceImpl implements LearningLogService {
         boolean currentInsertion = insertion && !upload.getEvents().isEmpty()
                 && upload.getEvents().getLast().getClientTimeScore() != null;
         var stageReplay = replayChallenge == null ? null
-                : new GameStageScores.Replay(upload.getDifficulty(), replayChallenge.getTimeLimitSeconds(), initialState);
+                : new GameStageScores.Replay(upload.getDifficulty(), replayChallenge.getTimeLimitSeconds(), initialState,
+                        replayChallenge.getAssignmentId() != null);
+        Instant effectiveAt = receivedAt;
         var evaluator = gameplayEvaluator.start(upload.getLessonId(), upload.getStage(), initialState, issued.isPresent());
         evaluator.checkReportedInput(upload.getInputSnapshot());
         var encoded = new ArrayList<String>();
@@ -397,8 +424,15 @@ public class LearningLogServiceImpl implements LearningLogService {
             var active = event.getDetails() == null ? null : event.getDetails().get("activePlayMs");
             long activeMs = active != null && active.isIntegralNumber() && active.canConvertToInt() ? active.longValue() : -1;
             if (status != AttemptStatus.IN_PROGRESS) {
+                if (addsEvents && issued.isPresent() && status != AttemptStatus.ABANDONED)
+                    effectiveAt = classroomGames.effectiveTime(issued.get(), receivedAt);
                 var outcome = AttemptOutcome.reported(status, "missing_issued_time_limit");
                 if (stageReplay != null && status != AttemptStatus.ABANDONED) {
+                    if (addsEvents && replayChallenge.getAssignmentId() != null && activeMs >= 0) {
+                        activeMs = GameStageScores.classroomElapsed(activeMs, elapsed, replayChallenge.getIssuedAt(),
+                                receivedAt, effectiveAt);
+                        grade.put("classroomElapsedMs", activeMs);
+                    }
                     boolean matchesGoal = status == AttemptStatus.COMPLETED
                             ? grade.containsKey("clearedStage") : evaluator.hasUnfinishedIssuedStage();
                     outcome = stageReplay.terminalOutcome(status, upload.getTimingRulesVersion(), matchesGoal,
@@ -411,6 +445,8 @@ public class LearningLogServiceImpl implements LearningLogService {
             }
             evaluations.add(s.encode(grade));
         }
+        if(addsEvents && issued.isPresent())
+            checkClassroomUpload(issued.get(),effectiveAt,status);
         var attempt = previous.orElseGet(() -> eventWriter.create(new LearningAttempt(uid, aid, upload.getLessonId(), metadata, upload.getStartedAt())));
         var additions = new ArrayList<LearningInteraction>();
         for (int i = old.size(); i < encoded.size(); i++) {

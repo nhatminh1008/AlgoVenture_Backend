@@ -29,6 +29,16 @@ public interface PortalService {
 
     <T> T decode(String value, Class<T> type);
 
+    // Older deliveries stored the engine's fallback level alongside a teacher's input.
+    // Normalize only the decoded copy so the original delivery and replay data remain intact.
+    default Map<String, Map<String, Object>> deliveredLessonConfigs(Assignment assignment) {
+        Map<String, Map<String, Object>> configs = decode(assignment.getLessonConfigs(), new TypeReference<>() {});
+        configs.values().forEach(config -> {
+            if (config != null && config.get("input") != null) config.remove("difficulty");
+        });
+        return configs;
+    }
+
     Map<String, Object> map(Object... pairs);
 
     ClassroomResponse classroom(Classroom classroom);
@@ -61,6 +71,8 @@ public interface PortalService {
     AssignmentResponse learnerAssignment(String uid, String id, String lesson);
 
     AssignmentResponse learnerAssignment(String uid, String id, String lesson, boolean requireOpen);
+
+    AssignmentResponse learnerAssignment(String uid, String id, String lesson, boolean requireOpen, java.time.Instant receivedAt);
 
     AssignmentResponse learnerAssignmentForAttempt(String uid, String id, String lesson, int stage);
 

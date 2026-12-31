@@ -19,7 +19,7 @@ public interface LearnerService {
 
     LearnerClassResponse join(Authentication a, JoinClassRequest v);
 
-    void leave(Authentication a, String cid);
+    void leave(Authentication a, String cid, String confirmedWork);
 
     List<LearnerAssignmentResponse> assignments(Authentication a, String cid);
 
